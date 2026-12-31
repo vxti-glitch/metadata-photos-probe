@@ -663,6 +663,56 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testIncrementalManifestWritesCheckPositionCountAndReceipts() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let db = try WorkspaceLedger(root: root)
+        let first = WorkspaceLedger.Entry(key: "first", bytes: Data([1]))
+        let second = WorkspaceLedger.Entry(key: "second", bytes: Data([2]))
+        let changed = WorkspaceLedger.Entry(key: "first", bytes: Data([3]))
+        XCTAssertThrowsError(try db.writeManifest(first, at: 0, existingCount: 0))
+        try db.transaction {
+            try db.writeManifest(first, at: 0, existingCount: 0)
+            try db.writeManifest(second, at: 1, existingCount: 1)
+            try db.writeManifest(changed, at: 0, existingCount: 2)
+        }
+        for (row, index, count) in [(first, 1, 2), (changed, 2, 2), (first, 0, 1), (second, -1, 2), (first, 3, 2)] {
+            XCTAssertThrowsError(try db.transaction {
+                try db.set(.control, "rolled-back", Data([7]))
+                try db.writeManifest(row, at: index, existingCount: count)
+            })
+        }
+        let reopened = try WorkspaceLedger(root: root)
+        XCTAssertNil(try reopened.read(.control, "rolled-back"))
+        XCTAssertEqual(try reopened.entries(.manifests).map(\.key), ["first", "second"])
+        XCTAssertEqual(try reopened.entries(.manifests).map(\.bytes), [Data([3]), Data([2])])
+    }
+
+    func testIncrementalManifestLimitRollsBackUpdatesAndAppends() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let db = try WorkspaceLedger(root: root)
+        let full = Data(repeating: 0x41, count: 4 * 1_048_576)
+        var rows = (0..<12).map { WorkspaceLedger.Entry(key: String($0), bytes: full) }
+        rows[0] = WorkspaceLedger.Entry(key: "0", bytes: Data(full.dropLast()))
+        rows.append(WorkspaceLedger.Entry(key: "12", bytes: Data([1])))
+        try db.transaction { try db.replace(.manifests, rows) }
+        for index in [0, 13] {
+            let larger = WorkspaceLedger.Entry(key: String(index), bytes: index == 0 ? full : Data([1]))
+            XCTAssertThrowsError(try db.transaction {
+                try db.set(.control, "extra", Data([2]))
+                try db.writeManifest(larger, at: index, existingCount: 13)
+            })
+        }
+        let fresh = try WorkspaceLedger(root: root)
+        XCTAssertNil(try fresh.read(.control, "extra"))
+        XCTAssertNil(try fresh.read(.manifests, "13"))
+        XCTAssertEqual(try fresh.read(.manifests, "0"), rows[0].bytes)
+        // A smaller update must still succeed after both rejected transactions.
+        try fresh.transaction {
+            try fresh.writeManifest(WorkspaceLedger.Entry(key: "0", bytes: Data([3])), at: 0, existingCount: 13)
+        }
+        XCTAssertEqual(try fresh.read(.manifests, "0"), Data([3]))
+    }
+
     func testFailureBeforeCommitAndReopen() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let db = try WorkspaceLedger(root: root)
@@ -692,6 +742,29 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(rows.last is NSNull)
         XCTAssertEqual((state["queue"] as? [[String:String]])?.first?["id"], "queue")
         XCTAssertEqual(try db.read(.broken, "presets-1"), Data([0xff]))
+    }
+
+    func testFirstSaveAfterIsolatingAProjectNormalizesPositionsBeforeIncrementalWrites() async throws {
+        let first = workspace()
+        let damaged = try await first.importFile(image)
+        let valid = try await first.importFile(image)
+        let db = try WorkspaceLedger(root: root)
+        try db.transaction { try db.set(.manifests, damaged.id.uuidString, Data([0xff]), position: 0) }
+        let next = workspace()
+        let good = try await next.list()
+        XCTAssertEqual(good.map(\.id), [valid.id])
+        let extra = try await next.importFile(image)
+        let last = try await next.importFile(image)
+        let ordered = try db.entries(.manifests)
+        XCTAssertEqual(ordered.map(\.key), [valid.id, extra.id, last.id].map(\.uuidString))
+        let retained = try db.entries(.broken)
+        XCTAssertTrue(retained.contains { $0.bytes == Data([0xff]) })
+        let restored = try await workspace().list()
+        XCTAssertEqual(Set(restored.map(\.id)), Set([valid.id, extra.id, last.id]))
+        for item in restored {
+            let source = root.appendingPathComponent(item.id.uuidString).appendingPathComponent(item.sourceName)
+            XCTAssertEqual(try WholeFileDigest.sha256(source), item.sourceSHA256)
+        }
     }
 
     func testMigrationMissingSourceAndRelaunchLeavePriorStoreIntact() async throws {

@@ -112,6 +112,8 @@ actor NativeSessionStore {
     private(set) var stagingWrites = 0
     private var loaded = false
     private(set) var sessions: [NativeSession] = []
+    // Recovery can filter damaged rows, so the first commit normalizes the snapshot.
+    private var manifestOrderCommitted = false
     private var qualifiedComparisons = [QualificationKey: IntegrityComparison]()
     // Internal diagnostic only; never exposed through the Flutter channel.
     var cachedQualificationCount: Int { qualifiedComparisons.count }
@@ -279,7 +281,7 @@ actor NativeSessionStore {
         guard sessions.count < Self.maximumSessions else { throw ImportIssue.full }
         try Task.checkCancellation()
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: target.path)
-        try persist(sessions + [session], accepting: WorkspaceCleanup(importing: id, sourceName: session.sourceName))
+        try persistSession(session, at: sessions.count, accepting: WorkspaceCleanup(importing: id, sourceName: session.sourceName))
         return session
     }
 
@@ -397,15 +399,14 @@ actor NativeSessionStore {
             WorkspaceCleanup(session: sessionID, outputName: $0.outputName, link: $0.outputDisplayName)
         }
         pending.history = Array(pending.history.suffix(versionLimit))
-        var replacement = sessions
-        replacement[index] = pending
+
         let processingID = UUID()
         let outputExtension = Self.outputExtension(kind: original.inspection.kind, original: source.pathExtension)
         let outputName = "output-\(processingID.uuidString).\(outputExtension)"
         let output = try confinedFile(sessionID, name: outputName)
         guard !FileManager.default.fileExists(atPath: output.path) else { throw NativeMediaError.storage }
         let staging = WorkspaceCleanup(session: sessionID, outputName: outputName)
-        try persist(replacement, staging: discardedHistory + [staging])
+        try persistSession(pending, at: index, staging: discardedHistory + [staging])
         stagingWrites += 1
         defer { stagingWrites -= 1 }
         for item in discardedHistory { discardStaging(item) }
@@ -449,9 +450,7 @@ actor NativeSessionStore {
         finishedSession.processing = processing
         finishedSession.reservedOutputDisplayName = nil
         finishedSession.reconnectedFrom = nil
-        replacement = sessions
-        replacement[finalIndex] = finishedSession
-        try persist(replacement, accepting: staging)
+        try persistSession(finishedSession, at: finalIndex, accepting: staging)
         committed = true
         qualifiedComparisons[QualificationKey(session: sessionID, processing: processingID)] = result.integrity
         // Publishing is an export: incomplete results stay private until the
@@ -464,9 +463,7 @@ actor NativeSessionStore {
                 _ = try publishVerifiedCopy(output, processing: processing)
                 var publishedSession = finishedSession
                 publishedSession.processing?.autoExportFolder = "On My iPhone/Metadata Editor/Processed Media"
-                var publishedReplacement = sessions
-                publishedReplacement[finalIndex] = publishedSession
-                try persist(publishedReplacement)
+                try persistSession(publishedSession, at: finalIndex)
                 finishedSession = publishedSession
                 try? recordDelivery(processing, kind: "automatic", state: "saved")
             } catch {
@@ -474,8 +471,7 @@ actor NativeSessionStore {
                 // export. Never claim a Files copy exists after failed saving.
                 let note = "Automatic Files saving could not finish. Check Processed Media before saving another copy."
                 if !finishedSession.notes.contains(note) { finishedSession.notes.append(note) }
-                var noted = sessions; noted[finalIndex] = finishedSession
-                try? persist(noted)
+                try? persistSession(finishedSession, at: finalIndex)
             }
         }
 
@@ -515,9 +511,9 @@ actor NativeSessionStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             if try encoder.encode(checked) != encoder.encode(output) {
-                var replacement = sessions
-                replacement[index].processing = checked
-                try persist(replacement)
+                var replacement = sessions[index]
+                replacement.processing = checked
+                try persistSession(replacement, at: index)
             }
             qualifiedComparisons[qualificationKey] = comparison
             guard comparison.status != .mismatch, !comparison.checks.isEmpty,
@@ -584,15 +580,15 @@ actor NativeSessionStore {
               sessions[index].processing?.id == item.processing?.id,
               sessions[index].history.contains(where: { $0.id == outputID }) else { throw NativeMediaError.busy }
         if let current = sessions[index].processing { try requireResolved(current) }
-        var next = sessions
-        next[index].history.removeAll { $0.id == outputID }
-        if let current = item.processing { next[index].history.append(current) }
-        next[index].processing = verified
-        next[index].reservedOutputDisplayName = nil
+        var next = sessions[index]
+        next.history.removeAll { $0.id == outputID }
+        if let current = item.processing { next.history.append(current) }
+        next.processing = verified
+        next.reservedOutputDisplayName = nil
         // Commit only the verified switch. Keep the current edit as a recoverable version.
-        try persist(next)
+        try persistSession(next, at: index)
         qualifiedComparisons[QualificationKey(session: id, processing: outputID)] = verified.integrity
-        return next[index]
+        return next
     }
 
     /// Internal names remain UUID-bound; only qualified exports get consumer names.
@@ -605,8 +601,9 @@ actor NativeSessionStore {
         else {
             name = try nextOutputDisplayName(extension: Self.outputExtension(kind: output.outputInspection.kind, original: source.pathExtension))
             guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { throw NativeMediaError.notFound }
-            var replacement = sessions; replacement[index].processing?.outputDisplayName = name
-            try persist(replacement)
+            var replacement = sessions[index]
+            replacement.processing?.outputDisplayName = name
+            try persistSession(replacement, at: index)
         }
         try Self.validateOutputDisplayName(name)
         let folder = try exportsDirectory()
@@ -944,14 +941,38 @@ actor NativeSessionStore {
         loaded = true
     }
 
+    private func persistSession(_ item: NativeSession, at index: Int,
+                                staging: [WorkspaceCleanup] = [], accepting: WorkspaceCleanup? = nil) throws {
+        var next = sessions
+        if index == next.count {
+            guard !next.contains(where: { $0.id == item.id }) else { throw NativeMediaError.storage }
+            next.append(item)
+        } else {
+            guard next.indices.contains(index), next[index].id == item.id else { throw NativeMediaError.storage }
+            next[index] = item
+        }
+        try commit(next, changed: manifestOrderCommitted ? index : nil,
+                   staging: staging, accepting: accepting, retiring: [], clearing: false)
+    }
+
     func persist(_ replacement: [NativeSession], staging: [WorkspaceCleanup] = [],
                  accepting: WorkspaceCleanup? = nil, retiring: [NativeSession] = [],
                  clearing: Bool = false) throws {
+        try commit(replacement, changed: nil, staging: staging, accepting: accepting,
+                   retiring: retiring, clearing: clearing)
+    }
+
+    private func commit(_ replacement: [NativeSession], changed: Int?, staging: [WorkspaceCleanup],
+                        accepting: WorkspaceCleanup?, retiring: [NativeSession], clearing: Bool) throws {
         guard replacement.count <= Self.maximumSessions else { throw NativeMediaError.storage }
         if let ledger {
-            let rows = try WorkspaceMigration.entries(replacement)
+            let rows = try WorkspaceMigration.entries(changed.map { [replacement[$0]] } ?? replacement)
             try ledger.transaction {
-                try ledger.replace(.manifests, rows)
+                if let changed, let row = rows.first {
+                    try ledger.writeManifest(row, at: changed, existingCount: sessions.count)
+                } else {
+                    try ledger.replace(.manifests, rows)
+                }
                 for task in staging { try ledger.stageCleanup(task) }
                 if let accepting { try ledger.remove(.control, accepting.key) }
                 if clearing || !retiring.isEmpty { try ledger.retire(retiring, all: clearing) }
@@ -973,6 +994,7 @@ actor NativeSessionStore {
                     ]))
                 }
             }
+            manifestOrderCommitted = true
         } else {
             try persistLegacy(replacement)
         }

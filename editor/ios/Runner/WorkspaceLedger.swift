@@ -187,6 +187,31 @@ final class WorkspaceLedger {
         try entries(bucket, key: key, limit: 1).first?.bytes
     }
 
+    /// Update one already ordered manifest or append at the tail. The caller
+    /// normalizes restored data with a full snapshot before using this path.
+    func writeManifest(_ entry: Entry, at position: Int, existingCount: Int) throws {
+        guard level == 1, existingCount >= 0, (0...existingCount).contains(position),
+              existingCount <= NativeSessionStore.maximumSessions, position < NativeSessionStore.maximumSessions,
+              try scalar("SELECT count(*) FROM manifests") == existingCount else { throw NativeMediaError.storage }
+        try query("SELECT position FROM manifests WHERE id=?") { stmt in
+            try bind(entry.key, to: stmt)
+            let status = sqlite3_step(stmt)
+            if position == existingCount {
+                guard status == SQLITE_DONE else { throw NativeMediaError.storage }
+            } else {
+                guard status == SQLITE_ROW, sqlite3_column_int64(stmt, 0) == Int64(position) else {
+                    throw NativeMediaError.storage
+                }
+            }
+        }
+        try set(.manifests, entry.key, entry.bytes, position: position)
+        // SQLite can measure BLOB lengths without returning every body to
+        // Swift. A rejected total rolls back the row and all related receipts.
+        guard try scalar("SELECT COALESCE(sum(length(body)),0) FROM manifests") <= Self.maxRead else {
+            throw NativeMediaError.storage
+        }
+    }
+
     func replace(_ bucket: Bucket, _ items: [Entry]) throws {
         guard level == 1, items.count <= 500, Set(items.map(\.key)).count == items.count else {
             throw NativeMediaError.storage
