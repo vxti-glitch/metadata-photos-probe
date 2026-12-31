@@ -221,6 +221,13 @@ def inspect_app(app):
         raise ValueError("Archive is missing the Photos read permission explanation.")
     if not info.get("NSPhotoLibraryAddUsageDescription"):
         raise ValueError("Archive is missing the Photos add permission explanation.")
+    if not info.get("NSLocationWhenInUseUsageDescription"):
+        raise ValueError("Archive is missing the location permission explanation.")
+    if info.get("UIFileSharingEnabled") is not True or info.get("LSSupportsOpeningDocumentsInPlace") is not True:
+        raise ValueError("The Processed Media folder must stay visible in Files.")
+    # The picker and outbound sharing do not implement inbound document delivery.
+    if "CFBundleDocumentTypes" in info:
+        raise ValueError("Do not advertise document types until inbound file URLs are handled.")
     if not info.get("UIApplicationSceneManifest"):
         raise ValueError("Flutter UIScene configuration is missing.")
     if list(app.rglob("embedded.mobileprovision")):

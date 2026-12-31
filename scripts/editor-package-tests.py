@@ -102,6 +102,8 @@ class EditorPackagingTests(unittest.TestCase):
             "DTPlatformName": "iphoneos",
             "NSPhotoLibraryUsageDescription": "Test description",
             "NSPhotoLibraryAddUsageDescription": "Save a copy",
+            "NSLocationWhenInUseUsageDescription": "Place a pin on request",
+            "UIFileSharingEnabled": True, "LSSupportsOpeningDocumentsInPlace": True,
             "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
         }
         self.write_info()
@@ -316,6 +318,29 @@ class EditorPackagingTests(unittest.TestCase):
             plist = plistlib.load(stream)
         self.assertTrue(plist.get("UIFileSharingEnabled"), "UIFileSharingEnabled must be true for Files app visibility")
         self.assertTrue(plist.get("LSSupportsOpeningDocumentsInPlace"), "LSSupportsOpeningDocumentsInPlace must be true")
+        self.assertNotIn("CFBundleDocumentTypes", plist, "No incoming document URL handler is installed")
+
+    def test_compiled_app_exports_to_files_without_claiming_incoming_urls(self):
+        self.inspect()
+        for key in ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"):
+            with self.subTest(key=key):
+                self.info[key] = False
+                self.write_info()
+                with self.assertRaisesRegex(ValueError, "Files"):
+                    self.inspect()
+                self.info[key] = True
+        self.info["CFBundleDocumentTypes"] = [
+            {"CFBundleTypeRole": "Editor", "LSItemContentTypes": ["public.image", "public.movie"]}
+        ]
+        self.write_info()
+        with self.assertRaisesRegex(ValueError, "document"):
+            self.inspect()
+
+    def test_missing_current_location_reason_rejected(self):
+        del self.info["NSLocationWhenInUseUsageDescription"]
+        self.write_info()
+        with self.assertRaisesRegex(ValueError, "location"):
+            self.inspect()
 
     def test_mark_svg_and_brand_theme_color(self):
         svg_path = package.ROOT / "editor/branding/mark.svg"
