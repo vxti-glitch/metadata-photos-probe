@@ -673,6 +673,7 @@ Map<String, String> _knownIntegrityCheckLabels() {
     'retained_location': 'Unchanged location',
     'complete_file_bytes': 'Complete file bytes',
     'image_presentation': 'Image appearance',
+    'added_image_fields': 'Added image details',
     'image_properties': 'Unchanged image properties',
     'jpeg_compressed_data': 'JPEG image data',
     'jpeg_retained_blocks': 'Unchanged JPEG blocks',

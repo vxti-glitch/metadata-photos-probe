@@ -3,6 +3,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/media_bridge.dart';
 
 void main() {
+  test('unaccounted image bytes have a closed readable check name', () {
+    final message = readableError(
+      PlatformException(
+        code: 'integrity',
+        message: 'Copy failed preservation checks.',
+        details: {
+          'failedChecks': ['added_image_fields'],
+        },
+      ),
+    );
+    expect(safeIntegrityCheckLabels(message), ['Added image details']);
+  });
+
   test('retained differences display only closed safe labels', () {
     final message = readableError(
       PlatformException(

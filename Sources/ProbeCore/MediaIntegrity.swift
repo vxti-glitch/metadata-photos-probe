@@ -4,12 +4,22 @@ import AVFoundation
 import CryptoKit
 
 public enum MediaIntegrity {
+    private static let jpegCaveat = "Opaque EXIF maker notes and XMP fields not exposed by ImageIO are not fully qualified; this result cannot certify arbitrary originals."
+    private static let pngCaveat = "Opaque PNG eXIf/TIFF tags, maker notes and SubIFD graphs are not fully qualified; this result cannot certify arbitrary originals."
+
     /// A nil patch means an exact preservation comparison, including camera fields.
     /// A supplied patch excludes only deliberately edited fields and verifies their new values.
     public static func compare(source: URL, output: URL, patch: CameraPatch? = nil) async throws -> IntegrityComparison {
         try patch?.validate()
         let before = try await MetadataEngine.inspect(source)
         let after = try await MetadataEngine.inspect(output)
+        return try await compare(source: source, output: output, before: before, after: after, patch: patch)
+    }
+
+    // Within one comparison the strict and typed checks use the same snapshot.
+    // Never retain it across requests or skip reinspection of a restored file.
+    private static func compare(source: URL, output: URL, before: MediaInspection, after: MediaInspection,
+                                patch: CameraPatch?) async throws -> IntegrityComparison {
         var checks = [IntegrityCheck](), limitations = [String]()
         func check(_ name: String, _ matches: Bool, _ detail: String) {
             checks.append(IntegrityCheck(name: name, status: matches ? .passed : .failed, detail: detail))
@@ -40,11 +50,11 @@ public enum MediaIntegrity {
                 check("JPEG non-target application/color blocks", original.applicationSignatures == edited.applicationSignatures,
                     "Compare ICC, JFIF, comments and all other non-target APP payloads. Source markers: \(markerLabels(original.applicationSignatures)); output: \(markerLabels(edited.applicationSignatures)).")
                 limitations += Array(Set(original.limitations + edited.limitations)).sorted()
-                limitations.append("Opaque EXIF maker notes and XMP fields not exposed by ImageIO are not fully qualified; this result cannot certify arbitrary originals.")
+                limitations.append(jpegCaveat)
             } else if before.kind == .png && after.kind == .png {
                 check("PNG compressed pixels and non-target chunks", try StillContainerMetadata.pngFingerprint(source) == StillContainerMetadata.pngFingerprint(output),
                     "Hash every PNG chunk except the deliberately edited eXIf chunk. IDAT, alpha, palette, profile and presentation bytes remain exact.")
-                limitations.append("Opaque PNG eXIf/TIFF tags, maker notes and SubIFD graphs are not fully qualified; this result cannot certify arbitrary originals.")
+                limitations.append(pngCaveat)
             } else {
                 do {
                     let original = try HEICMetadataWriter.inventory(source), edited = try HEICMetadataWriter.inventory(output)
@@ -90,7 +100,7 @@ public enum MediaIntegrity {
     public static func compareMetadata(source: URL, output: URL, patch: MetadataPatch, integrityPolicy: IntegrityPolicy = .strict) async throws -> IntegrityComparison {
         try patch.validate()
         let before = try await MetadataEngine.inspect(source), after = try await MetadataEngine.inspect(output)
-        let baseline = try await compare(source: source, output: output)
+        let baseline = try await compare(source: source, output: output, before: before, after: after, patch: nil)
         let excluded = Set(["retained embedded metadata", "exposed embedded location", "ImageIO exposed non-target properties"])
         var checks = baseline.checks.filter { !excluded.contains($0.name) }
         do { try patch.validateReadback(after); checks.append(IntegrityCheck(name: "requested metadata", status: .passed, detail: "Every selected value and removal was independently read back.")) }
@@ -147,15 +157,34 @@ public enum MediaIntegrity {
         if !retained {
             checks += retainedMetadataDifferenceChecks(before: before.metadata, after: after.metadata, excluding: keys)
         }
-        let limitations = baseline.limitations.filter { !$0.contains("Unreferenced original Exif bytes remain") }
+        var limitations = baseline.limitations.filter { !$0.contains("Unreferenced original Exif bytes remain") }
         if patch.targetedKeys.isDisjoint(with: Set(["latitude", "longitude", "altitude", "imageDirection"])) {
             let locMatches = before.location == after.location
             checks.append(IntegrityCheck(name: "exposed embedded location", status: locMatches ? .passed : .failed, detail: "Unedited embedded location remains unchanged."))
         }
         if before.kind.isImage {
-            let matches = (try? retainedImageProperties(source, metadataPatch: patch) == retainedImageProperties(output, metadataPatch: patch)) ?? false
+            let matches = (try? retainedImageProperties(source, kind: before.kind, metadataPatch: patch) == retainedImageProperties(output, kind: after.kind, metadataPatch: patch)) ?? false
             checks.append(IntegrityCheck(name: "ImageIO non-target properties", status: matches ? .passed : .failed, detail: "Exclude exact TIFF/EXIF/GPS target property paths; compare all other exposed properties."))
-            checks += try imageTargetReadback(output, kind: before.kind, patch: patch)
+            var insertedEXIFVerified = false
+            if integrityPolicy == .allowAdditionalMetadataChanges,
+               before.kind == after.kind, before.kind == .jpeg || before.kind == .png,
+               limitations == [before.kind == .png ? pngCaveat : jpegCaveat] {
+                switch try NewExifEvidence.check(source: source, output: output, kind: before.kind, patch: patch) {
+                case .outsideScope: break
+                case .matched:
+                    checks.append(IntegrityCheck(name: "new EXIF bytes", status: .passed,
+                        detail: "All new fields and their storage match. Every original byte is intact."))
+                    if checks.allSatisfy({ $0.status == .passed }) {
+                        insertedEXIFVerified = true
+                        limitations = []
+                    }
+                case .mismatch:
+                    checks.append(IntegrityCheck(name: "new EXIF bytes", status: .failed,
+                        detail: "The new field block or a byte outside it differed from the requested edit."))
+                }
+            }
+            checks += try imageTargetReadback(output, kind: before.kind, patch: patch,
+                                              insertedEXIFVerified: insertedEXIFVerified)
         } else {
             checks += try await videoTargetReadback(output, patch: patch)
             if !patch.removals.isEmpty {
@@ -375,7 +404,8 @@ public enum MediaIntegrity {
     /// Independent ImageIO tag mapping deliberately does not share the TIFF tag
     /// registry or parser used by the writer. Numeric tolerances reflect the
     /// rational quantization of the typed writer, not approximate file quality.
-    private static func imageTargetReadback(_ url: URL, kind: MediaKind, patch: MetadataPatch) throws -> [IntegrityCheck] {
+    private static func imageTargetReadback(_ url: URL, kind: MediaKind, patch: MetadataPatch,
+                                            insertedEXIFVerified: Bool) throws -> [IntegrityCheck] {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { throw ProbeError.readbackFailed("ImageIO cannot read edited image") }
         let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:], exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:], gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any] ?? [:]
         let tiffNames = ["make": "Make", "model": "Model", "software": "Software", "modifyDate": "DateTime", "description": "ImageDescription", "artist": "Artist", "copyright": "Copyright"]
@@ -408,6 +438,13 @@ public enum MediaIntegrity {
             if matches {
                 checkStatus = .passed
             } else if actual == nil && patch.values[key] != nil {
+                if insertedEXIFVerified {
+                    // Only a full raw proof can supply a value omitted from the ImageIO dictionary.
+                    // A different value exposed by ImageIO remains a blocking contradiction.
+                    checks.append(IntegrityCheck(name: "TIFF target \(key)", status: .passed,
+                        detail: "Verified the new field bytes independently. ImageIO did not expose this field."))
+                    continue
+                }
                 checkStatus = .notChecked
             } else {
                 checkStatus = .failed
@@ -416,8 +453,51 @@ public enum MediaIntegrity {
         }
         return checks
     }
-    private static func retainedImageProperties(_ url: URL, metadataPatch: MetadataPatch) throws -> String {
+    // ImageIO synthesizes an IPTC byline from a HEIF TIFF Artist. Recognize
+    // this only for a targeted tag, with exact values and no parallel store.
+    // Keep real IPTC/XMP/Photoshop data and unrelated IPTC entries comparable.
+    private static func containsNoOtherTextStore(_ url: URL) -> Bool {
+        guard (try? HEICMetadataWriter.hasCompetingMetadata(url)) == false,
+              let bytes = try? HEICMetadataWriter.exif(url),
+              let tiff = try? ExifMetadataEditor.TIFF(bytes),
+              let directories = try? tiff.allDirectories() else { return false }
+        return !directories.values.contains { directory in
+            directory.entries.contains { [0x02bc, 0x83bb, 0x8649, 0x014a].contains($0.tag) || $0.type == 13 }
+        }
+    }
+
+    static func removingDerivedIPTC(_ properties: [String: Any], targeted: Set<String>,
+                                     noAlternateStore: Bool) -> [String: Any] {
+        let key = kCGImagePropertyIPTCDictionary as String
+        guard noAlternateStore, let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any],
+              var iptc = properties[key] as? [String: Any] else { return properties }
+        let mirrors = [
+            ("artist", "Artist", kCGImagePropertyIPTCByline as String),
+            ("description", "ImageDescription", kCGImagePropertyIPTCCaptionAbstract as String),
+            ("copyright", "Copyright", kCGImagePropertyIPTCCopyrightNotice as String)
+        ]
+        for (field, original, mirror) in mirrors where targeted.contains(field) {
+            guard let text = tiff[original] as? String, !text.isEmpty else { continue }
+            let values: [String]
+            if let single = iptc[mirror] as? String { values = [single] }
+            else if let array = iptc[mirror] as? [String] { values = array }
+            else { continue }
+            if values.count == 1, values[0].utf8.elementsEqual(text.utf8) {
+                iptc.removeValue(forKey: mirror)
+            }
+        }
+        var result = properties
+        if iptc.isEmpty { result.removeValue(forKey: key) } else { result[key] = iptc }
+        return result
+    }
+
+    private static func retainedImageProperties(_ url: URL, kind: MediaKind, metadataPatch: MetadataPatch) throws -> String {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { throw ProbeError.malformed("No image properties") }
+        if kind == .heic, properties[kCGImagePropertyIPTCDictionary as String] != nil,
+           !metadataPatch.targetedKeys.isDisjoint(with: ["artist", "copyright", "description"]) {
+            properties = removingDerivedIPTC(properties, targeted: metadataPatch.targetedKeys,
+                                             noAlternateStore: containsNoOtherTextStore(url))
+        }
         let tiffKeys = ["make": "Make", "model": "Model", "software": "Software", "hostComputer": "HostComputer", "modifyDate": "DateTime", "description": "ImageDescription", "artist": "Artist", "copyright": "Copyright", "title": "XPTitle", "keywords": "XPKeywords", "comments": "XPComment", "author": "XPAuthor", "rating": "Rating"]
         let exifKeys = ["lensMake": "LensMake", "lensModel": "LensModel", "iso": "ISOSpeedRatings", "exposureTime": "ExposureTime", "fNumber": "FNumber", "exposureCompensation": "ExposureBiasValue", "focalLength": "FocalLength", "focalLength35mm": "FocalLenIn35mmFilm", "meteringMode": "MeteringMode", "flash": "Flash", "whiteBalance": "WhiteBalance", "dateTimeOriginal": "DateTimeOriginal", "createDate": "DateTimeDigitized", "offsetTime": "OffsetTime", "offsetTimeOriginal": "OffsetTimeOriginal", "offsetTimeDigitized": "OffsetTimeDigitized"]
         let gpsKeys = ["latitude": ["Latitude", "LatitudeRef"], "longitude": ["Longitude", "LongitudeRef"], "altitude": ["Altitude", "AltitudeRef"], "imageDirection": ["ImgDirection", "ImgDirectionRef"]]

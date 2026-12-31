@@ -842,6 +842,43 @@ class RunnerTests: XCTestCase {
     } catch { print("Synthetic iOS \(label) diagnostic failed: \(error)") }
   }
 
+  func testNewScreenshotAutoSaveAndPreexistingEXIFReviewOnDeviceStore() async throws {
+    // Same synthetic two-IDAT transparent fixture as the Swift package. Its
+    // initial structure is independent of the UIKit renderer on this OS.
+    let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAALiMAAC4jAXilP3YAAAAFSURBVHicY/jP75dtNgAAAA5JREFUAAT/GRpAJBgAADbgCHn2gnoSAAAAAElFTkSuQmCC"))
+    let file = folder.appendingPathComponent("clean.png")
+    try bytes.write(to: file)
+    let root = folder.appendingPathComponent("clean-queue")
+    let autosave = folder.appendingPathComponent("verified-public")
+    let store = NativeSessionStore(authorize: {}, root: root, autoExportRoot: autosave)
+    let item = try await store.importFile(file)
+    let patch = MetadataPatch(values: ["model": .string("Test"), "iso": .number(200),
+                                      "author": .string("Été"), "rating": .number(5)])
+    let changed = try await store.processMetadata(sessionID: item.id, patch: patch)
+    let first = try XCTUnwrap(changed.processing)
+    XCTAssertTrue(NativeSessionStore.isFullyVerified(first.integrity))
+    XCTAssertNotNil(first.autoExportFolder)
+    let saved = autosave.appendingPathComponent(try XCTUnwrap(first.outputDisplayName))
+    XCTAssertEqual(try WholeFileDigest.sha256(saved), first.outputSHA256)
+    let recovered = NativeSessionStore(authorize: {}, root: root, autoExportRoot: autosave)
+    let copy = try await recovered.exportURL(sessionID: item.id, processingID: first.id, acknowledgeIncomplete: false)
+    XCTAssertEqual(try WholeFileDigest.sha256(copy), first.outputSHA256)
+    let importedAgain = try await recovered.importFile(saved)
+    let second = try await recovered.processMetadata(sessionID: importedAgain.id, patch: MetadataPatch(values: ["iso": .number(500)]))
+    let reviewed = try XCTUnwrap(second.processing)
+    XCTAssertEqual(reviewed.integrity.status, .incomplete)
+    XCTAssertNil(reviewed.autoExportFolder)
+    do {
+      _ = try await recovered.exportURL(sessionID: second.id, processingID: reviewed.id, acknowledgeIncomplete: false)
+      XCTFail("Existing PNG EXIF needs explicit review")
+    } catch NativeMediaError.unsupported { }
+    let acknowledged = try await recovered.exportURL(sessionID: second.id, processingID: reviewed.id, acknowledgeIncomplete: true)
+    XCTAssertEqual(try WholeFileDigest.sha256(acknowledged), reviewed.outputSHA256)
+    XCTAssertEqual(try WholeFileDigest.sha256(saved), first.outputSHA256)
+    XCTAssertEqual(try Data(contentsOf: file), bytes)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: autosave.path), [saved.lastPathComponent])
+  }
+
   func testPNGScreenshotImportFullProfileReservedFilenameExportAndRecovery() async throws {
     let provider = folder.appendingPathComponent("Screenshot.PNG")
     let original = png()
@@ -866,11 +903,15 @@ class RunnerTests: XCTestCase {
     try patch.validateReadback(output.outputInspection)
     XCTAssertFalse(output.integrity.checks.contains { $0.status == .failed })
     XCTAssertTrue(output.integrity.checks.contains { $0.name == "PNG compressed pixels and non-target chunks" && $0.status == .passed })
-    do {
-      _ = try await store.exportCopyURL(sessionID: imported.id, processingID: output.id, acknowledgeIncomplete: false)
-      XCTFail("Opaque PNG EXIF qualification must still require acknowledgment")
-    } catch NativeMediaError.unsupported { }
-    let exported = try await store.exportCopyURL(sessionID: imported.id, processingID: output.id, acknowledgeIncomplete: true)
+    let hasFullEvidence = output.integrity.checks.contains { $0.name == "new EXIF bytes" && $0.status == .passed }
+    XCTAssertEqual(NativeSessionStore.isFullyVerified(output.integrity), hasFullEvidence)
+    if !hasFullEvidence {
+      do {
+        _ = try await store.exportCopyURL(sessionID: imported.id, processingID: output.id, acknowledgeIncomplete: false)
+        XCTFail("Opaque PNG EXIF qualification must still require acknowledgment")
+      } catch NativeMediaError.unsupported { }
+    }
+    let exported = try await store.exportCopyURL(sessionID: imported.id, processingID: output.id, acknowledgeIncomplete: !hasFullEvidence)
     XCTAssertEqual(exported.lastPathComponent, expectedName)
     XCTAssertEqual(try WholeFileDigest.sha256(exported), output.outputSHA256)
     let recovered = NativeSessionStore(authorize: {}, root: root)
@@ -1382,6 +1423,7 @@ class RunnerTests: XCTestCase {
     let details = try XCTUnwrap(mapped.details as? [String: Any])
     XCTAssertEqual(details["stage"] as? String, "integrity")
     XCTAssertEqual(details["failedChecks"] as? [String], ["retained_metadata", "video_samples_track_1", "video_target_iso", "image_target_software"])
+    XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("new EXIF bytes"), ["added_image_fields"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("Processing report status mismatch"), ["report_status"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("Processing returned an inconsistent integrity report"), ["report_consistency"])
   }

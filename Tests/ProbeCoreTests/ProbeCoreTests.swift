@@ -61,6 +61,43 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertNotEqual(inventory.signatures, try JPEGInventory.read(second).signatures)
     }
 
+    func testJPEGWithNoPriorEXIFQualifiesOnlyWhenAllOriginalBytesSurvive() async throws {
+        let initial = folder.appendingPathComponent("synthetic.jpg")
+        try makeImage(initial, type: UTType.jpeg.identifier, orientation: 1)
+        var data = try Data(contentsOf: initial)
+        // Build a clean test input from this synthetic JPEG. Retain ICC/JFIF
+        // and remove the fixture generator's own descriptive segments only.
+        var i = 2
+        while i + 4 < data.count && data[i] == 0xff {
+            let code = data[i + 1]
+            if code == 0xda { break }
+            let size = Int(data[i + 2]) * 256 + Int(data[i + 3]) + 2
+            guard size >= 4, i + size <= data.count else { return XCTFail("Unexpected fixture segment") }
+            if code == 0xe1 || code == 0xed { data.removeSubrange(i..<(i + size)) }
+            else { i += size }
+        }
+        let input = folder.appendingPathComponent("clean.jpg")
+        let output = folder.appendingPathComponent("new.jpg")
+        try data.write(to: input)
+        let patch = MetadataPatch(values: ["make": .string("Studio"), "model": .string("Test"),
+                                            "iso": .number(100), "lensModel": .string("Test Lens")])
+        let result = try await MetadataEngine.processMetadataPatch(source: input, output: output, patch: patch,
+                                                                    integrityPolicy: .allowAdditionalMetadataChanges)
+        XCTAssertEqual(result.integrity.status, .verified, "\(result.integrity)")
+        XCTAssertEqual(try NewExifEvidence.check(source: input, output: output, kind: .jpeg, patch: patch), .matched)
+        var changed = try Data(contentsOf: output)
+        let region = try StillContainerMetadata.layout(output, kind: .jpeg).region
+        // A fill byte does not alter decoded pixels, but it is an unrequested change.
+        changed.insert(0xff, at: Int(region.offset + region.length))
+        let unexpected = folder.appendingPathComponent("unexpected.jpg")
+        try changed.write(to: unexpected)
+        let comparison = try await MediaIntegrity.compareMetadata(source: input, output: unexpected, patch: patch,
+                                                                 integrityPolicy: .allowAdditionalMetadataChanges)
+        XCTAssertEqual(comparison.status, .mismatch)
+        XCTAssertTrue(comparison.checks.contains { $0.name == "new EXIF bytes" && $0.status == .failed })
+        XCTAssertEqual(try Data(contentsOf: input), data)
+    }
+
     func testJPEGMetadataBetweenScansCannotSurviveAnApparentRemoval() throws {
         let source = folder.appendingPathComponent("two-scans.jpg")
         let signature = Data([0xff, 0xda, 0, 3, 2])
@@ -398,6 +435,43 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertFalse(result.integrity.checks.contains { $0.status == .failed })
         XCTAssertEqual(result.integrity.status, .incomplete)
     }
+    func testImageIOBylineMirrorsOnlyExcludeExactRequestedSingleValues() {
+        let tiff = kCGImagePropertyTIFFDictionary as String, iptc = kCGImagePropertyIPTCDictionary as String
+        let byline = kCGImagePropertyIPTCByline as String
+        let original: [String: Any] = [tiff: ["Artist": "Test Unit"]]
+        func retained(_ value: Any, fields: Set<String> = ["artist"], noOtherStore: Bool = true) -> [String: Any]? {
+            var properties = original
+            properties[iptc] = [byline: value, "Headline": "Preserve this"]
+            let result = MediaIntegrity.removingDerivedIPTC(properties, targeted: fields, noAlternateStore: noOtherStore)
+            return result[iptc] as? [String: Any]
+        }
+        XCTAssertEqual(retained(["Test Unit"])?["Headline"] as? String, "Preserve this")
+        XCTAssertNil(retained(["Test Unit"])?[byline])
+        XCTAssertNotNil(retained(["Test Unit"], noOtherStore: false)?[byline])
+        XCTAssertNotNil(retained(["Test Unit"], fields: ["author"])?[byline])
+        XCTAssertNotNil(retained(["Test Unit", "Contributor"])?[byline])
+        XCTAssertNotNil(retained(["Different"])?[byline])
+        XCTAssertNotNil(retained(["Test Unit "])?[byline])
+        XCTAssertNotNil(retained("Other")?[byline])
+    }
+
+    func testHEICAttributionRoundTripPreservesOtherImageProperties() async throws {
+        let input = folder.appendingPathComponent("image.heic")
+        let edited = folder.appendingPathComponent("artist.heic")
+        let removed = folder.appendingPathComponent("removed.heic")
+        try makeImage(input, type: UTType.heic.identifier, orientation: 6)
+        let patch = MetadataPatch(values: ["artist": .string("Unit A"), "description": .string("Example chart"),
+                                           "copyright": .string("Studio Test"), "author": .string("Été")])
+        let result = try await MetadataEngine.processMetadataPatch(source: input, output: edited, patch: patch)
+        XCTAssertFalse(result.integrity.checks.contains { $0.status == .failed })
+        XCTAssertEqual(result.integrity.status, .incomplete)
+        let removal = MetadataPatch(removals: ["artist", "description", "copyright"])
+        let cleared = try await MetadataEngine.processMetadataPatch(source: edited, output: removed, patch: removal)
+        try removal.validateReadback(cleared.outputInspection)
+        XCTAssertEqual(cleared.outputInspection.metadata["author"], "Été")
+        XCTAssertEqual(cleared.outputInspection.structure, result.sourceInspection.structure)
+    }
+
     func testEditorPhotoReadbackSamples() async throws {
         for (kind, type) in [(MediaKind.jpeg, UTType.jpeg), (MediaKind.heic, UTType.heic)] {
             let name = kind.rawValue

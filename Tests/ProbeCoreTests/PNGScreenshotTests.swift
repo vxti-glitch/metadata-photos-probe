@@ -74,6 +74,103 @@ final class PNGScreenshotTests: XCTestCase {
         XCTAssertEqual(read.metadata["iso"], "400")
     }
 
+    func testFirstEXIFInsertionRecordsAllNewBytesWithoutChangingPixels() async throws {
+        for type: UInt8 in [2, 3, 6] {
+            let input = folder.appendingPathComponent("clean-\(type).png")
+            let output = folder.appendingPathComponent("new-\(type).png")
+            let bytes = screenshot(colorType: type)
+            try bytes.write(to: input)
+            var patch = profilePatch()
+            patch.values["title"] = .string("検証")
+            patch.values["comments"] = .string("Été")
+            patch.values["whiteBalance"] = .number(1)
+            patch.values["rating"] = .number(4)
+            patch.values["exposureCompensation"] = .number(-0.5)
+            let result = try await MetadataEngine.processMetadataPatch(source: input, output: output, patch: patch,
+                                                                        integrityPolicy: .allowAdditionalMetadataChanges)
+            XCTAssertEqual(result.integrity.status, .verified, "\(result.integrity)")
+            XCTAssertTrue(result.integrity.limitations.isEmpty)
+            XCTAssertTrue(result.integrity.checks.allSatisfy { $0.status == .passed })
+            XCTAssertTrue(result.integrity.checks.contains { $0.name == "new EXIF bytes" })
+            XCTAssertEqual(try Data(contentsOf: input), bytes)
+            let second = folder.appendingPathComponent("repeat-\(type).png")
+            let change = MetadataPatch(values: ["iso": .number(120)])
+            let replacement = try await MetadataEngine.processMetadataPatch(source: output, output: second, patch: change,
+                                                                               integrityPolicy: .allowAdditionalMetadataChanges)
+            XCTAssertEqual(replacement.integrity.status, .incomplete)
+            XCTAssertFalse(replacement.integrity.limitations.isEmpty)
+        }
+    }
+
+    func testNewEXIFOnlyQualifiesFullyAccountedChanges() throws {
+        var patch = profilePatch()
+        patch.values["title"] = .string("測試")
+        patch.values["comments"] = .string("ABC")
+        patch.values["author"] = .string("Author")
+        patch.values["keywords"] = .string("A; B")
+        patch.values["rating"] = .number(4)
+        patch.values["description"] = .string("Synthetic")
+        patch.values["artist"] = .string("Editor")
+        patch.values["copyright"] = .string("Test")
+        patch.values["whiteBalance"] = .number(1)
+        patch.values["exposureCompensation"] = .number(-0.125)
+        patch.values["latitude"] = .number(-12.345)
+        patch.values["longitude"] = .number(0)
+        patch.values["imageDirection"] = .number(359.125)
+        patch.values["altitude"] = .number(-25.5)
+        XCTAssertEqual(Set(patch.values.keys), Set(MetadataPatch.supportedKeys(for: .png)))
+        let data = try ExifMetadataEditor.patch(ExifMetadataEditor.empty, patch: patch)
+        XCTAssertTrue(NewExifEvidence.matches(data, patch: patch))
+        for key in patch.values.keys {
+            var missing = patch
+            missing.values.removeValue(forKey: key)
+            XCTAssertFalse(NewExifEvidence.matches(data, patch: missing), key)
+        }
+        var north = patch
+        north.values["latitude"] = .number(12.345)
+        XCTAssertFalse(NewExifEvidence.matches(data, patch: north))
+        var west = patch
+        west.values["longitude"] = .number(-1.25)
+        XCTAssertFalse(NewExifEvidence.matches(data, patch: west))
+        XCTAssertFalse(NewExifEvidence.matches(data + Data([1]), patch: patch))
+        var hidden = data
+        hidden[8] = 1
+        XCTAssertFalse(NewExifEvidence.matches(hidden, patch: patch))
+        var dangling = data
+        dangling[dangling.count - 4] = 8
+        XCTAssertFalse(NewExifEvidence.matches(dangling, patch: patch))
+        var altered = data
+        let make = try XCTUnwrap(data.range(of: Data("Apple\0".utf8)))
+        altered[make.lowerBound] ^= 1
+        XCTAssertFalse(NewExifEvidence.matches(altered, patch: patch))
+        for count in [0, 1, 2, 4, 8, 16, 32, data.count / 2, data.count - 1] {
+            XCTAssertFalse(NewExifEvidence.matches(Data(data.prefix(count)), patch: patch))
+        }
+        let cleared = MetadataPatch(values: ["iso": .number(160)], removals: ["lensMake", "latitude", "longitude", "model"])
+        XCTAssertTrue(NewExifEvidence.matches(try ExifMetadataEditor.patch(ExifMetadataEditor.empty, patch: cleared), patch: cleared))
+    }
+
+    func testUnrequestedFieldAndNonEXIFBytesBlockNewInsertionProof() async throws {
+        let input = folder.appendingPathComponent("src.png")
+        let changed = folder.appendingPathComponent("more.png")
+        try screenshot(colorType: 6).write(to: input)
+        let patch = MetadataPatch(values: ["model": .string("Test Camera")])
+        var other = patch
+        other.values["author"] = .string("Another field")
+        try StillContainerMetadata.write(source: input, output: changed, kind: .png, patch: other)
+        XCTAssertEqual(try NewExifEvidence.check(source: input, output: changed, kind: .png, patch: patch), .mismatch)
+        let report = try await MediaIntegrity.compareMetadata(source: input, output: changed, patch: patch,
+                                                              integrityPolicy: .allowAdditionalMetadataChanges)
+        XCTAssertEqual(report.status, .mismatch)
+        XCTAssertTrue(report.checks.contains { $0.name == "new EXIF bytes" && $0.status == .failed })
+        let different = folder.appendingPathComponent("different.png")
+        try screenshot(colorType: 2).write(to: different)
+        XCTAssertEqual(try NewExifEvidence.check(source: different, output: changed, kind: .png, patch: other), .mismatch)
+        let text = folder.appendingPathComponent("text.png")
+        try screenshot(colorType: 6, text: true).write(to: text)
+        XCTAssertEqual(try NewExifEvidence.check(source: text, output: changed, kind: .png, patch: other), .outsideScope)
+    }
+
     func testMetadataFreeRGBRGBAAndPaletteScreenshotsAcceptFullProfileWithoutConversion() async throws {
         for colorType in [UInt8(2), 6, 3] {
             let source = folder.appendingPathComponent("screenshot-\(colorType).png")

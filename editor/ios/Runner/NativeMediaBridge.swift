@@ -906,6 +906,7 @@ final class NativeMediaBridge: NSObject {
             "exposed embedded location": "retained_location",
             "exact complete file bytes": "complete_file_bytes",
             "image presentation": "image_presentation",
+            "new EXIF bytes": "added_image_fields",
             "ImageIO exposed non-target properties": "image_properties",
             "ImageIO non-target properties": "image_properties",
             "JPEG compressed scans and coding segments": "jpeg_compressed_data",
