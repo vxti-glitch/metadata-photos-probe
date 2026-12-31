@@ -1,0 +1,286 @@
+// Dart · editor_controls.dart · Flutter · primary actions by stage and destination
+part of '../metadata_form.dart';
+
+extension _EditorControls on _MetadataFormState {
+  Widget _primaryActionBar() {
+    final c = widget.controller;
+    final busy = c.busy || _startingCopy || _updatingReview;
+    final colors = AppTheme.of(context);
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .35,
+        ),
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: switch (_stage) {
+              _FormStage.result => _resultFooterActions(),
+              _FormStage.edit => [
+                Row(
+                  children: [
+                    IconButton(
+                      key: const Key('undoEdit'),
+                      tooltip: 'Undo edit',
+                      onPressed: !busy && _history.canUndo
+                          ? () => _step(false)
+                          : null,
+                      icon: const Icon(
+                        CupertinoIcons.arrow_uturn_left,
+                        size: 20,
+                      ),
+                    ),
+                    Expanded(
+                      child: FilledButton(
+                        key: const Key('primaryeditAction'),
+                        style: FilledButton.styleFrom(
+                          foregroundColor: colors.accent,
+                          backgroundColor: Colors.transparent,
+                          disabledBackgroundColor: Colors.transparent,
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                        ),
+                        onPressed: !busy && !_preparingDraft
+                            ? _reviewChanges
+                            : null,
+                        child: Text(
+                          widget.batch
+                              ? 'Review ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
+                              : 'Review changes',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('redoEdit'),
+                      tooltip: 'Redo edit',
+                      onPressed: !busy && _history.canRedo
+                          ? () => _step(true)
+                          : null,
+                      icon: const Icon(
+                        CupertinoIcons.arrow_uturn_right,
+                        size: 20,
+                      ),
+                    ),
+                  ],
+                ),
+                MainAction(
+                  key: const Key('processCopy'),
+                  label: c.preferences.reviewFirst
+                      ? 'Review & process'
+                      : widget.batch
+                      ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
+                      : 'Process copy',
+                  icon: CupertinoIcons.check_mark,
+                  onPressed: busy || _preparingDraft ? null : _quickProcess,
+                  busy: _startingCopy && c.busy,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  widget.batch
+                      ? 'Your originals stay unchanged.'
+                      : 'Your original stays unchanged.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.muted, fontSize: 12),
+                ),
+              ],
+              _FormStage.review => [
+                FilledButton.icon(
+                  key: const Key('primaryreviewAction'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 52),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    backgroundColor: colors.button,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: busy || _reviewedNames.isEmpty
+                      ? null
+                      : _createReviewedCopy,
+                  icon: const Icon(CupertinoIcons.check_mark, size: 20),
+                  label: Text(
+                    widget.controller.hasWorkToResume
+                        ? 'Review unfinished files'
+                        : widget.batch
+                        ? 'Create ${_reviewedNames.length} copies'
+                        : 'Create edited copy',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                TextButton(
+                  key: const Key('returnToEdit'),
+                  onPressed: busy ? null : _returnToEdit,
+                  child: const Text('Back to edit'),
+                ),
+              ],
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _resultFooterActions() {
+    final c = widget.controller;
+    final preferred = c.bridge is DeliveryService
+        ? c.preferences.destination
+        : Destination.files;
+    final showOptions =
+        c.bridge is DeliveryService &&
+        (preferred != Destination.files || c.preferences.confirmSave);
+    Future<void> openSave(List<MediaSession> copies, Destination destination) =>
+        SaveScreen.open(
+          context,
+          c,
+          copies,
+          start: destination,
+          accepted: {
+            for (final item in copies)
+              if ((widget.batch ? _acknowledgeBatchExport : c.acknowledged) &&
+                  item.processing != null)
+                item.processing!.id,
+          },
+        );
+    if (!widget.batch) {
+      final current =
+          widget.controller.sessions
+              .where((session) => session.id == widget.session.id)
+              .firstOrNull ??
+          widget.session;
+      final output = current.processing;
+      final isNew = output != null && _resultIsCurrent(current);
+      final canExport =
+          isNew &&
+          (widget.controller.canExport ||
+              (showOptions &&
+                  output.needsRecheck &&
+                  !output.integrity.hasMismatch &&
+                  !c.busy));
+      return [
+        FilledButton.icon(
+          key: const Key('exportFiles'),
+          onPressed: !canExport
+              ? null
+              : showOptions
+              ? () => openSave([current], preferred)
+              : c.exportFiles,
+          icon: Icon(
+            showOptions ? preferred.symbol : Icons.folder_shared_outlined,
+          ),
+          label: Text(preferred.verb),
+        ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          runSpacing: 0,
+          children: [
+            TextButton.icon(
+              key: const Key('shareFiles'),
+              onPressed: !canExport
+                  ? null
+                  : showOptions
+                  ? () => openSave(
+                      [current],
+                      preferred == Destination.share
+                          ? Destination.files
+                          : Destination.share,
+                    )
+                  : c.shareFiles,
+              icon: Icon(
+                preferred == Destination.share
+                    ? Icons.folder_open
+                    : Icons.ios_share_outlined,
+              ),
+              label: Text(
+                preferred == Destination.share
+                    ? 'Export to Files'
+                    : 'Share copy',
+              ),
+            ),
+            TextButton(
+              key: const Key('primaryresultAction'),
+              onPressed: widget.controller.busy ? null : _returnToEdit,
+              child: const Text('Back to edit'),
+            ),
+          ],
+        ),
+      ];
+    }
+    final outputs = _newBatchOutputs();
+    final canExport =
+        outputs.isNotEmpty &&
+        outputs.every(
+          (session) =>
+              !session.processing!.integrity.hasMismatch &&
+              ((showOptions && session.processing!.needsRecheck) ||
+                  !session.processing!.integrity.needsAcknowledgment ||
+                  _acknowledgeBatchExport),
+        ) &&
+        !widget.controller.busy;
+    return [
+      FilledButton.icon(
+        key: const Key('exportReadyBatchCopies'),
+        onPressed: canExport
+            ? showOptions
+                  ? () => openSave(outputs, preferred)
+                  : () => widget.controller.exportSelectedBatch(
+                      acknowledgeIncomplete: _acknowledgeBatchExport,
+                      onlyReady: true,
+                    )
+            : null,
+        icon: Icon(
+          showOptions ? preferred.symbol : Icons.folder_shared_outlined,
+        ),
+        label: Text(showOptions ? preferred.verb : 'Export processed copies'),
+      ),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        runSpacing: 0,
+        children: [
+          TextButton.icon(
+            key: const Key('shareReadyBatchCopies'),
+            onPressed: canExport
+                ? showOptions
+                      ? () => openSave(
+                          outputs,
+                          preferred == Destination.share
+                              ? Destination.files
+                              : Destination.share,
+                        )
+                      : () => widget.controller.shareSelectedBatch(
+                          acknowledgeIncomplete: _acknowledgeBatchExport,
+                          onlyReady: true,
+                        )
+                : null,
+            icon: Icon(
+              preferred == Destination.share
+                  ? Icons.folder_open
+                  : Icons.ios_share_outlined,
+            ),
+            label: Text(
+              preferred == Destination.share
+                  ? 'Export to Files'
+                  : 'Share copies',
+            ),
+          ),
+          TextButton(
+            key: const Key('primaryresultAction'),
+            onPressed: widget.controller.busy ? null : _returnToEdit,
+            child: const Text('Back to edit'),
+          ),
+        ],
+      ),
+    ];
+  }
+}

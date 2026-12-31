@@ -1,0 +1,218 @@
+// Dart · draft_time.dart · Flutter · capture times, related fields and original offsets
+part of '../metadata_form.dart';
+
+extension _DraftTime on _MetadataFormState {
+  String get _dateIntent {
+    if (_relativeShift != null) return 'custom';
+    if (_MetadataFormState._dateFieldKeys.any(
+      (key) =>
+          explicitOverrides.contains(key) &&
+          (modes[key] == 'set' || modes[key] == 'remove'),
+    )) {
+      return _quickDateSelected ? 'set' : 'custom';
+    }
+    if (settings.randomizeDates) return 'randomize';
+    if (_quickDateSelected) return 'set';
+    if (_MetadataFormState._dateFieldKeys.any(
+      (key) => modes[key] == 'set' || modes[key] == 'remove',
+    )) {
+      return 'custom';
+    }
+    return 'keep';
+  }
+
+  void _clearDateDrafts() {
+    _relativeShift = null;
+    _generatedDateFamily = null;
+    _locks.removeAll(linkedDateFields);
+    _quickDateSelected = false;
+    for (final key in _MetadataFormState._dateFieldKeys) {
+      if (!inputs.containsKey(key)) continue;
+      modes[key] = 'keep';
+      inputs[key]!.text =
+          widget.session.inspection.metadata[key] ??
+          (key == 'lensModel'
+              ? widget.session.inspection.metadata['lens']
+              : null) ??
+          '';
+      explicitOverrides.remove(key);
+    }
+  }
+
+  Future<void> _setDateIntent(String intent) async {
+    if (widget.controller.busy) return;
+    if (intent == 'keep' || intent == 'randomize') {
+      try {
+        final next = settings.withAutomaticDates(intent == 'randomize');
+        final family = next.randomizeDates
+            ? _completeGeneratedDateFamily(
+                captureDatePatch(
+                  next.selectDate(random, DateTime.now()),
+                  image: widget.session.inspection.kind.isImage,
+                ),
+              )
+            : null;
+        _updateDraft(() {
+          _clearDateDrafts();
+          settings = next;
+          _generatedDateFamily = family;
+          for (final e
+              in family?.values.entries ?? <MapEntry<String, Object>>[]) {
+            if (!supported.contains(e.key)) continue;
+            modes[e.key] = 'set';
+            inputs[e.key]?.text = e.value.toString();
+          }
+          formError = null;
+        });
+      } on FormatException catch (e) {
+        _updateDraft(() => formError = e.message);
+      }
+      return;
+    }
+    final previousSettings = settings;
+    settings = settings.withAutomaticDates(false);
+    final selected = await _pickCaptureDate();
+    if (!selected) settings = previousSettings;
+  }
+
+  Widget _automaticDates() {
+    if (!widget.fillAvailableSpace) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CheckboxListTile(
+            key: const Key('automaticDates'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: settings.randomizeDates,
+            onChanged: widget.controller.busy
+                ? null
+                : (enabled) => _settingsChanged(
+                    settings.withAutomaticDates(enabled ?? false),
+                  ),
+            title: const Text('Randomize date & time'),
+            subtitle: const Text(
+              'Off keeps original dates unless you set them manually.',
+            ),
+          ),
+          if (!settings.randomizeDates)
+            OutlinedButton.icon(
+              key: const Key('setCaptureDate'),
+              onPressed: widget.controller.busy ? null : _pickCaptureDate,
+              icon: const Icon(Icons.event_outlined),
+              label: const Text('Set date & time'),
+            ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Date & time',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SegmentedButton<String>(
+          key: const Key('dateIntentSegment'),
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 'keep', label: Text('Keep original')),
+            ButtonSegment(value: 'set', label: Text('Set')),
+            ButtonSegment(value: 'randomize', label: Text('Randomize')),
+          ],
+          emptySelectionAllowed: true,
+          selected: _dateIntent == 'custom' ? {} : {_dateIntent},
+          onSelectionChanged: widget.controller.busy
+              ? null
+              : (selection) {
+                  if (selection.isNotEmpty) _setDateIntent(selection.first);
+                },
+        ),
+        const SizedBox(height: 6),
+        Text(switch (_dateIntent) {
+          'set' =>
+            'Choose a capture time; supported date fields update together.',
+          'randomize' =>
+            'Create a randomized capture time within your date settings.',
+          'custom' =>
+            'Custom date edits or removals are staged in Advanced metadata.',
+          _ => 'Preserve each original date and time.',
+        }, style: TextStyle(color: AppTheme.of(context).muted, fontSize: 12)),
+        if (_dateIntent == 'set')
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('changeCaptureDate'),
+              onPressed: widget.controller.busy ? null : _pickCaptureDate,
+              icon: const Icon(Icons.edit_calendar_outlined, size: 16),
+              label: const Text('Change date & time'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<bool> _pickCaptureDate() async {
+    final text = inputs['dateTimeOriginal']!.text;
+    final exif = RegExp(r'^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$')
+        .firstMatch(text);
+    final parsed = exif == null
+        ? DateTime.tryParse(text)
+        : DateTime(
+            int.parse(exif.group(1)!),
+            int.parse(exif.group(2)!),
+            int.parse(exif.group(3)!),
+            int.parse(exif.group(4)!),
+            int.parse(exif.group(5)!),
+            int.parse(exif.group(6)!),
+          );
+    final initial = parsed?.toLocal() ?? DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial.year >= 1900 && initial.year <= 2037
+          ? initial
+          : DateTime.now(),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2038, 1, 1),
+    );
+    if (date == null || !mounted || widget.controller.busy) return false;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+    );
+    if (time == null || !mounted || widget.controller.busy) return false;
+    final selection = checkedLocalTime(date, time.hour, time.minute);
+    if (selection == null) {
+      _updateDraft(
+        () => formError = 'This time is missing or repeats during a clock change. Enter the timestamp and offset in Manual editing.',
+      );
+      return false;
+    }
+    final patch = captureDatePatch(
+      selection,
+      image: widget.session.inspection.kind.isImage,
+    );
+    _updateDraft(() {
+      _relativeShift = null;
+      _quickDateSelected = true;
+      for (final e in patch.values.entries) {
+        if (!supported.contains(e.key)) continue;
+        // A timezone explicitly entered in the manual editor takes precedence.
+        if (e.key.startsWith('offsetTime') &&
+            modes[e.key] == 'set' &&
+            inputs[e.key]!.text != profileBaseline?.values[e.key]?.toString()) {
+          continue;
+        }
+        inputs[e.key]!.text = e.value.toString();
+        modes[e.key] = 'set';
+        explicitOverrides.add(e.key);
+      }
+      formError = null;
+    });
+    return true;
+  }
+}

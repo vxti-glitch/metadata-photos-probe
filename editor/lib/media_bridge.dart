@@ -74,21 +74,36 @@ class NativeMediaBridge
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
   final MethodChannel _channel;
+
+  // A read can be abandoned if a channel reply is lost on resume. Never
+  // time out a write this way: the native commit could still be in flight.
+  static Future<T> _read<T>(Future<T> reply, {int seconds = 30}) =>
+      reply.timeout(
+        Duration(seconds: seconds),
+        onTimeout: () {
+          throw PlatformException(
+            code: 'read_timeout',
+            message: 'The app is taking too long to read saved information. Wait a moment and try again.',
+          );
+        },
+      );
+
   late final _workspace = WorkspaceWire(_channel);
 
   @override
-  Future<DiagnosticChecks> runDiagnostics() async =>
-      DiagnosticChecks.read(await _workspace.runDiagnostics());
+  Future<DiagnosticChecks> runDiagnostics() async => DiagnosticChecks.read(
+    await _read(_workspace.runDiagnostics(), seconds: 60),
+  );
   @override
   Future<PublishedBuild> checkUpdates() async =>
-      PublishedBuild.read(await _workspace.checkUpdates());
+      PublishedBuild.read(await _read(_workspace.checkUpdates()));
   @override
   Future<bool> openUpdate() async =>
       (await _workspace.openUpdate())['opened'] == true;
 
   @override
   Future<List<SaveReceipt>> deliveryHistory() async =>
-      SaveReceipt.list(await _workspace.deliveryHistory());
+      SaveReceipt.list(await _read(_workspace.deliveryHistory()));
 
   @override
   Future<List<SaveReceipt>> checkDestination(
@@ -142,7 +157,7 @@ class NativeMediaBridge
 
   @override
   Future<StorageSnapshot> storageSnapshot() async =>
-      StorageSnapshot.decode(await _workspace.storageSnapshot());
+      StorageSnapshot.decode(await _read(_workspace.storageSnapshot()));
   @override
   Future<StorageSnapshot> clearTemporary() async =>
       StorageSnapshot.decode(await _workspace.clearTemporary());
@@ -253,9 +268,12 @@ class NativeMediaBridge
     String processingId,
   ) async {
     final result = MediaSession.decode(
-      await _workspace.verifyReceipt(
-        sessionId: sessionId,
-        processingId: processingId,
+      await _read(
+        _workspace.verifyReceipt(
+          sessionId: sessionId,
+          processingId: processingId,
+        ),
+        seconds: 300,
       ),
     );
     if (result.processing?.needsRecheck != false ||
@@ -351,11 +369,14 @@ class NativeMediaBridge
 
   @override
   Future<MediaCapabilities> capabilities() async => MediaCapabilities.decode(
-    await _channel.invokeMethod<Object?>('capabilities'),
+    await _read(_channel.invokeMethod<Object?>('capabilities')),
   );
   @override
   Future<List<MediaSession>> listSessions() async {
-    final result = await _channel.invokeMethod<Object?>('listSessions');
+    final result = await _read(
+      _channel.invokeMethod<Object?>('listSessions'),
+      seconds: 60,
+    );
     if (result is! List) {
       throw const FormatException('Invalid session history.');
     }
@@ -422,8 +443,9 @@ class NativeMediaBridge
   }
 
   @override
-  Future<Map<String, Object?>> loadEditorState() async =>
-      objectMap(await _channel.invokeMethod<Object?>('loadEditorState'));
+  Future<Map<String, Object?>> loadEditorState() async => objectMap(
+    await _read(_channel.invokeMethod<Object?>('loadEditorState'), seconds: 60),
+  );
   @override
   Future<void> saveEditorState(Map<String, Object?> state) =>
       _channel.invokeMethod<void>('saveEditorState', {'state': state});
@@ -594,7 +616,10 @@ class NativeMediaBridge
   @override
   Future<Map<String, String>?> getHostDevice() async {
     try {
-      final result = await _channel.invokeMethod<Object?>('getHostDevice');
+      final result = await _read(
+        _channel.invokeMethod<Object?>('getHostDevice'),
+        seconds: 5,
+      );
       if (result is! Map) return null;
       return result.map(
         (key, value) => MapEntry(key.toString(), value.toString()),

@@ -7,6 +7,7 @@ import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/job_executor.dart';
+import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/recovery.dart' show newPlanId;
 
 import 'fake_media_bridge.dart';
@@ -144,6 +145,117 @@ Map<String, MetadataPatch> plan(FakeMediaBridge b) => {
 };
 
 void main() {
+  test('a canceled native write that completed is checked once and never sent twice', () async {
+    final b = DurableLab(1)..metadataLease = Completer<void>();
+    final c = await open(b);
+    c.select(c.sessions.single);
+    final processing = c.processMetadata(patch);
+    for (var attempts = 0; b.calls.isEmpty && attempts < 100; attempts++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(b.calls, hasLength(1));
+    await c.cancel();
+    b.metadataLease!.complete();
+    await processing;
+    expect(c.notice, contains('cancellation'));
+    expect(c.queue.single.stage, WorkStage.review);
+    expect(c.completedCopies, isEmpty);
+    expect(c.canExport, isFalse);
+    expect(c.queue.single.matches(c.sessions.single), isTrue);
+    await c.deliverCopies(Destination.files, c.sessions);
+    expect(b.exports, 0);
+    expect(c.error, contains('unfinished edit'));
+    await c.retryBatch();
+    expect(b.calls, hasLength(1));
+    expect(b.checks, isEmpty);
+    await c.useExistingCopy(sourceId);
+    expect(b.checks, [sourceId]);
+    expect(c.queue.single.stage, WorkStage.completed);
+    expect(
+      c.completedCopies.single.processing!.id,
+      c.queue.single.processingId,
+    );
+    expect(c.canExport, isTrue);
+    expect(b.calls, hasLength(1));
+  });
+
+  test('a blocked second edit never reports an older result as new', () async {
+    final b = DurableLab(1);
+    final c = await open(b);
+    c.select(c.sessions.single);
+    await c.processMetadata(patch);
+    final completed = c.queue.single;
+    expect(c.notice, 'Processed copy ready.');
+    expect(completed.catalogRevision, cameraCatalogRevision);
+    final next = MetadataPatch(values: {'iso': 420});
+    c.receiptIssue = true;
+    await c.processMetadata(next);
+    expect(c.error, contains('previous save'));
+    expect(c.notice, isNull);
+    c.receiptIssue = false;
+    b.reservationError = const FormatException('Cannot reserve name.');
+    await c.processMetadata(next);
+    expect(c.error, isNotNull);
+    expect(c.notice, isNot('Processed copy ready.'));
+    b.reservationError = null;
+    b.stateSaveError = const FormatException('Storage not available.');
+    await c.processMetadata(next);
+    expect(c.error, isNotNull);
+    expect(c.notice, isNot('Processed copy ready.'));
+    expect(c.queue.single, same(completed));
+    expect(b.calls, hasLength(1));
+  });
+
+  test(
+    'a new plan cannot replace the same failed file without a deliberate skip',
+    () async {
+      final b = DurableLab(1)..reject.add(sourceId);
+      final c = await open(b);
+      c.select(c.sessions.single);
+      await c.processMetadata(patch);
+      final failed = c.queue.single;
+      expect(failed.stage, WorkStage.failed);
+      expect(failed.catalogRevision, cameraCatalogRevision);
+      final next = MetadataPatch(values: {'iso': 440});
+      b.reject.clear();
+      await c.processMetadata(next);
+      expect(c.error, contains('unfinished'));
+      expect(c.queue.single, same(failed));
+      expect(b.calls, hasLength(1));
+      final restored = await open(b);
+      expect(restored.queue.single.planId, failed.planId);
+      expect(restored.queue.single.catalogRevision, cameraCatalogRevision);
+      restored.select(restored.sessions.single);
+      await restored.skipJob(sourceId);
+      await restored.processMetadata(next);
+      expect(restored.queue.single.patch.equivalent(next), isTrue);
+      expect(restored.queue.single.planId, isNot(failed.planId));
+      expect(b.calls, hasLength(2));
+    },
+  );
+
+  test(
+    'legacy plans preserve unknown revision while new plans retain their own',
+    () {
+      final row = QueueItem(sourceId, patch);
+      expect(QueueItem.decode(row.toMap()).catalogRevision, isNull);
+      final raw = {...row.toMap(), 'catalogRevision': '2026-12-01'};
+      expect(QueueItem.decode(raw).toMap()['catalogRevision'], '2026-12-01');
+      for (final revision in [
+        false,
+        'v2',
+        '2026-04-31',
+        '../2026-10-01',
+        '2026-01-10\n',
+      ]) {
+        expect(
+          () => QueueItem.decode({...raw, 'catalogRevision': revision}),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
   test('a lost v2 output requires review and cannot silently repeat', () async {
     final row = QueueItem(
       idFor(1),
@@ -180,6 +292,7 @@ void main() {
       planId: newPlanId(),
       reservedName: 'IMG_3714.JPG',
       automaticSave: false,
+      catalogRevision: '2026-11-10',
     );
     b.editorState = {
       'schemaVersion': 1,
@@ -198,6 +311,7 @@ void main() {
     expect(row.sourceDigest, old.sourceDigest);
     expect(row.patch.equivalent(old.patch), isTrue);
     expect(row.automaticSave, isFalse);
+    expect(row.catalogRevision, old.catalogRevision);
     expect(row.planId, isNot(old.planId));
     expect(row.stage, WorkStage.pending);
     expect(b.calls, isEmpty);

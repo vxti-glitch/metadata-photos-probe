@@ -221,6 +221,16 @@ extension DeliveryActions on EditorController {
     bool batch = false,
   }) async {
     if (!_current(generation)) return;
+    final heldPlans = queue
+        .where((r) => !r.finished)
+        .map((q) => q.planId)
+        .whereType<String>()
+        .toSet();
+    if (current.any((s) => heldPlans.contains(s.processing?.planId))) {
+      throw const FormatException(
+        'Check the unfinished edit before saving this copy.',
+      );
+    }
     final targets = deliveryTargets(current, accepted);
     final api = bridge;
     bool done;

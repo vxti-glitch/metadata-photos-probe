@@ -1,0 +1,269 @@
+// Dart · batch_execution.dart · Flutter · queue admission, checkpoint, execution and receipt reconciliation
+part of '../editor_controller.dart';
+
+extension _BatchExecution on EditorController {
+  Future<void> _processReviewedBatch(
+    Map<String, MetadataPatch> patches, {
+    bool retry = false,
+    String? presetId,
+  }) async {
+    if (busy || !ready || patches.isEmpty) return;
+    final sources = {for (final s in _sessions) s.id: s};
+    final ids = patches.keys.toSet();
+    if (receiptIssue ||
+        unconfirmedSaves.any(
+          (r) => ids.any((id) => sources[id]?.processing?.id == r.output),
+        )) {
+      error = 'Check the previous save in Save options before editing this file again.';
+      recordError(error!, code: 'ERR_EXPORT_UNREADY');
+      return;
+    }
+    if (ids.length > 100) {
+      error = 'Choose up to 100 files at a time.';
+      _emit();
+      return;
+    }
+    final wasBatchMode = isBatchMode;
+    final priorSelectionId = selected?.id;
+    for (final entry in patches.entries) {
+      final s = sources[entry.key];
+      final invalid = entry.value.validate(
+        image: s?.inspection.kind.isImage == true,
+      );
+      final supported = s == null
+          ? const <String>{}
+          : capabilities!.fieldsFor(s.inspection.kind);
+      if (s == null ||
+          invalid != null ||
+          !supported.containsAll(entry.value.values.keys) ||
+          !supported.containsAll(entry.value.removals)) {
+        error = invalid ?? 'A batch field is unsupported.';
+        _emit();
+        return;
+      }
+    }
+    final service = bridge;
+    final executor = service is JobExecutor ? service as JobExecutor : null;
+    if (retry &&
+        (!ids.every(
+          (id) => queue.any(
+            (q) =>
+                q.sessionId == id &&
+                (q.canRetry || q.canResume) &&
+                q.patch.equivalent(patches[id]!),
+          ),
+        ))) {
+      error = 'Choose a waiting or failed file.';
+      _emit();
+      return;
+    }
+    if (!retry && hasWorkToResume) {
+      notice = null;
+      error = 'Resume or skip unfinished files before starting another edit.';
+      _emit();
+      return;
+    }
+    await _run(EditorOperation.processing, (generation) async {
+      _batchRunning = true;
+      _pauseRequested = false;
+      _multipleJobs = ids.length > 1;
+      _pauseMessage = null;
+      try {
+        if (executor != null) {
+          final nameless = ids
+              .where((id) => !_reviewedNames.containsKey(id))
+              .toList();
+          if (nameless.isNotEmpty) {
+            final assigned = await bridge.reserveOutputNames(nameless);
+            if (!_current(generation)) return;
+            _reviewedNames.addAll(assigned);
+          }
+          if (ids.any(
+            (id) =>
+                sources[id]?.sourceDigest == null || _reviewedNames[id] == null,
+          )) {
+            throw const FormatException(
+              'The original or its filename could not be confirmed.',
+            );
+          }
+        }
+        final prior = queue;
+        final priorLog = activity;
+        if (!retry) {
+          queue = [
+            for (final entry in patches.entries)
+              QueueItem(
+                entry.key,
+                entry.value,
+                reservedName: _reviewedNames[entry.key],
+                sourceDigest: sources[entry.key]!.sourceDigest,
+                planId: executor == null ? null : newPlanId(),
+                automaticSave: automaticSave,
+                catalogRevision: cameraCatalogRevision,
+              ),
+          ];
+        }
+        if (!retry || activity.active == null) {
+          activity = activity.starting(
+            queue,
+            presets.any((p) => p.id == presetId) ? presetId : null,
+          );
+        }
+        queueCompleted = queueCompletedCount;
+        try {
+          await _persist();
+        } catch (_) {
+          activity = priorLog;
+          queue = prior;
+          rethrow;
+        }
+        _emit();
+        for (final item in List<QueueItem>.of(queue)) {
+          if (!_current(generation) || _pauseRequested) break;
+          if (!ids.contains(item.sessionId) ||
+              !(item.canRetry || item.canResume)) {
+            continue;
+          }
+          final source = _sessions
+              .where((s) => s.id == item.sessionId)
+              .firstOrNull;
+          if (source == null ||
+              item.sourceDigest != null &&
+                  item.sourceDigest != source.sourceDigest) {
+            item.restore(null);
+            await _persist();
+            _emit();
+            continue;
+          }
+          if (executor != null) {
+            item.planId ??= newPlanId();
+            item.sourceDigest ??= source.sourceDigest;
+            item.reservedName ??= _reviewedNames[source.id];
+          }
+          item.stage = WorkStage.running;
+          item.attempt++;
+          item.message = null;
+          try {
+            await _persist();
+          } catch (_) {
+            item.stage = WorkStage.interrupted;
+            rethrow;
+          }
+          _emit();
+          if (!_current(generation)) {
+            item.stage = WorkStage.interrupted;
+            break;
+          }
+          try {
+            _rememberInPlace(source.withoutOutput());
+            final result = executor == null
+                ? await bridge.processMetadata(source.id, item.patch)
+                : await executor.executePlan(
+                    sessionId: source.id,
+                    planId: item.planId!,
+                    attempt: item.attempt,
+                    expectedName: item.reservedName!,
+                    sourceDigest: item.sourceDigest!,
+                    patch: item.patch,
+                    automaticSave: item.automaticSave,
+                  );
+            if (!_current(generation)) {
+              item.stage = WorkStage.interrupted;
+              break;
+            }
+            _validateProcessed(source, item.patch, result);
+            if (!item.matches(result)) {
+              throw const FormatException(
+                'Processed copy does not match the reviewed plan.',
+              );
+            }
+            _rememberInPlace(result);
+            item.complete(result.processing!);
+          } catch (failure) {
+            if (!_current(generation)) {
+              item.stage = WorkStage.interrupted;
+              break;
+            }
+            item.stage = WorkStage.failed;
+            item.message = readableError(failure);
+            try {
+              final recovered = await bridge.listSessions();
+              if (!_current(generation)) {
+                item.stage = WorkStage.interrupted;
+                break;
+              }
+              _sessions = recovered;
+              _normalizeBatchState();
+              acknowledgedProcessingId = null;
+              final current = recovered
+                  .where((s) => s.id == item.sessionId)
+                  .firstOrNull;
+              if (current != null &&
+                  item.planId != null &&
+                  item.matches(current) &&
+                  executor != null) {
+                // A transport failure may arrive after the native job committed.
+                item.stage = WorkStage.review;
+                item.message = 'Check the saved copy before retrying.';
+                final checked = await executor.verifyReceipt(
+                  current.id,
+                  current.processing!.id,
+                );
+                if (_current(generation) &&
+                    item.matches(checked) &&
+                    sameVerifiedCopy(current, checked)) {
+                  _rememberInPlace(checked);
+                  item.complete(checked.processing!);
+                }
+              }
+            } catch (_) {
+              if (_current(generation) && item.stage != WorkStage.review) {
+                capabilities = null;
+                error = 'Local history could not be refreshed. Restart before exporting.';
+              }
+            }
+          }
+          if (item.stage == WorkStage.failed) {
+            _noteFailure(
+              EditorController.classifyErrorCode(item.message ?? ''),
+            );
+            if (preferences.pauseOnError &&
+                ids.length > 1 &&
+                queueWaitingCount > 0) {
+              _pauseRequested = true;
+            }
+          }
+          queueCompleted++;
+          await _persist();
+          _emit();
+          if (!ready) break;
+        }
+        if (!_current(generation)) {
+          for (final item in queue.where((e) => ids.contains(e.sessionId))) {
+            if (item.stage == WorkStage.running ||
+                item.stage == WorkStage.pending) {
+              item.stage = WorkStage.interrupted;
+            }
+          }
+        }
+        if (!_disposed) await _persist();
+        if (_current(generation)) {
+          selected = _sessions
+              .where((s) => s.id == priorSelectionId)
+              .firstOrNull;
+          isBatchMode = wasBatchMode;
+          _normalizeBatchState();
+          if (queue.isNotEmpty && queue.every((q) => q.finished)) _feedback();
+          notice = _pauseRequested && queueWaitingCount > 0
+              ? _pauseMessage ?? 'Batch paused. Completed copies are ready.'
+              : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
+        }
+      } finally {
+        _multipleJobs = false;
+        _pauseMessage = null;
+        _pauseRequested = false;
+        _batchRunning = false;
+      }
+    }, reconcileOnFailure: true);
+  }
+}

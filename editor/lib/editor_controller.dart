@@ -31,6 +31,7 @@ part 'workspace/activity_actions.dart';
 part 'support/support_actions.dart';
 part 'workspace/preferences_actions.dart';
 part 'workspace/import_actions.dart';
+part 'workspace/batch_execution.dart';
 
 enum EditorOperation {
   loading,
@@ -289,6 +290,9 @@ class EditorController extends ChangeNotifier {
   bool get acknowledged =>
       selected?.processing != null &&
       acknowledgedProcessingId == selected!.processing!.id;
+  bool needsPlanReview(Processing? processing) =>
+      processing?.planId != null &&
+      queue.any((row) => row.planId == processing!.planId && !row.finished);
   bool get canExport {
     final processing = selected?.processing;
     return ready &&
@@ -296,6 +300,7 @@ class EditorController extends ChangeNotifier {
         processing != null &&
         !processing.integrity.hasMismatch &&
         !processing.needsRecheck &&
+        !needsPlanReview(processing) &&
         (!processing.integrity.needsAcknowledgment || acknowledged);
   }
 
@@ -675,6 +680,31 @@ class EditorController extends ChangeNotifier {
               selected = matches.isEmpty ? null : matches.first;
               _normalizeBatchState();
               acknowledgedProcessingId = null;
+              if (next == EditorOperation.processing && bridge is JobExecutor) {
+                // Cancellation can race a native commit. Require an explicit
+                // recheck instead of sending a second write or certifying it.
+                final byId = {for (final s in recovered) s.id: s};
+                var changed = false;
+                for (final row in queue.where(
+                  (q) => q.stage == WorkStage.interrupted,
+                )) {
+                  final result = byId[row.sessionId];
+                  if (row.planId != null &&
+                      result?.processing?.planId == row.planId) {
+                    row.stage = WorkStage.review;
+                    row.message = 'Check the saved copy before starting over.';
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  try {
+                    await _persist();
+                  } catch (_) {
+                    // The existing interrupted record still requires a recheck.
+                    // _persist surfaces the storage error.
+                  }
+                }
+              }
               notice = next == EditorOperation.importing
                   ? (pendingImport == null
                         ? 'Import canceled. Your originals are unchanged.'
@@ -1030,10 +1060,26 @@ class EditorController extends ChangeNotifier {
     }
     acknowledgedProcessingId = null;
     if (bridge is JobExecutor) {
+      final previous = queue;
+      final operationId = _generation + 1;
+      notice = null;
       await processBatch({source.id: patch}, presetId: presetId);
-      if (_disposed) return;
+      // Admission and persistence errors leave the last completed queue in
+      // place. A canceled call may also recover a different receipt.
+      if (!_current(operationId) ||
+          identical(queue, previous) ||
+          error != null ||
+          !ready) {
+        return;
+      }
       final row = queue.where((e) => e.sessionId == source.id).firstOrNull;
-      if (row?.stage == WorkStage.completed) {
+      final current = selected;
+      if (row != null &&
+          row.stage == WorkStage.completed &&
+          current != null &&
+          row.matches(current) &&
+          row.processingId != source.processing?.id &&
+          row.patch.equivalent(patch)) {
         notice = 'Processed copy ready.';
       } else if (row != null && row.message != null) {
         notice = null;
@@ -1116,6 +1162,7 @@ class EditorController extends ChangeNotifier {
         reservedName: missing.reservedName,
         sourceDigest: digest,
         automaticSave: missing.automaticSave,
+        catalogRevision: missing.catalogRevision,
       );
       _reviewedNames.remove(id);
       _reviewedNames[matched.id] = missing.reservedName!;
@@ -1277,264 +1324,7 @@ class EditorController extends ChangeNotifier {
     Map<String, MetadataPatch> patches, {
     bool retry = false,
     String? presetId,
-  }) async {
-    if (busy || !ready || patches.isEmpty) return;
-    final sources = {for (final s in _sessions) s.id: s};
-    final ids = patches.keys.toSet();
-    if (receiptIssue ||
-        unconfirmedSaves.any(
-          (r) => ids.any((id) => sources[id]?.processing?.id == r.output),
-        )) {
-      error = 'Check the previous save in Save options before editing this file again.';
-      recordError(error!, code: 'ERR_EXPORT_UNREADY');
-      return;
-    }
-    if (ids.length > 100) {
-      error = 'Choose up to 100 files at a time.';
-      _emit();
-      return;
-    }
-    final wasBatchMode = isBatchMode;
-    final priorSelectionId = selected?.id;
-    for (final entry in patches.entries) {
-      final s = sources[entry.key];
-      final invalid = entry.value.validate(
-        image: s?.inspection.kind.isImage == true,
-      );
-      final supported = s == null
-          ? const <String>{}
-          : capabilities!.fieldsFor(s.inspection.kind);
-      if (s == null ||
-          invalid != null ||
-          !supported.containsAll(entry.value.values.keys) ||
-          !supported.containsAll(entry.value.removals)) {
-        error = invalid ?? 'A batch field is unsupported.';
-        _emit();
-        return;
-      }
-    }
-    final service = bridge;
-    final executor = service is JobExecutor ? service as JobExecutor : null;
-    if (retry &&
-        (!ids.every(
-          (id) => queue.any(
-            (q) =>
-                q.sessionId == id &&
-                (q.canRetry || q.canResume) &&
-                q.patch.equivalent(patches[id]!),
-          ),
-        ))) {
-      error = 'Choose a waiting or failed file.';
-      _emit();
-      return;
-    }
-    if (!retry &&
-        hasWorkToResume &&
-        !queue.every((row) => row.finished || ids.contains(row.sessionId))) {
-      error = 'Resume or skip the previous unfinished files before starting another batch.';
-      _emit();
-      return;
-    }
-    await _run(EditorOperation.processing, (generation) async {
-      _batchRunning = true;
-      _pauseRequested = false;
-      _multipleJobs = ids.length > 1;
-      _pauseMessage = null;
-      try {
-        if (executor != null) {
-          final nameless = ids
-              .where((id) => !_reviewedNames.containsKey(id))
-              .toList();
-          if (nameless.isNotEmpty) {
-            final assigned = await bridge.reserveOutputNames(nameless);
-            if (!_current(generation)) return;
-            _reviewedNames.addAll(assigned);
-          }
-          if (ids.any(
-            (id) =>
-                sources[id]?.sourceDigest == null || _reviewedNames[id] == null,
-          )) {
-            throw const FormatException(
-              'The original or its filename could not be confirmed.',
-            );
-          }
-        }
-        final prior = queue;
-        final priorLog = activity;
-        if (!retry) {
-          queue = [
-            for (final entry in patches.entries)
-              QueueItem(
-                entry.key,
-                entry.value,
-                reservedName: _reviewedNames[entry.key],
-                sourceDigest: sources[entry.key]!.sourceDigest,
-                planId: executor == null ? null : newPlanId(),
-                automaticSave: automaticSave,
-              ),
-          ];
-        }
-        if (!retry || activity.active == null) {
-          activity = activity.starting(
-            queue,
-            presets.any((p) => p.id == presetId) ? presetId : null,
-          );
-        }
-        queueCompleted = queueCompletedCount;
-        try {
-          await _persist();
-        } catch (_) {
-          activity = priorLog;
-          queue = prior;
-          rethrow;
-        }
-        _emit();
-        for (final item in List<QueueItem>.of(queue)) {
-          if (!_current(generation) || _pauseRequested) break;
-          if (!ids.contains(item.sessionId) ||
-              !(item.canRetry || item.canResume)) {
-            continue;
-          }
-          final source = _sessions
-              .where((s) => s.id == item.sessionId)
-              .firstOrNull;
-          if (source == null ||
-              item.sourceDigest != null &&
-                  item.sourceDigest != source.sourceDigest) {
-            item.restore(null);
-            await _persist();
-            _emit();
-            continue;
-          }
-          if (executor != null) {
-            item.planId ??= newPlanId();
-            item.sourceDigest ??= source.sourceDigest;
-            item.reservedName ??= _reviewedNames[source.id];
-          }
-          item.stage = WorkStage.running;
-          item.attempt++;
-          item.message = null;
-          try {
-            await _persist();
-          } catch (_) {
-            item.stage = WorkStage.interrupted;
-            rethrow;
-          }
-          _emit();
-          if (!_current(generation)) {
-            item.stage = WorkStage.interrupted;
-            break;
-          }
-          try {
-            _rememberInPlace(source.withoutOutput());
-            final result = executor == null
-                ? await bridge.processMetadata(source.id, item.patch)
-                : await executor.executePlan(
-                    sessionId: source.id,
-                    planId: item.planId!,
-                    attempt: item.attempt,
-                    expectedName: item.reservedName!,
-                    sourceDigest: item.sourceDigest!,
-                    patch: item.patch,
-                    automaticSave: item.automaticSave,
-                  );
-            if (!_current(generation)) {
-              item.stage = WorkStage.interrupted;
-              break;
-            }
-            _validateProcessed(source, item.patch, result);
-            if (!item.matches(result)) {
-              throw const FormatException(
-                'Processed copy does not match the reviewed plan.',
-              );
-            }
-            _rememberInPlace(result);
-            item.complete(result.processing!);
-          } catch (failure) {
-            if (!_current(generation)) {
-              item.stage = WorkStage.interrupted;
-              break;
-            }
-            item.stage = WorkStage.failed;
-            item.message = readableError(failure);
-            try {
-              final recovered = await bridge.listSessions();
-              if (!_current(generation)) {
-                item.stage = WorkStage.interrupted;
-                break;
-              }
-              _sessions = recovered;
-              _normalizeBatchState();
-              acknowledgedProcessingId = null;
-              final current = recovered
-                  .where((s) => s.id == item.sessionId)
-                  .firstOrNull;
-              if (current != null &&
-                  item.planId != null &&
-                  item.matches(current) &&
-                  executor != null) {
-                // A transport failure may arrive after the native job committed.
-                item.stage = WorkStage.review;
-                item.message = 'Check the saved copy before retrying.';
-                final checked = await executor.verifyReceipt(
-                  current.id,
-                  current.processing!.id,
-                );
-                if (_current(generation) &&
-                    item.matches(checked) &&
-                    sameVerifiedCopy(current, checked)) {
-                  _rememberInPlace(checked);
-                  item.complete(checked.processing!);
-                }
-              }
-            } catch (_) {
-              if (_current(generation) && item.stage != WorkStage.review) {
-                capabilities = null;
-                error = 'Local history could not be refreshed. Restart before exporting.';
-              }
-            }
-          }
-          if (item.stage == WorkStage.failed) {
-            _noteFailure(classifyErrorCode(item.message ?? ''));
-            if (preferences.pauseOnError &&
-                ids.length > 1 &&
-                queueWaitingCount > 0) {
-              _pauseRequested = true;
-            }
-          }
-          queueCompleted++;
-          await _persist();
-          _emit();
-          if (!ready) break;
-        }
-        if (!_current(generation)) {
-          for (final item in queue.where((e) => ids.contains(e.sessionId))) {
-            if (item.stage == WorkStage.running ||
-                item.stage == WorkStage.pending) {
-              item.stage = WorkStage.interrupted;
-            }
-          }
-        }
-        if (!_disposed) await _persist();
-        if (_current(generation)) {
-          selected = _sessions
-              .where((s) => s.id == priorSelectionId)
-              .firstOrNull;
-          isBatchMode = wasBatchMode;
-          _normalizeBatchState();
-          if (queue.isNotEmpty && queue.every((q) => q.finished)) _feedback();
-          notice = _pauseRequested && queueWaitingCount > 0
-              ? _pauseMessage ?? 'Batch paused. Completed copies are ready.'
-              : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
-        }
-      } finally {
-        _multipleJobs = false;
-        _pauseMessage = null;
-        _pauseRequested = false;
-        _batchRunning = false;
-      }
-    }, reconcileOnFailure: true);
-  }
+  }) => _processReviewedBatch(patches, retry: retry, presetId: presetId);
 
   Future<void> exportSelectedBatch({
     bool acknowledgeIncomplete = false,

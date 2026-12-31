@@ -4,6 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/workspace/batch_screen.dart';
 
+import 'package:metadata_editor/metadata_form.dart';
+import 'package:metadata_editor/camera_profiles.dart';
+
 import 'workspace_recovery_test.dart' as lab;
 
 void main() {
@@ -31,6 +34,48 @@ void main() {
     await tester.tap(f);
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'a failed single edit offers a same-plan retry and no export until confirmed',
+    (tester) async {
+      await tester.runAsync(loadCameraProfiles);
+      final b = lab.DurableLab(1)..reject.add(lab.idFor(1));
+      final c = await lab.open(b);
+      c.select(c.sessions.single);
+      tester.view.physicalSize = const Size(393, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MetadataForm(
+              controller: c,
+              session: c.sessions.single,
+              fillAvailableSpace: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'primaryeditAction');
+      await tap(tester, 'primaryreviewAction');
+      expect(find.byKey(const Key('retrySingleEdit')), findsOneWidget);
+      expect(c.canExport, isFalse);
+      final row = c.queue.single, plan = row.planId;
+      expect(row.stage, WorkStage.failed);
+      b.reject.clear();
+      await tap(tester, 'retrySingleEdit');
+      expect(row.planId, plan);
+      expect(row.attempt, 2);
+      expect(row.stage, WorkStage.completed);
+      expect(find.text('Copy created'), findsOneWidget);
+      expect(find.byKey(const Key('retrySingleEdit')), findsNothing);
+      expect(c.canExport, isTrue);
+      expect(b.calls, [lab.idFor(1), lab.idFor(1)]);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   lab.DurableLab paused() {
     final b = lab.DurableLab(4);

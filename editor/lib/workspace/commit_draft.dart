@@ -1,0 +1,367 @@
+// Dart · commit_draft.dart · Flutter · freeze, review, preflight and submit the chosen plan
+part of '../metadata_form.dart';
+
+extension _CommitDraft on _MetadataFormState {
+  String _draftSignature() => jsonEncode({
+    'modes': {for (final key in (modes.keys.toList()..sort())) key: modes[key]},
+    'inputs': {
+      for (final key in (inputs.keys.toList()..sort())) key: inputs[key]!.text,
+    },
+    'settings': settings.toMap(),
+    'presetId': _presetId,
+    'profile': profile?.id,
+    'camera': camera?.id,
+    'overrides': explicitOverrides.toList()..sort(),
+    'locks': _locks.toList()..sort(),
+    'shift': _relativeShift?.inSeconds,
+    'exceptions': {for (final e in _exceptions.entries) e.key: e.value.toMap()},
+    'batchStaggerSeconds': _batchStaggerSeconds,
+    'quickDateSelected': _quickDateSelected,
+    if (widget.batch)
+      'selectedSources':
+          (widget.controller.sessions
+              .where(
+                (session) =>
+                    widget.controller.batchSelection.contains(session.id) &&
+                    !_excluded.contains(session.id),
+              )
+              .map((session) => '${session.id}:${session.inspection.kind.name}')
+              .toList()
+            ..sort()),
+  });
+
+  Future<Map<String, MetadataPatch>> _resolvePatches({
+    bool sharedOnly = false,
+  }) async {
+    // Values have already been generated into the draft. Resolving a review
+    // shapes the same frozen patch for every file; it never draws new values.
+    final sources = widget.batch
+        ? widget.controller.sessions
+              .where(
+                (s) =>
+                    widget.controller.batchSelection.contains(s.id) &&
+                    !_excluded.contains(s.id),
+              )
+              .toList()
+        : [widget.session];
+    var manual = _patch(allowEmpty: true, fields: supported);
+    if (settings.randomizeDates && _generatedDateFamily != null) {
+      manual = MetadataPatch(
+        values: {
+          for (final entry in _generatedDateFamily!.values.entries)
+            if (!manual.removals.contains(entry.key) &&
+                !(explicitOverrides.contains(entry.key) &&
+                    modes[entry.key] == 'keep'))
+              entry.key: entry.value,
+          ...manual.values,
+        },
+        removals: manual.removals,
+      );
+    }
+    if (!widget.fillAvailableSpace && profileBaseline == null) {
+      manual = _standaloneAutomaticDates(manual, widget.session);
+    }
+    final kept = explicitOverrides.where((key) => modes[key] == 'keep').toSet();
+    final fixedDates = sharedDateOffsets.keys
+        .where(
+          (key) =>
+              manual.values.containsKey(key) &&
+              (explicitOverrides.contains(key) ||
+                  (profileBaseline != null &&
+                      manual.values[key] != profileBaseline!.values[key])),
+        )
+        .toSet();
+    final patches = <String, MetadataPatch>{};
+    for (final source in sources) {
+      var shaped = manual;
+      if (profileBaseline != null && source.inspection.kind.isImage) {
+        final withZones = MetadataPatch(
+          values: {
+            ...manual.values,
+            for (final key in sharedDateOffsets.values)
+              if (kept.contains(key) &&
+                  !manual.values.containsKey(key) &&
+                  profileBaseline!.values.containsKey(key))
+                key: profileBaseline!.values[key]!,
+          },
+          removals: manual.removals,
+        );
+        final normalized = randomDatesWithKeptZones(
+          withZones,
+          keepFields: kept,
+          destinationMetadata: source.inspection.metadata,
+          fixedDates: {...fixedDates, ...kept},
+        );
+        shaped = MetadataPatch(
+          values: {
+            for (final entry in normalized.values.entries)
+              if (!kept.contains(entry.key)) entry.key: entry.value,
+          },
+          removals: normalized.removals,
+        );
+      }
+      final item = datesForMedia(
+        shaped,
+        image: source.inspection.kind.isImage,
+        keptOffsets: source.inspection.kind.isImage
+            ? source.inspection.metadata
+            : widget.session.inspection.metadata,
+        keepFields: kept,
+      );
+      final fields = widget.controller.capabilities!.fieldsFor(
+        source.inspection.kind,
+      );
+      var resolved = MetadataPatch(
+        values: {
+          for (final e in item.values.entries)
+            if (fields.contains(e.key)) e.key: e.value,
+        },
+        removals: item.removals.where(fields.contains),
+      );
+      if (_relativeShift != null) {
+        resolved = overridePatch(
+          resolved,
+          shiftOriginals(source, _relativeShift!, fields),
+          keep: linkedDateFields,
+        );
+      }
+      patches[source.id] = resolved;
+    }
+    final staggered = offsetBatchDatePatches(
+      patches,
+      Duration(seconds: _batchStaggerSeconds),
+    );
+    if (!sharedOnly) {
+      for (final e in _exceptions.entries) {
+        if (staggered[e.key] != null) {
+          staggered[e.key] = overridePatch(
+            staggered[e.key]!,
+            e.value.patch,
+            keep: e.value.keep,
+          );
+        }
+      }
+    }
+    for (final source in sources) {
+      final item = staggered[source.id];
+      if (item == null || (item.values.isEmpty && item.removals.isEmpty)) {
+        continue;
+      }
+      final invalid = item.validate(image: source.inspection.kind.isImage);
+      if (invalid != null) throw FormatException(invalid);
+    }
+    return staggered;
+  }
+
+  Future<void> _quickProcess() async {
+    if (_stage != _FormStage.edit ||
+        _startingCopy ||
+        _updatingReview ||
+        widget.controller.busy ||
+        _preparingDraft) {
+      return;
+    }
+    _updateDraft(() => _startingCopy = true);
+    try {
+      await _reviewChanges();
+      if (!mounted ||
+          _stage != _FormStage.review ||
+          formError != null ||
+          _draftSignature() != _reviewedDraftSignature) {
+        return;
+      }
+      final edits = _reviewedPatches!;
+      // Only proceed without a second tap if every input is eligible.
+      if (widget.controller.hasWorkToResume ||
+          widget.controller.preferences.reviewFirst ||
+          _locationReview ||
+          _defaultIssue != null ||
+          _presetId != null ||
+          edits.values.any((e) => e.values.isEmpty && e.removals.isEmpty) ||
+          _hasCompetingMetadata ||
+          _hasTimedMetadata ||
+          _space.low(_capacity) ||
+          _pendingUnsupported ||
+          _exceptions.isNotEmpty ||
+          edits.values.any(
+            (patch) => patch.removals.isNotEmpty && patch.values.isEmpty,
+          ) ||
+          _sources.map((s) => s.inspection.kind.isImage).toSet().length > 1) {
+        return;
+      }
+      await _createReviewedCopy();
+    } finally {
+      if (mounted) _updateDraft(() => _startingCopy = false);
+    }
+  }
+
+  Future<void> _reviewChanges() async {
+    if (_updatingReview ||
+        _stage != _FormStage.edit ||
+        widget.controller.busy ||
+        _preparingDraft) {
+      return;
+    }
+    _updateDraft(() => _updatingReview = true);
+    try {
+      if (_nameFailure != null) throw FormatException(_nameFailure!);
+      final pendingSignature = _draftSignature();
+      if (_reviewedPatches != null &&
+          _reviewedDraftSignature == _draftSignature()) {
+        _updateDraft(() {
+          _acknowledgeBatchExport = false;
+          _stage = _FormStage.review;
+          formError = null;
+        });
+        return;
+      }
+      final patches = await _resolvePatches();
+      if (!mounted) return;
+      if (pendingSignature != _draftSignature()) {
+        throw const FormatException(
+          'Your edits changed. Review the updated copy.',
+        );
+      }
+      if (patches.values.every(
+        (patch) => patch.values.isEmpty && patch.removals.isEmpty,
+      )) {
+        throw const FormatException('Choose at least one metadata change.');
+      }
+      final signature = _draftSignature();
+      final changedIds = patches.entries
+          .where(
+            (e) => e.value.values.isNotEmpty || e.value.removals.isNotEmpty,
+          )
+          .map((e) => e.key)
+          .toList();
+      final names = await widget.controller.reserveOutputNames(changedIds);
+      if (!mounted) return;
+      _capacity = await _availableStorage();
+      if (!mounted) return;
+      if (names.length != changedIds.length) {
+        _updateDraft(
+          () => formError =
+              widget.controller.error ??
+              'Output names could not be prepared. Try reviewing again.',
+        );
+        return;
+      }
+      if (signature != _draftSignature()) {
+        _updateDraft(
+          () => formError =
+              'Your edits changed while preparing copies. Review them again.',
+        );
+        return;
+      }
+      _updateDraft(() {
+        _reviewedNames = Map.unmodifiable(names);
+        _reviewedPatches = Map.unmodifiable(patches);
+        _reviewedDraftSignature = _draftSignature();
+        _acknowledgeBatchExport = false;
+        _stage = _FormStage.review;
+        formError = null;
+      });
+    } on FormatException catch (e) {
+      widget.controller.recordError(e.message);
+      if (mounted) _updateDraft(() => formError = e.message);
+    } finally {
+      if (mounted) _updateDraft(() => _updatingReview = false);
+    }
+  }
+
+  Future<void> _createReviewedCopy() async {
+    final patches = _reviewedPatches;
+    if (_stage != _FormStage.review ||
+        _updatingReview ||
+        patches == null ||
+        widget.controller.busy) {
+      return;
+    }
+    if (_reviewedNames.isEmpty) return;
+    if (widget.controller.hasWorkToResume) {
+      final previous = {for (final s in _sources) s.id: s.processing?.id};
+      await BatchScreen.open(context, widget.controller);
+      if (!mounted) return;
+      if (_sources.any((s) => previous[s.id] != s.processing?.id)) {
+        _updateDraft(() {
+          _reviewedPatches = null;
+          _reviewedDraftSignature = null;
+          _reviewedNames = {};
+          _stage = _FormStage.edit;
+          formError = 'A previous edit finished. Review the new filename before creating another copy.';
+        });
+        await _primeOutputNames();
+      }
+      return;
+    }
+    if (_draftSignature() != _reviewedDraftSignature) {
+      _updateDraft(() {
+        formError = 'These edits changed. Review your copies again.';
+        _stage = _FormStage.edit;
+      });
+      return;
+    }
+    try {
+      _acknowledgeBatchExport = false;
+      _viewingExistingCopy = false;
+      _processingIdsBefore = {
+        for (final session in widget.controller.sessions)
+          session.id: session.processing?.id,
+      };
+      if (widget.batch) {
+        final changed = {
+          for (final entry in patches.entries)
+            if (entry.value.values.isNotEmpty ||
+                entry.value.removals.isNotEmpty)
+              entry.key: entry.value,
+        };
+        _attemptedBatchIds = changed.keys.toSet();
+        if (changed.isNotEmpty) {
+          await widget.controller.processBatch(changed, presetId: _presetId);
+        }
+      } else {
+        final patch = patches[widget.session.id];
+        if (patch == null) return;
+        _attemptedBatchIds = {widget.session.id};
+        await widget.controller.processMetadata(patch, presetId: _presetId);
+      }
+      if (mounted) _updateDraft(() => _stage = _FormStage.result);
+    } on FormatException catch (e) {
+      widget.controller.recordError(e.message);
+      if (mounted) _updateDraft(() => formError = e.message);
+    }
+  }
+
+  Future<void> _process() async {
+    try {
+      final patches = await _resolvePatches();
+      if (widget.batch) {
+        await widget.controller.processBatch(patches, presetId: _presetId);
+      } else {
+        await widget.controller.processMetadata(
+          patches[widget.session.id]!,
+          presetId: _presetId,
+        );
+      }
+      if (mounted) _updateDraft(() => formError = null);
+    } on FormatException catch (e) {
+      widget.controller.recordError(e.message);
+      if (mounted) _updateDraft(() => formError = e.message);
+    }
+  }
+
+  void _returnToEdit() {
+    final reset = _stage == _FormStage.result;
+    _updateDraft(() {
+      if (_stage == _FormStage.result) {
+        _reviewedPatches = null;
+        _reviewedDraftSignature = null;
+        _reviewedNames = {};
+        _history.clear();
+        _named = false;
+      }
+      _stage = _FormStage.edit;
+    });
+    if (reset) unawaited(_primeOutputNames());
+  }
+}

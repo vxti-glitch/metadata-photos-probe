@@ -74,6 +74,9 @@ class ProfileCamera {
 }
 
 Future<List<CameraProfile>>? _cachedCatalog;
+// Frozen with each new plan. Loading a different catalog with stale code must
+// never label a job with the wrong revision.
+const cameraCatalogRevision = '2026-12-31';
 List<CameraProfile>? _loadedCatalog;
 Future<List<CameraProfile>> loadCameraProfiles() => _loadedCatalog != null
     ? SynchronousFuture(_loadedCatalog!)
@@ -82,7 +85,9 @@ Future<List<CameraProfile>> _readCameraProfiles() async {
   final m = objectMap(
     jsonDecode(await rootBundle.loadString('assets/camera_profiles.json')),
   );
-  if (m['schemaVersion'] != 1 || m['profiles'] is! List) {
+  if (m['schemaVersion'] != 1 ||
+      m['revision'] != cameraCatalogRevision ||
+      m['profiles'] is! List) {
     throw const FormatException('Incompatible camera catalog.');
   }
   final profiles = (m['profiles'] as List).map(CameraProfile.decode).toList();

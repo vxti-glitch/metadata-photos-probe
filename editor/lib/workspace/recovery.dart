@@ -49,11 +49,14 @@ class QueueItem {
     this.processingId,
     this.attempt = 0,
     this.automaticSave = true,
+    this.catalogRevision,
   }) : stage = WorkStage.read(status);
 
   final String sessionId;
   final MetadataPatch patch;
   final bool automaticSave;
+  // A legacy plan may predate revision tracking. Never give it today's stamp.
+  final String? catalogRevision;
   String? planId;
   String? reservedName;
   String? sourceDigest;
@@ -155,11 +158,23 @@ class QueueItem {
     if (processingId != null) 'processingId': processingId,
     if (attempt > 0) 'attempt': attempt,
     if (!automaticSave) 'automaticSave': false,
+    if (catalogRevision != null) 'catalogRevision': catalogRevision,
   };
 
   factory QueueItem.decode(Object? raw) {
     final m = objectMap(raw);
     final reserved = m['reservedName'], attempt = m['attempt'] ?? 0;
+    final revision = m['catalogRevision'];
+    if (revision != null &&
+        (revision is! String ||
+            !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(revision) ||
+            DateTime.tryParse('${revision}T00:00:00Z')
+                    ?.toIso8601String()
+                    .split('T')
+                    .first !=
+                revision)) {
+      throw const FormatException('Invalid camera catalog revision.');
+    }
     if ((m['message'] != null && m['message'] is! String) ||
         (reserved != null &&
             (reserved is! String ||
@@ -186,6 +201,7 @@ class QueueItem {
       sourceDigest: optionalDigest(m, 'sourceDigest'),
       attempt: attempt,
       automaticSave: m['automaticSave'] != false,
+      catalogRevision: revision as String?,
     );
   }
 }
