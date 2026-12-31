@@ -3,12 +3,24 @@ part of '../metadata_form.dart';
 
 extension _ManualFields on _MetadataFormState {
   void _intent(String key, {String? mode}) => _updateDraft(() {
+    _calendarFields.remove(key);
     if (_MetadataFormState._dateFieldKeys.contains(key)) {
       _quickDateSelected = false;
     }
     if (linkedDateFields.contains(key)) _relativeShift = null;
     if (mode != null) modes[key] = mode;
     explicitOverrides.add(key);
+    if (_sources.every((s) => !s.inspection.kind.isImage)) {
+      // These are alternate labels for one movie field. The most recently
+      // edited one owns it. Do not change a different photo field in mixed mode.
+      for (final peer in movieDatePeers(key).where((p) => p != key)) {
+        if (!supported.contains(peer)) continue;
+        _calendarFields.remove(peer);
+        modes[peer] = modes[key]!;
+        inputs[peer]!.text = inputs[key]!.text;
+        explicitOverrides.add(peer);
+      }
+    }
     formError = null;
   });
 

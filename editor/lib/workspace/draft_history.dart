@@ -4,6 +4,10 @@ part of '../metadata_form.dart';
 typedef _Snapshot = ({
   String signature,
   String? presetId,
+  NameOptions nameOptions,
+  Map<String, String> names,
+  String? nameFailure,
+  int renameCount,
   Map<String, String> text,
   Map<String, String> modes,
   CameraProfile? profile,
@@ -17,6 +21,7 @@ typedef _Snapshot = ({
   Set<String> excluded,
   bool matched,
   bool chosen,
+  Set<String> calendarFields,
   int stagger,
   Duration? shift,
 });
@@ -25,6 +30,10 @@ extension _History on _MetadataFormState {
   _Snapshot _snapshot() => (
     signature: _draftSignature(),
     presetId: _presetId,
+    nameOptions: _nameOptions,
+    names: _draftNames,
+    nameFailure: _nameFailure,
+    renameCount: _renameCount,
     text: {for (final e in inputs.entries) e.key: e.value.text},
     modes: Map.of(modes),
     profile: profile,
@@ -36,16 +45,60 @@ extension _History on _MetadataFormState {
     locked: Set.of(_locks),
     matched: _autoMatched,
     chosen: _quickDateSelected,
+    calendarFields: Set.of(_calendarFields),
     exceptions: Map.of(_exceptions),
     excluded: Set.of(_excluded),
     stagger: _batchStaggerSeconds,
     shift: _relativeShift,
   );
-  void _step(bool redo) {
-    final s = _history.step(redo: redo);
+  Future<void> _step(bool redo) async {
+    final controller = widget.controller;
+    if (_preparingDraft ||
+        _updatingReview ||
+        _startingCopy ||
+        controller.busy) {
+      return;
+    }
+    final s = _history.peek(redo: redo);
     if (s == null) return;
     FocusScope.of(context).unfocus();
+    // Reclaim the exact names, including random numbers. A failed storage
+    // operation must leave both the visible draft and the history cursor intact.
+    var names = s.names;
+    if (controller.bridge is NamedCopies &&
+        names.isNotEmpty &&
+        !mapEquals(names, _draftNames)) {
+      _updateDraft(() => _preparingDraft = true);
+      try {
+        names = await controller.reserveOutputNames(
+          s.names.keys.toList(),
+          stems: {
+            for (final e in s.names.entries)
+              e.key: e.value.substring(0, e.value.lastIndexOf('.')),
+          },
+        );
+        if (!mounted) return;
+        if (names.isEmpty) {
+          _updateDraft(
+            () => formError =
+                controller.error ??
+                'Couldn’t restore the filenames. Try again.',
+          );
+          return;
+        }
+      } finally {
+        if (mounted) _updateDraft(() => _preparingDraft = false);
+      }
+    }
+    _history.step(redo: redo);
     _updateDraft(() {
+      _nameOptions = s.nameOptions;
+      _draftNames = _reviewedNames = Map.unmodifiable(names);
+      _renameCount = s.renameCount;
+      _nameFailure = s.nameFailure;
+      if (!mapEquals(names, s.names)) {
+        _defaultIssue = 'A name is already in use. Review the adjusted filenames before continuing.';
+      }
       for (final e in s.text.entries) {
         inputs[e.key]!.text = e.value;
       }
@@ -67,11 +120,14 @@ extension _History on _MetadataFormState {
         ..addAll(s.locked);
       _autoMatched = s.matched;
       _quickDateSelected = s.chosen;
+      _calendarFields
+        ..clear()
+        ..addAll(s.calendarFields);
       _batchStaggerSeconds = s.stagger;
       _relativeShift = s.shift;
       _exceptions = Map.of(s.exceptions);
       _excluded = Set.of(s.excluded);
-      formError = null;
+      formError = s.nameFailure;
       _reviewedPatches = null;
       _reviewedDraftSignature = null;
     });
@@ -81,6 +137,8 @@ extension _History on _MetadataFormState {
     _updateDraft(() {
       final keys = key == 'latitude' || key == 'longitude'
           ? {'latitude', 'longitude'}
+          : _sources.every((s) => !s.inspection.kind.isImage)
+          ? movieDatePeers(key).intersection(supported)
           : {key};
       if (linkedDateFields.contains(key)) {
         _relativeShift = null;
@@ -88,6 +146,7 @@ extension _History on _MetadataFormState {
       }
       for (final k in keys) {
         modes[k] = 'keep';
+        _calendarFields.remove(k);
         explicitOverrides.add(k);
         _locks.remove(k);
         inputs[k]?.text =

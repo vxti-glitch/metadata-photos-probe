@@ -5,6 +5,12 @@ import '../media_models.dart';
 import '../metadata_dates.dart';
 import '../metadata_patch.dart';
 
+/// A syntactically valid saved interval may contain no unambiguous local time.
+class UnavailableCaptureTime extends FormatException {
+  const UnavailableCaptureTime()
+    : super('Choose a time outside the local clock change.');
+}
+
 class CaptureWindow {
   const CaptureWindow(
     this.start,
@@ -72,9 +78,7 @@ class CaptureWindow {
       );
       if (result != null) return result;
     }
-    throw const FormatException(
-      'Choose a time outside the local clock change.',
-    );
+    throw const UnavailableCaptureTime();
   }
 }
 

@@ -23,6 +23,7 @@ extension _DraftTime on _MetadataFormState {
 
   void _clearDateDrafts() {
     _relativeShift = null;
+    _calendarFields.clear();
     _generatedDateFamily = null;
     _locks.removeAll(linkedDateFields);
     _quickDateSelected = false;
@@ -69,10 +70,7 @@ extension _DraftTime on _MetadataFormState {
       }
       return;
     }
-    final previousSettings = settings;
-    settings = settings.withAutomaticDates(false);
-    final selected = await _pickCaptureDate();
-    if (!selected) settings = previousSettings;
+    await _pickCaptureDate();
   }
 
   Widget _automaticDates() {
@@ -171,13 +169,16 @@ extension _DraftTime on _MetadataFormState {
             int.parse(exif.group(6)!),
           );
     final initial = parsed?.toLocal() ?? DateTime.now();
+    final hasVideo = _sources.any((s) => !s.inspection.kind.isImage);
+    final first = DateTime(hasVideo ? 1904 : 1900);
+    final last = DateTime(hasVideo ? 2039 : 2100, 12, 31);
     final date = await showDatePicker(
       context: context,
-      initialDate: initial.year >= 1900 && initial.year <= 2037
+      initialDate: initial.year >= first.year && initial.year <= last.year
           ? initial
           : DateTime.now(),
-      firstDate: DateTime(1900),
-      lastDate: DateTime(2038, 1, 1),
+      firstDate: first,
+      lastDate: last,
     );
     if (date == null || !mounted || widget.controller.busy) return false;
     final time = await showTimePicker(
@@ -192,22 +193,30 @@ extension _DraftTime on _MetadataFormState {
       );
       return false;
     }
-    final patch = captureDatePatch(
-      selection,
-      image: widget.session.inspection.kind.isImage,
+    final patch = _completeGeneratedDateFamily(
+      captureDatePatch(
+        selection,
+        image: widget.session.inspection.kind.isImage,
+      ),
     );
     _updateDraft(() {
-      _relativeShift = null;
+      final manualZones = {
+        for (final key in sharedDateOffsets.values)
+          if (explicitOverrides.contains(key) &&
+              !_calendarFields.contains(key) &&
+              modes[key] == 'set')
+            key: inputs[key]!.text,
+      };
+      _clearDateDrafts();
+      settings = settings.withAutomaticDates(false);
       _quickDateSelected = true;
+      final allowed = supported;
       for (final e in patch.values.entries) {
-        if (!supported.contains(e.key)) continue;
-        // A timezone explicitly entered in the manual editor takes precedence.
-        if (e.key.startsWith('offsetTime') &&
-            modes[e.key] == 'set' &&
-            inputs[e.key]!.text != profileBaseline?.values[e.key]?.toString()) {
-          continue;
+        if (!allowed.contains(e.key)) continue;
+        if (!manualZones.containsKey(e.key)) {
+          _calendarFields.add(e.key);
         }
-        inputs[e.key]!.text = e.value.toString();
+        inputs[e.key]!.text = manualZones[e.key] ?? e.value.toString();
         modes[e.key] = 'set';
         explicitOverrides.add(e.key);
       }

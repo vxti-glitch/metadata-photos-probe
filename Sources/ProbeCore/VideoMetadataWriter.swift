@@ -716,7 +716,12 @@ private enum VideoBMFF {
             var seconds: UInt64 = 0
             if let value = patch.values[selected] {
                 let time = (try MetadataPatch.date(value.text)).timeIntervalSince1970 + 2_082_844_800
-                guard time >= 0, time <= Double(UInt64.max), width == 8 || time <= Double(UInt32.max) else { throw ProbeError.unsupported("Date does not fit original movie-header version") }
+                // Zero is the on-disk removal marker. Only complete elapsed
+                // seconds are stored, so check the exact integer we will emit.
+                guard time >= 1, time < Double(UInt64.max),
+                      width == 8 || time.rounded(.down) <= Double(UInt32.max) else {
+                    throw ProbeError.unsupported("Date does not fit original movie-header version or is reserved for removal")
+                }
                 seconds = UInt64(time.rounded(.down))
             }
             let bytes = Data((0..<width).map { UInt8((seconds >> ((width - 1 - $0) * 8)) & 255) })

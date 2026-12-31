@@ -71,7 +71,7 @@ cd "$task_root/editor"
 python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"
 "$task_dart" format --output=none --set-exit-if-changed lib test 2>&1 | tee "$task_build/evidence/flutter-format.log"
 "$task_flutter" --suppress-analytics analyze --fatal-infos 2>&1 | tee "$task_build/evidence/flutter-analysis.log"
-"$task_flutter" --suppress-analytics test --reporter expanded 2>&1 | tee "$task_build/evidence/flutter-tests.log"
+TZ=America/New_York "$task_flutter" --suppress-analytics test --dart-define=REQUIRE_DST=true --reporter expanded 2>&1 | tee "$task_build/evidence/flutter-tests.log"
 # Generates the current Flutter framework and local plugin package before Xcode resolves it.
 "$task_flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign 2>&1 | tee "$task_build/evidence/flutter-ios-configuration.log"
 ruby "$task_root/scripts/editor-sync-project.rb" 2>&1 | tee "$task_build/evidence/project-sync.log"

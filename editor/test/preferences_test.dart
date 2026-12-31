@@ -9,6 +9,7 @@ import 'package:metadata_editor/metadata_form.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/preferences.dart';
 import 'package:metadata_editor/preferences_screen.dart';
+import 'package:metadata_editor/workspace/generation.dart';
 import 'package:metadata_editor/workspace/filenames.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/places.dart';
@@ -362,6 +363,105 @@ void main() {
       await t.tap(find.byKey(const Key('confirmResetPreferences')));
       await t.pumpAndSettle();
       expect(c.preferences.confirmSave, isFalse);
+    },
+  );
+
+  testWidgets(
+    'unusable saved clock-change window keeps the draft editable with dates off',
+    (t) async {
+      final day = DateTime(2026, 3, 8);
+      // CI runs this test in US Eastern time. Other local runs use their host zone.
+      final transitions =
+          DateTime(2026, 3, 8, 1).timeZoneOffset -
+                  DateTime(2026, 3, 8, 3).timeZoneOffset ==
+              const Duration(hours: -1) &&
+          DateTime(2026, 11, 1).timeZoneOffset -
+                  DateTime(2026, 11, 1, 2).timeZoneOffset ==
+              const Duration(hours: 1);
+      if (!transitions) {
+        expect(
+          const bool.fromEnvironment('REQUIRE_DST'),
+          isFalse,
+          reason: 'Expected a US clock-change test zone.',
+        );
+        return;
+      }
+      expect(checkedLocalTime(day, 2, 15), isNull);
+      expect(checkedLocalTime(DateTime(2026, 11, 1), 1, 30), isNull);
+      expect(checkedLocalTime(day, 3, 15), DateTime(2026, 3, 8, 3, 15));
+      final b = PreferredLab(1);
+      final c = await open(b);
+      await c.changePreference('useLastRanges', true);
+      await c.rememberGeneration(
+        RandomizationSettings(
+          isoMin: 387,
+          isoMax: 387,
+          sampling: SamplingOptions(
+            window: CaptureWindow(day, day, firstMinute: 135, lastMinute: 135),
+          ),
+        ),
+      );
+      final restored = await open(b);
+      await edit(t, restored);
+      expect(t.takeException(), isNull);
+      expect(find.textContaining('clock change'), findsWidgets);
+      await tap(t, 'processCopy');
+      expect(find.byKey(const Key('primaryreviewAction')), findsOneWidget);
+      await tap(t, 'primaryreviewAction');
+      final values = restored.queue.single.patch.values;
+      expect(values['dateTimeOriginal'], isNull);
+      expect(values['iso'], 387);
+      expect(values['model'], 'iPhone 15 Pro Max');
+    },
+  );
+  testWidgets(
+    'reuse the chosen camera set on the first draft without saved GPS',
+    (t) async {
+      final b = PreferredLab(1);
+      final c = await open(b);
+      await c.changePreference('useLastRanges', true);
+      await c.rememberGeneration(
+        const RandomizationSettings(
+          latitude: 10,
+          longitude: 30,
+          sampling: SamplingOptions(lenses: ['xiaomi-15/ultra'], direction: 40),
+        ),
+      );
+      final restored = await open(b);
+      await edit(t, restored);
+      expect(find.text('Auto-matched'), findsNothing);
+      await tap(t, 'primaryeditAction');
+      await tap(t, 'primaryreviewAction');
+      final values = restored.queue.single.patch.values;
+      final expected = (await loadCameraProfiles()).singleWhere(
+        (p) => p.id == 'xiaomi-15',
+      );
+      final ultra = expected.cameras.singleWhere((lens) => lens.id == 'ultra');
+      expect(values['model'], expected.model);
+      expect(values['lensModel'], ultra.fields['lensModel']);
+      expect(values['focalLength35mm'], ultra.fields['focalLength35mm']);
+      expect(values.keys.toSet().intersection(linkedLocationFields), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'missing reused camera requests review and never claims that choice',
+    (t) async {
+      final b = PreferredLab(1);
+      final c = await open(b);
+      await c.changePreference('useLastRanges', true);
+      await c.rememberGeneration(
+        const RandomizationSettings(
+          sampling: SamplingOptions(lenses: ['custom-retired/ultra']),
+        ),
+      );
+      final restored = await open(b);
+      await edit(t, restored);
+      expect(find.textContaining('saved camera'), findsWidgets);
+      await tap(t, 'processCopy');
+      expect(find.byKey(const Key('primaryreviewAction')), findsOneWidget);
+      expect(b.calls, isEmpty);
+      expect(t.takeException(), isNull);
     },
   );
 }

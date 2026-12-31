@@ -38,6 +38,7 @@ extension _GenerationActions on _MetadataFormState {
       );
       if (result == null || !mounted || widget.controller.busy) return;
       final priorDate = _quickDateSelected;
+      final calendarFields = Set.of(_calendarFields);
       final base = result.values;
       final fullDates = _completeGeneratedDateFamily(
         MetadataPatch(
@@ -69,6 +70,7 @@ extension _GenerationActions on _MetadataFormState {
         _generatedDateFamily = fullDates;
         _apply(filtered, fromProfile: profile != null, notify: false);
         _quickDateSelected = priorDate;
+        _calendarFields.addAll(calendarFields);
         explicitOverrides.addAll(manual);
         formError = null;
       });

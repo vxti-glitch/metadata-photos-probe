@@ -32,6 +32,16 @@ enum VideoMetadataFields {
     static let supported = Set(keys.keys).union(trackKeys.keys).union(dateKeys).union(gpsKeys)
     static let locationKey = "com.apple.quicktime.location.ISO6709"
     static func values(_ patch: MetadataPatch, existing: [String: String], track: Bool) throws -> [String: String?] {
+        // The general and movie names reference the same mvhd counters. No
+        // field may silently win over a different Set or Remove for those bytes.
+        for (general, movie) in [("createDate", "movieCreateDate"), ("modifyDate", "movieModifyDate")] {
+            guard patch.targetedKeys.contains(general), patch.targetedKeys.contains(movie) else { continue }
+            if patch.removals.contains(general), patch.removals.contains(movie) { continue }
+            guard let a = patch.values[general], let b = patch.values[movie],
+                  try MetadataPatch.date(a.text) == MetadataPatch.date(b.text) else {
+                throw ProbeError.unsupported("The general and movie dates must agree for the same movie header")
+            }
+        }
         let removesLatitude = patch.removals.contains("latitude")
         let removesLongitude = patch.removals.contains("longitude")
         guard removesLatitude == removesLongitude else {

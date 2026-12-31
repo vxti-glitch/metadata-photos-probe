@@ -75,6 +75,7 @@ extension _DraftValues on _MetadataFormState {
     profileBaseline = fromProfile ? patch : null;
     _quickDateSelected = false;
     explicitOverrides.clear();
+    _calendarFields.clear();
     for (final key in inputs.keys) {
       if (patch.values.containsKey(key)) {
         inputs[key]!.text = patch.values[key].toString();

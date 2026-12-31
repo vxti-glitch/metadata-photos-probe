@@ -26,9 +26,26 @@ class FileOverride {
     'keep': keep.toList()..sort(),
     if (presetId != null) 'presetId': presetId,
   };
-  FileOverride restore(String key) {
+  MetadataPatch applyTo(MetadataPatch shared, {required bool video}) {
+    final result = overridePatch(shared, patch, keep: keep);
+    if (!video) return result;
+    final targeted = {...patch.values.keys, ...patch.removals};
+    // A preset keeps every field outside its scope. A supplied alias takes
+    // precedence over that implicit Keep for the very same header.
+    final implicit = {for (final k in targeted) ...movieDatePeers(k)};
+    final retained = keep.difference(implicit);
+    return resolveMovieHeaderDates(
+      result,
+      explicit: {...targeted, ...retained},
+      keep: retained,
+    );
+  }
+
+  FileOverride restore(String key, {bool video = false}) {
     final keys = {'latitude', 'longitude'}.contains(key)
         ? {'latitude', 'longitude'}
+        : video
+        ? movieDatePeers(key)
         : {key};
     return FileOverride(overridePatch(patch, MetadataPatch(), keep: keys), {
       ...keep,
@@ -163,14 +180,18 @@ class _OverrideEditorState extends State<OverrideEditor> {
         removals: modes.keys.where((k) => modes[k] == 'remove'),
       );
       final keep = modes.keys.where((k) => modes[k] == 'keep').toSet();
-      final finalPatch = overridePatch(widget.shared, overrides, keep: keep);
+      final decision = FileOverride(overrides, keep, presetId: presetId);
+      final finalPatch = decision.applyTo(
+        widget.shared,
+        video: !widget.source.inspection.kind.isImage,
+      );
       if (finalPatch.values.isNotEmpty || finalPatch.removals.isNotEmpty) {
         final message = finalPatch.validate(
           image: widget.source.inspection.kind.isImage,
         );
         if (message != null) throw FormatException(message);
       }
-      Navigator.pop(context, FileOverride(overrides, keep, presetId: presetId));
+      Navigator.pop(context, decision);
     } on FormatException catch (e) {
       setState(() => error = e.message);
     }
@@ -216,6 +237,11 @@ class _OverrideEditorState extends State<OverrideEditor> {
             onChanged: (mode) {
               if (mode == null) return;
               setState(() {
+                if (!widget.source.inspection.kind.isImage) {
+                  for (final peer in movieDatePeers(k).where((p) => p != k)) {
+                    if (widget.allowed.contains(peer)) modes[peer] = 'shared';
+                  }
+                }
                 for (final key
                     in {'latitude', 'longitude'}.contains(k)
                         ? {'latitude', 'longitude'}

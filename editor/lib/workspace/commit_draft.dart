@@ -17,6 +17,8 @@ extension _CommitDraft on _MetadataFormState {
     'exceptions': {for (final e in _exceptions.entries) e.key: e.value.toMap()},
     'batchStaggerSeconds': _batchStaggerSeconds,
     'quickDateSelected': _quickDateSelected,
+    'renameCount': _renameCount,
+    'calendarFields': _calendarFields.toList()..sort(),
     if (widget.batch)
       'selectedSources':
           (widget.controller.sessions
@@ -125,24 +127,26 @@ extension _CommitDraft on _MetadataFormState {
           keep: linkedDateFields,
         );
       }
-      patches[source.id] = resolved;
+      patches[source.id] = source.inspection.kind.isImage
+          ? resolved
+          : resolveMovieHeaderDates(
+              resolved,
+              explicit: explicitOverrides.difference(_calendarFields),
+              keep: kept,
+            );
     }
     final staggered = offsetBatchDatePatches(
       patches,
       Duration(seconds: _batchStaggerSeconds),
     );
-    if (!sharedOnly) {
-      for (final e in _exceptions.entries) {
-        if (staggered[e.key] != null) {
-          staggered[e.key] = overridePatch(
-            staggered[e.key]!,
-            e.value.patch,
-            keep: e.value.keep,
-          );
-        }
-      }
-    }
     for (final source in sources) {
+      final exception = sharedOnly ? null : _exceptions[source.id];
+      if (exception != null && staggered.containsKey(source.id)) {
+        staggered[source.id] = exception.applyTo(
+          staggered[source.id]!,
+          video: !source.inspection.kind.isImage,
+        );
+      }
       final item = staggered[source.id];
       if (item == null || (item.values.isEmpty && item.removals.isEmpty)) {
         continue;
@@ -287,7 +291,9 @@ extension _CommitDraft on _MetadataFormState {
         _updateDraft(() {
           _reviewedPatches = null;
           _reviewedDraftSignature = null;
-          _reviewedNames = {};
+          _draftNames = _reviewedNames = const {};
+          _history.clear();
+          _renameCount = 0;
           _stage = _FormStage.edit;
           formError = 'A previous edit finished. Review the new filename before creating another copy.';
         });
@@ -357,9 +363,9 @@ extension _CommitDraft on _MetadataFormState {
       if (_stage == _FormStage.result) {
         _reviewedPatches = null;
         _reviewedDraftSignature = null;
-        _reviewedNames = {};
+        _draftNames = _reviewedNames = const {};
         _history.clear();
-        _named = false;
+        _renameCount = 0;
       }
       _stage = _FormStage.edit;
     });

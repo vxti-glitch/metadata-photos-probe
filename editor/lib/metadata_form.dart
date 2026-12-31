@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 
@@ -116,12 +117,15 @@ class _MetadataFormState extends State<MetadataForm>
   String? _reviewedDraftSignature;
   Map<String, String> _reviewedNames = {};
   NameOptions _nameOptions = const NameOptions();
+  // A review may omit untouched sources. Retain all names in the editable selection.
+  Map<String, String> _draftNames = const {};
+  int _renameCount = 0;
   bool _preparingDraft = false;
   bool _startingCopy = false;
   int _consumingRev = -1;
   String? _presetId, _appliedSignature;
   DraftStatus? _lastStatus;
-  bool _named = false;
+  bool get _named => _renameCount > 0;
   bool _locationReview = false;
   String? _defaultIssue;
   static const _keptLocation =
@@ -152,6 +156,8 @@ class _MetadataFormState extends State<MetadataForm>
   bool _acknowledgeBatchExport = false;
   String? _acknowledgedBatchOutputs;
   bool _quickDateSelected = false;
+  // An offset from the calendar can change on another date. A typed one is intentional.
+  final _calendarFields = <String>{};
   int _batchStaggerSeconds = 0;
   CameraProfile? profile;
   ProfileCamera? camera;
@@ -253,10 +259,7 @@ class _MetadataFormState extends State<MetadataForm>
               _preparingDraft = false;
               formError = 'The camera catalog is unavailable. Use Manual editing or try opening the file again.';
               if (widget.fillAvailableSpace && profileBaseline == null) {
-                _apply(
-                  _standaloneAutomaticDates(MetadataPatch(), widget.session),
-                  notify: false,
-                );
+                _initializeValues(datesOnly: true);
               }
             });
           }

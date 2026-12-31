@@ -4,7 +4,7 @@ part of '../metadata_form.dart';
 extension _EditorControls on _MetadataFormState {
   Widget _primaryActionBar() {
     final c = widget.controller;
-    final busy = c.busy || _startingCopy || _updatingReview;
+    final busy = c.busy || _startingCopy || _updatingReview || _preparingDraft;
     final colors = AppTheme.of(context);
     return SafeArea(
       top: false,

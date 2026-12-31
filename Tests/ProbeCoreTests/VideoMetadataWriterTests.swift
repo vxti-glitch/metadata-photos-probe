@@ -159,6 +159,39 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertEqual(comparison.checks.filter { $0.name.contains("compressed data") && $0.status == .passed }.count, 2)
     }
 
+    func testMovieDateAliasesAgreeBeforeAnyFileIsCreated() async throws {
+        let bytes = structuralMovie(userData: Data())
+        let source = directory.appendingPathComponent("alias-source.mov")
+        try bytes.write(to: source)
+        let stamp = MetadataValue.string("2026-05-15T11:00:00Z")
+        for (common, movie) in [("createDate", "movieCreateDate"), ("modifyDate", "movieModifyDate")] {
+            for invalid in [
+                MetadataPatch(values: [common: stamp, movie: .string("2026-05-15T12:00:00Z")]),
+                MetadataPatch(values: [common: stamp], removals: [movie]),
+                MetadataPatch(values: [movie: stamp], removals: [common]),
+                MetadataPatch(values: [movie: .string("1904-01-01T00:00:00.500Z")]),
+                MetadataPatch(values: [common: .string("1904-01-01T00:00:00Z")])
+            ] {
+                let output = directory.appendingPathComponent(UUID().uuidString + ".mov")
+                do {
+                    _ = try await VideoMetadataWriter.write(source: source, output: output, patch: invalid)
+                    XCTFail("An unrepresentable date reached a saved output")
+                } catch ProbeError.unsupported { }
+                XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+                XCTAssertEqual(try Data(contentsOf: source), bytes)
+            }
+            let equal = MetadataPatch(values: [common: stamp, movie: .string("2026-05-15T13:00:00+02:00")])
+            let output = directory.appendingPathComponent(UUID().uuidString + ".mov")
+            _ = try await VideoMetadataWriter.write(source: source, output: output, patch: equal)
+            let fields = try VideoMetadataWriter.inspect(output)
+            XCTAssertEqual(fields[common], stamp.text)
+            XCTAssertEqual(fields[movie], stamp.text)
+            XCTAssertNoThrow(try VideoMetadataFields.values(
+                MetadataPatch(removals: [common, movie]), existing: [:], track: false
+            ))
+        }
+    }
+
     func testUnrelatedEditsKeepNestedVersionedMetadataLayout() async throws {
         for patch in [MetadataPatch(values: ["movieCreateDate": .string("2026-04-05T06:07:08Z")]), MetadataPatch(removals: ["latitude", "longitude", "altitude"])] {
             let source = directory.appendingPathComponent(UUID().uuidString + ".mov")

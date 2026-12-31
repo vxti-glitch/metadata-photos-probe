@@ -204,4 +204,164 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  Future<void> pickWall(
+    WidgetTester t,
+    DateTime wall, {
+    bool again = false,
+  }) async {
+    await expandManualEditing(t);
+    if (again) {
+      await tap(t, 'changeCaptureDate');
+    } else {
+      final set = find.descendant(
+        of: find.byKey(const Key('dateIntentSegment')),
+        matching: find.text('Set'),
+      );
+      await t.ensureVisible(set);
+      await t.pumpAndSettle();
+      await t.tap(set);
+      await t.pumpAndSettle();
+    }
+    Navigator.of(t.element(find.byType(DatePickerDialog)))
+        .pop(DateTime(wall.year, wall.month, wall.day));
+    await t.pumpAndSettle();
+    Navigator.of(t.element(find.byType(TimePickerDialog)))
+        .pop(TimeOfDay.fromDateTime(wall));
+    await t.pumpAndSettle();
+  }
+
+  for (final photoFirst in [false, true]) {
+    testWidgets(
+      'changing calendar twice reanchors mixed copies photoFirst=$photoFirst',
+      (t) async {
+        final photo = fixture(
+          id: nextOutputId,
+          kind: MediaKind.png,
+          additionalMetadata: {
+            'offsetTimeOriginal': '+12:45',
+            'offsetTime': '-08:00',
+          },
+        );
+        final video = fixture(kind: MediaKind.mov);
+        final files = photoFirst ? [photo, video] : [video, photo];
+        final b = FakeMediaBridge()
+          ..sessions = files
+          ..fieldsByFormat = {
+            'png': [
+              'make',
+              'model',
+              ...sharedDateOffsets.keys,
+              ...sharedDateOffsets.values,
+            ],
+            'mov': [
+              'make',
+              'model',
+              ...sharedDateOffsets.keys,
+              ...movieDateKeys,
+            ],
+          };
+        final c = await mountBatch(t, b);
+        await pickWall(t, DateTime(2026, 1, 17, 10, 16));
+        final wall = DateTime(2026, 7, 17, 10, 16);
+        await pickWall(t, wall, again: true);
+        await tap(t, 'primaryeditAction');
+        await tap(t, 'primaryreviewAction');
+        expect(b.processes, 2, reason: c.error);
+        final photos = c.sessions
+            .singleWhere((s) => s.id == photo.id)
+            .processing!
+            .metadataPatch!;
+        final movies = c.sessions
+            .singleWhere((s) => s.id == video.id)
+            .processing!
+            .metadataPatch!;
+        final expected = captureDatePatch(wall, image: true);
+        for (final key in expected.values.keys) {
+          expect(photos.values[key], expected.values[key], reason: key);
+        }
+        for (final key in {...movieDateKeys, ...sharedDateOffsets.keys}) {
+          expect(
+            DateTime.parse(movies.values[key]! as String),
+            wall.toUtc(),
+            reason: key,
+          );
+        }
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets(
+    'a zone typed by hand survives a later calendar change and undo',
+    (t) async {
+      final b = FakeMediaBridge()
+        ..sessions = [fixture(), fixture(id: nextOutputId)];
+      final c = await mountBatch(t, b);
+      await pickWall(t, DateTime(2026, 1, 17, 10, 16));
+      await tap(t, 'advancedMetadata');
+      await t.ensureVisible(find.text('Dates'));
+      await t.tap(find.text('Dates'));
+      await t.pumpAndSettle();
+      final zone = find.byKey(const Key('offsetTimeOriginal'));
+      await t.ensureVisible(zone);
+      await t.enterText(zone, '+07:45');
+      await t.pumpAndSettle();
+      await pickWall(t, DateTime(2026, 7, 17, 10, 16));
+      await tap(t, 'undoEdit');
+      await tap(t, 'redoEdit');
+      await tap(t, 'primaryeditAction');
+      await tap(t, 'primaryreviewAction');
+      expect(b.processes, 2, reason: c.error);
+      for (final s in c.sessions) {
+        final v = s.processing!.metadataPatch!.values;
+        expect(v['offsetTimeOriginal'], '+07:45');
+        expect(
+          v['offsetTime'],
+          captureDatePatch(
+            DateTime(2026, 7, 17),
+            image: true,
+          ).values['offsetTime'],
+        );
+        expect(v['dateTimeOriginal'], '2026:07:17 10:16:00');
+      }
+    },
+  );
+
+  testWidgets(
+    'restoring one movie header never moves its date through an alias',
+    (t) async {
+      final files = [fixture(kind: MediaKind.mp4), fixture(id: nextOutputId)];
+      final b = FakeMediaBridge()
+        ..sessions = files
+        ..fieldsByFormat = {
+          'heic': [
+            'make',
+            'model',
+            ...sharedDateOffsets.keys,
+            ...sharedDateOffsets.values,
+          ],
+          'mp4': ['make', 'model', ...sharedDateOffsets.keys, ...movieDateKeys],
+        };
+      final c = await mountBatch(t, b);
+      await pickWall(t, DateTime(2026, 2, 5, 11, 25));
+      await tap(t, 'primaryeditAction');
+      await tap(t, 'reviewFile-$sourceId');
+      await tap(t, 'restore-$sourceId-movieCreateDate');
+      await tap(t, 'primaryreviewAction');
+      expect(b.processes, 2, reason: c.error);
+      final movie = c.sessions
+          .singleWhere((s) => s.id == sourceId)
+          .processing!
+          .metadataPatch!;
+      final photo = c.sessions
+          .singleWhere((s) => s.id == nextOutputId)
+          .processing!
+          .metadataPatch!;
+      expect(movie.values, isNot(contains('movieCreateDate')));
+      expect(movie.values, isNot(contains('createDate')));
+      expect(movie.values, contains('trackCreateDate'));
+      expect(movie.values, contains('movieModifyDate'));
+      expect(photo.values['createDate'], '2026:02:05 11:25:00');
+    },
+  );
 }

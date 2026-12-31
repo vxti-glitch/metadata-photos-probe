@@ -2,6 +2,28 @@
 part of '../metadata_form.dart';
 
 extension _DraftLoading on _MetadataFormState {
+  void _initializeValues({bool datesOnly = false}) {
+    void populate() {
+      if (!datesOnly && profile != null && camera != null) {
+        _applySelectedProfile(initial: true);
+      } else {
+        _apply(
+          _standaloneAutomaticDates(MetadataPatch(), widget.session),
+          notify: false,
+        );
+      }
+    }
+
+    try {
+      populate();
+    } on UnavailableCaptureTime {
+      // Leave the saved range intact. Do not move a capture to another day.
+      settings = settings.withAutomaticDates(false);
+      _defaultIssue = 'Your saved range overlaps a clock change. Dates were kept. Choose another time in Randomization.';
+      populate();
+    }
+  }
+
   Future<void> _prepareAutomaticDraft(List<CameraProfile> profiles) async {
     Map<String, String>? host;
     try {
@@ -21,9 +43,20 @@ extension _DraftLoading on _MetadataFormState {
       final preferred = profiles
           .where((p) => p.id == preferences.primary)
           .firstOrNull;
-      profile ??= preferred ?? matched ?? saved;
+      final pool = settings.sampling.lenses;
+      CameraPair? sampled;
+      if (pool.isNotEmpty) {
+        final choices = cameraChoices(profiles);
+        if (pool.every(choices.containsKey)) {
+          sampled = choices[pool[random.nextInt(pool.length)]];
+        } else {
+          _defaultIssue = 'A saved camera is unavailable. Review the current camera or choose another set in Randomization.';
+        }
+      }
+      profile ??= sampled?.model ?? preferred ?? matched ?? saved;
       brand = profile?.brand;
-      _autoMatched = matched != null && profile?.id == matched.id;
+      _autoMatched =
+          sampled == null && matched != null && profile?.id == matched.id;
       final savedCamera = profile?.id == widget.controller.selectedProfileId
           ? profile?.cameras
                 .where((c) => c.id == widget.controller.selectedCameraId)
@@ -32,15 +65,12 @@ extension _DraftLoading on _MetadataFormState {
       final preferredLens = preferred?.cameras
           .where((c) => c.id == preferences.lens)
           .firstOrNull;
-      camera ??= preferredLens ?? savedCamera ?? profile?.cameras.firstOrNull;
-      if (profile != null && camera != null) {
-        _applySelectedProfile(initial: true);
-      } else {
-        _apply(
-          _standaloneAutomaticDates(MetadataPatch(), widget.session),
-          notify: false,
-        );
-      }
+      camera ??=
+          sampled?.lens ??
+          preferredLens ??
+          savedCamera ??
+          profile?.cameras.firstOrNull;
+      _initializeValues();
     });
     final c = widget.controller;
     final automatic = c.defaultPreset;
@@ -69,8 +99,8 @@ extension _DraftLoading on _MetadataFormState {
       }
     }
     if (!mounted) return;
-    _updateDraft(() => _preparingDraft = false);
     if (_stage == _FormStage.edit) await _primeOutputNames();
+    if (mounted) _updateDraft(() => _preparingDraft = false);
   }
 
   List<MediaSession> get _sources => widget.batch
@@ -92,15 +122,15 @@ extension _DraftLoading on _MetadataFormState {
           sources: _sources,
           initial: _nameOptions,
           controller: widget.controller,
-          current: _reviewedNames,
+          current: _draftNames,
         ),
       ),
     );
     if (result == null || !mounted) return;
     _updateDraft(() {
-      _reviewedNames = Map.unmodifiable(result.names);
+      _draftNames = _reviewedNames = Map.unmodifiable(result.names);
       _nameOptions = result.options;
-      _named = true;
+      _renameCount++;
       _nameFailure = null;
       _reviewedPatches = null;
       _reviewedDraftSignature = null;
@@ -126,6 +156,7 @@ extension _DraftLoading on _MetadataFormState {
       } on FormatException catch (e) {
         _updateDraft(() {
           _nameFailure = e.message;
+          _draftNames = _reviewedNames = const {};
           formError = e.message;
         });
         return;
@@ -136,14 +167,14 @@ extension _DraftLoading on _MetadataFormState {
       background: true,
       stems: stems,
     );
-    if (mounted && stems != null && names.isEmpty) {
-      _updateDraft(
-        () => _nameFailure =
-            'Choose a different filename pattern before processing.',
-      );
-    }
-    if (!mounted || names.isEmpty) return;
-    _updateDraft(() => _reviewedNames = Map.unmodifiable(names));
+    if (!mounted) return;
+    _updateDraft(() {
+      if (_nameFailure != null && formError == _nameFailure) formError = null;
+      _nameFailure = stems != null && names.isEmpty
+          ? 'Choose a different filename pattern before processing.'
+          : null;
+      _draftNames = _reviewedNames = Map.unmodifiable(names);
+    });
   }
 
   Future<void> _restoreSavedProfile(List<CameraProfile> profiles) async {

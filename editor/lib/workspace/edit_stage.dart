@@ -9,11 +9,13 @@ extension _EditStage on _MetadataFormState {
       'movieCreateDate',
       'createDate',
     ].where((key) => modes[key] == 'set').firstOrNull;
-    final match = activeDate == null
-        ? null
-        : RegExp(r'[ T](\d\d):(\d\d)').firstMatch(inputs[activeDate]!.text);
-    final hour = int.tryParse(match?[1] ?? '');
-    final minute = int.tryParse(match?[2] ?? '');
+    final stamp = activeDate == null ? '' : inputs[activeDate]!.text;
+    final local = isStrictISODate(stamp)
+        ? DateTime.parse(stamp).toLocal()
+        : null;
+    final match = RegExp(r'[ T](\d\d):(\d\d)').firstMatch(stamp);
+    final hour = local?.hour ?? int.tryParse(match?[1] ?? '');
+    final minute = local?.minute ?? int.tryParse(match?[2] ?? '');
     final t = hour == null || minute == null || hour > 23 || minute > 59
         ? null
         : TimeOfDay(hour: hour, minute: minute);
@@ -56,7 +58,7 @@ extension _EditStage on _MetadataFormState {
           SelectionCard(
             sources: sources,
             inspect: !enabled ? null : () => _inspectSources(sources),
-            change: controller.busy
+            change: !enabled
                 ? null
                 : () => _showSelectionInfo(context, sources),
           ),

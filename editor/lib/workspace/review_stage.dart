@@ -53,7 +53,13 @@ extension _ReviewStage on _MetadataFormState {
         widget.controller.busy) {
       return;
     }
+    if (_nameFailure == null &&
+        included.length == _sources.length &&
+        _sources.every((s) => included.contains(s.id))) {
+      return;
+    }
     _updateDraft(() {
+      _preparingDraft = true;
       _excluded = {
         for (final s in files)
           if (!included.contains(s.id)) s.id,
@@ -62,7 +68,11 @@ extension _ReviewStage on _MetadataFormState {
       _reviewedPatches = null;
       formError = null;
     });
-    await _primeOutputNames();
+    try {
+      await _primeOutputNames();
+    } finally {
+      if (mounted) _updateDraft(() => _preparingDraft = false);
+    }
   }
 
   Future<MetadataPatch> _forFile(SavedPreset saved, MediaSession item) async {
@@ -85,7 +95,10 @@ extension _ReviewStage on _MetadataFormState {
             keptOffsets: item.inspection.metadata,
             keepFields: recipe.keepFields,
           );
-    return overridePatch(generated.patch, override, keep: recipe.keepFields);
+    return FileOverride(
+      override,
+      recipe.keepFields,
+    ).applyTo(generated.patch, video: !item.inspection.kind.isImage);
   }
 
   Future<void> _fileChanges(MediaSession session) async {
@@ -411,7 +424,10 @@ extension _ReviewStage on _MetadataFormState {
                           : () => _replaceOverride(
                               id,
                               (original ?? FileOverride(MetadataPatch(), {}))
-                                  .restore(field.key),
+                                  .restore(
+                                    field.key,
+                                    video: !item.inspection.kind.isImage,
+                                  ),
                             ),
                     )
                   : null,

@@ -14,6 +14,74 @@ const movieDateKeys = {
   'mediaModifyDate',
 };
 
+/// Both names address the same pair of seconds counters in the 'mvhd' atom.
+/// A single explicit edit wins over a generated value. Conflicting manual
+/// values must be reconciled before a file is written or a plan is queued.
+const movieHeaderAliases = {
+  'createDate': 'movieCreateDate',
+  'modifyDate': 'movieModifyDate',
+};
+
+Set<String> movieDatePeers(String key) {
+  for (final pair in movieHeaderAliases.entries) {
+    if (key == pair.key || key == pair.value) return {pair.key, pair.value};
+  }
+  return {key};
+}
+
+MetadataPatch resolveMovieHeaderDates(
+  MetadataPatch patch, {
+  Set<String> explicit = const {},
+  Set<String> keep = const {},
+}) {
+  final values = {...patch.values};
+  final removals = {...patch.removals};
+  void ignore(String key) {
+    values.remove(key);
+    removals.remove(key);
+  }
+
+  bool set(String key) => values.containsKey(key) || removals.contains(key);
+  for (final pair in movieHeaderAliases.entries) {
+    final a = pair.key, b = pair.value;
+    final left = explicit.contains(a), right = explicit.contains(b);
+    if (left != right) ignore(left ? b : a);
+    if (keep.contains(a) && !right || keep.contains(b) && !left) {
+      ignore(a);
+      ignore(b);
+    }
+    if (!set(a) || !set(b)) continue;
+    if (removals.contains(a) && removals.contains(b)) continue;
+    final x = values[a], y = values[b];
+    if (x is String &&
+        y is String &&
+        isStrictISODate(x) &&
+        isStrictISODate(y) &&
+        DateTime.parse(x).isAtSameMomentAs(DateTime.parse(y))) {
+      continue;
+    }
+    throw const FormatException(
+      'Created and modified dates share fields with Movie created and Movie modified. Choose matching values for each pair.',
+    );
+  }
+  final first = DateTime.utc(1904, 1, 1, 0, 0, 1);
+  for (final key in {...movieDateKeys, ...movieHeaderAliases.keys}) {
+    final value = values[key];
+    if (value == null) continue;
+    if (value is! String || !isStrictISODate(value)) {
+      throw const FormatException(
+        'Video dates need a time zone. Use Set date & time or enter an ISO date.',
+      );
+    }
+    if (DateTime.parse(value).isBefore(first)) {
+      throw const FormatException(
+        'Choose a movie date after midnight UTC on January 1, 1904.',
+      );
+    }
+  }
+  return MetadataPatch(values: values, removals: removals);
+}
+
 /// Shift a supported date stamp while preserving its interpretation.
 ///
 /// EXIF dates are wall times without a zone. ISO dates include a `Z` or an
