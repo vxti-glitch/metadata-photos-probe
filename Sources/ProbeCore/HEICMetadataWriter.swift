@@ -47,6 +47,35 @@ public enum HEICMetadataWriter {
     static func hasCompetingMetadata(_ url: URL) throws -> Bool {
         try HEICContainer(url).hasAlternativeMetadata
     }
+
+    // ImageIO can synthesize IPTC display fields from TIFF even when the
+    // only additional metadata is Apple's date-only XMP. A packet we do
+    // not recognize remains opaque. This never permits a removal.
+    static func canResolveDescriptiveMirrors(_ url: URL) throws -> Bool {
+        let parsed = try HEICContainer(url)
+        guard let ids = parsed.xmpOnlyIDs, ids.count <= 4 else { return false }
+        var budget = 64 * 1024
+        for location in parsed.locations where ids.contains(location.id) {
+            guard location.extents.count == 1, let extent = location.extents.first,
+                  extent.length <= UInt64(budget) else { return false }
+            let packet = try parsed.read(offset: extent.absolute, count: Int(extent.length))
+            guard isDateOnlyXMP(packet) else { return false }
+            budget -= packet.count
+        }
+        return true
+    }
+
+    static func isDateOnlyXMP(_ bytes: Data) -> Bool {
+        // Accept one complete, bounded serialization. Never evaluate XML
+        // entities or infer safety from a missing substring in an opaque item.
+        guard bytes.count <= 64 * 1024, let text = String(data: bytes, encoding: .utf8) else { return false }
+        let packet = #"\A\s*(?:<\?xpacket begin="[^"<]{0,3}" id="[a-zA-Z0-9]{1,40}"\?>\s*)?"#
+        let meta = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"(?: x:xmptk="XMP Core [0-9.]{1,20}")?>\s*"#
+        let rdf = #"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\s*"#
+        let date = #"<rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:DateCreated="[0-9T:Z.+-]{10,40}"\s*/>"#
+        let end = #"\s*</rdf:RDF>\s*</x:xmpmeta>\s*(?:<\?xpacket end="[wr]"\?>)?\s*\z"#
+        return text.range(of: packet + meta + rdf + date + end, options: .regularExpression) != nil
+    }
     static func exif(_ url: URL) throws -> Data {
         let parsed = try HEICContainer(url), extent = parsed.exif.extents[0]
         guard extent.length <= UInt64(HEICContainer.metadataLimit) else { throw ProbeError.unsupported("HEIC EXIF budget") }
@@ -67,6 +96,12 @@ public enum HEICMetadataWriter {
         let oldExtent = parsed.exif.extents[0]
         guard oldExtent.length <= UInt64(HEICContainer.metadataLimit) else { throw ProbeError.unsupported("Exif item exceeds 16 MiB") }
         if scrubRetired {
+            let retired = oldExtent.absolute..<(oldExtent.absolute + oldExtent.length)
+            for item in parsed.locations where item.id != parsed.exif.id {
+                for extent in item.extents where retired.overlaps(extent.absolute..<(extent.absolute + extent.length)) {
+                    throw ProbeError.unsupported("HEIC Exif shares bytes with a retained item")
+                }
+            }
             let metaEnd = parsed.metaOffset + UInt64(parsed.meta.count)
             guard oldExtent.absolute >= metaEnd || oldExtent.absolute + oldExtent.length <= parsed.metaOffset else {
                 // Rewriting the enclosing meta box would restore its original idat
@@ -158,6 +193,7 @@ private final class HEICContainer {
     let exif: HEICLocation
     let sharedToneMapExif: Bool
     let hasAlternativeMetadata: Bool
+    let xmpOnlyIDs: Set<UInt32>?
 
     static func size(_ url: URL) throws -> UInt64 {
         let values = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -202,8 +238,11 @@ private final class HEICContainer {
         var primary = Cursor(data: meta, position: Int(pitm.payload.lowerBound), end: Int(pitm.payload.upperBound))
         let primaryVersion = try primary.fullBoxVersion(allowed: [0, 1])
         primaryID = UInt32(try primary.number(primaryVersion == 0 ? 2 : 4)); try primary.finish()
-        let info = try itemInfo(meta, box: iinf)
-        hasAlternativeMetadata = info.values.contains { ["mime", "uri "].contains($0) }
+        var xmp = Set<UInt32>()
+        let info = try itemInfo(meta, box: iinf, xmp: &xmp)
+        let alternatives = Set(info.filter { ["mime", "uri "].contains($0.value) }.keys)
+        hasAlternativeMetadata = !alternatives.isEmpty
+        xmpOnlyIDs = alternatives == xmp ? xmp : nil
         guard ["hvc1", "grid"].contains(info[primaryID] ?? "") else { throw ProbeError.unsupported("Unsupported primary HEIC item type") }
         let exifIDs = info.filter { $0.value == "Exif" }.map(\.key)
         guard exifIDs.count == 1 else { throw ProbeError.unsupported("An existing unique Exif item is required; no implicit item creation") }
@@ -277,7 +316,7 @@ private func dataBoxes(_ data: Data, start: Int, end: Int) throws -> [HEICBox] {
     }
     return boxes
 }
-private func itemInfo(_ data: Data, box: HEICBox) throws -> [UInt32: String] {
+private func itemInfo(_ data: Data, box: HEICBox, xmp: inout Set<UInt32>) throws -> [UInt32: String] {
     var cursor = Cursor(data: data, position: Int(box.payload.lowerBound), end: Int(box.payload.upperBound))
     let version = try cursor.fullBoxVersion(allowed: [0, 1])
     let count = try cursor.number(version == 0 ? 2 : 4)
@@ -295,7 +334,12 @@ private func itemInfo(_ data: Data, box: HEICBox) throws -> [UInt32: String] {
         guard try item.number(2) == 0 else { throw ProbeError.unsupported("Protected HEIC item") }
         let raw = try item.number(4)
         let type = String(bytes: (0..<4).map { UInt8((raw >> (24 - $0 * 8)) & 255) }, encoding: .ascii) ?? ""
-        guard result[id] == nil, data[item.position..<item.end].contains(0) else { throw ProbeError.malformed("Duplicate item ID or missing item name terminator") }
+        guard result[id] == nil, let endOfName = data[item.position..<item.end].firstIndex(of: 0) else { throw ProbeError.malformed("Duplicate item ID or missing item name terminator") }
+        if type == "mime" {
+            let format = data[(endOfName + 1)..<item.end]
+            let rdf = Data("application/rdf+xml\0".utf8)
+            if format == rdf || format == rdf + Data([0]) { xmp.insert(id) }
+        }
         result[id] = type
     }
     return result

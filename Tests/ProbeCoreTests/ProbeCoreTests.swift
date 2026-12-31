@@ -455,11 +455,32 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertNotNil(retained("Other")?[byline])
     }
 
+    func testOnlyTheCompleteDatePacketQualifiesAsNonDescriptive() throws {
+        let date = """
+        <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:DateCreated="2026-01-02T03:04:05"/>
+        </rdf:RDF> </x:xmpmeta>          <?xpacket end="w"?>
+        """
+        XCTAssertTrue(HEICMetadataWriter.isDateOnlyXMP(Data(date.utf8)))
+        for packet in [
+            date.replacingOccurrences(of: "/>", with: " dc:creator=\"Other\"/>"),
+            date.replacingOccurrences(of: "</rdf:RDF>", with: "<rdf:Description><dc:creator>B</dc:creator></rdf:Description></rdf:RDF>"),
+            "<!DOCTYPE example>" + date, date + date, date + "\0", date + String(repeating: " ", count: 65536)
+        ] {
+            XCTAssertFalse(HEICMetadataWriter.isDateOnlyXMP(Data(packet.utf8)))
+        }
+        XCTAssertFalse(HEICMetadataWriter.isDateOnlyXMP(Data([0xff])))
+    }
+
     func testHEICAttributionRoundTripPreservesOtherImageProperties() async throws {
         let input = folder.appendingPathComponent("image.heic")
         let edited = folder.appendingPathComponent("artist.heic")
         let removed = folder.appendingPathComponent("removed.heic")
-        try makeImage(input, type: UTType.heic.identifier, orientation: 6)
+        try makeImage(input, type: UTType.heic.identifier, orientation: 6, includeDate: false)
+        XCTAssertFalse(try HEICMetadataWriter.hasCompetingMetadata(input))
+        XCTAssertTrue(try HEICMetadataWriter.canResolveDescriptiveMirrors(input))
         let patch = MetadataPatch(values: ["artist": .string("Unit A"), "description": .string("Example chart"),
                                            "copyright": .string("Studio Test"), "author": .string("Été")])
         let result = try await MetadataEngine.processMetadataPatch(source: input, output: edited, patch: patch)
@@ -489,6 +510,15 @@ final class ProbeCoreTests: XCTestCase {
             ])
             do {
                 try await EditorReadbackSamples.edit(input, edited, name: name, patch: patch)
+                if kind == .heic {
+                    XCTAssertTrue(try HEICMetadataWriter.canResolveDescriptiveMirrors(edited))
+                    if try HEICMetadataWriter.hasCompetingMetadata(edited) {
+                        let removed = folder.appendingPathComponent("refused.heic")
+                        XCTAssertThrowsError(try HEICMetadataWriter.write(source: edited, output: removed,
+                                                                          patch: MetadataPatch(removals: ["artist"])))
+                        XCTAssertFalse(FileManager.default.fileExists(atPath: removed.path))
+                    }
+                }
             } catch {
                 // The synthetic fixture has no personal values. Isolate framework
                 // mirrors by group without relaxing the production comparison.
@@ -505,6 +535,9 @@ final class ProbeCoreTests: XCTestCase {
                     return canonicalValue(values as NSDictionary)
                 }
                 print("Generated \(name) source \(try properties(input))")
+                if kind == .heic {
+                    print("Generated HEIC alternate item \(try HEICMetadataWriter.hasCompetingMetadata(input)), date-only or absent \(try HEICMetadataWriter.canResolveDescriptiveMirrors(input))")
+                }
                 for (index, fields) in ([Array(patch.values.keys)] + groups).enumerated() {
                     let subset = MetadataPatch(values: patch.values.filter { fields.contains($0.key) })
                     let diagnostic = folder.appendingPathComponent("group-\(index)." + name)

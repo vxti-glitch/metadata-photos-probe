@@ -455,10 +455,10 @@ public enum MediaIntegrity {
     }
     // ImageIO synthesizes an IPTC byline from a HEIF TIFF Artist. Recognize
     // this only for a targeted tag, with exact values and no parallel store.
-    // Keep real IPTC/XMP/Photoshop data and unrelated IPTC entries comparable.
+    // this only for a targeted tag with exact values, and no other source
+    // of descriptive text. The HEIC inventory also compares all XMP bytes.
     private static func containsNoOtherTextStore(_ url: URL) -> Bool {
-        guard (try? HEICMetadataWriter.hasCompetingMetadata(url)) == false,
-              let bytes = try? HEICMetadataWriter.exif(url),
+        guard (try? HEICMetadataWriter.canResolveDescriptiveMirrors(url)) == true,
               let tiff = try? ExifMetadataEditor.TIFF(bytes),
               let directories = try? tiff.allDirectories() else { return false }
         return !directories.values.contains { directory in
