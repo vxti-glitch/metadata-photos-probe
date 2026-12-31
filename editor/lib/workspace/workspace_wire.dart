@@ -45,6 +45,17 @@ class WorkspaceWire {
     'automaticSave': automaticSave,
   });
 
+  Future<Map<String, Object?>> inspectTags({required String sessionId}) =>
+      _request('inspectTags', {'sessionId': sessionId});
+
+  Future<Map<String, Object?>> writeDocument({
+    required String kind,
+    required Map<String, Object?> payload,
+  }) => _request('writeDocument', {'kind': kind, 'payload': payload});
+
+  Future<Map<String, Object?>> readDocument({required String kind}) =>
+      _request('readDocument', {'kind': kind});
+
   Future<Map<String, Object?>> verifyReceipt({
     required String sessionId,
     required String processingId,

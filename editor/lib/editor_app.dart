@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_brand.dart';
-import 'components/metadata_mark.dart';
+import 'workspace/home.dart';
 import 'app_theme.dart';
 import 'editor_controller.dart';
 import 'media_bridge.dart';
@@ -166,7 +166,7 @@ class _EditorHomeState extends State<EditorHome> {
                 if (!isEditing)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
-                    child: _HomeHeader(
+                    child: HomeHeader(
                       onSettings: () => setState(() => _selectedTabIndex = 1),
                     ),
                   ),
@@ -250,7 +250,7 @@ class _EditorHomeState extends State<EditorHome> {
                       ? ListView(
                           key: const ValueKey('projects'),
                           padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-                          children: [_ImportHome(controller: controller)],
+                          children: [ImportHome(controller: controller)],
                         )
                       : MetadataForm(
                           key: ValueKey(session.id),
@@ -296,13 +296,13 @@ class _EditorHomeState extends State<EditorHome> {
                           colors:
                               Theme.of(context).brightness == Brightness.dark
                               ? const [
-                                  Color(0xFF10243C),
-                                  Color(0xFF0F1120),
+                                  Color(0xFF07090C),
+                                  Color(0xFF020204),
                                   Color(0xFF000000),
                                 ]
                               : const [
-                                  Color(0xFFE0EDFF),
-                                  Color(0xFFEBEBF8),
+                                  Color(0xFFF1F3F8),
+                                  Color(0xFFF2F2F7),
                                   Color(0xFFF2F2F7),
                                 ],
                         ),
@@ -320,165 +320,6 @@ class _EditorHomeState extends State<EditorHome> {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _HomeHeader extends StatelessWidget {
-  const _HomeHeader({required this.onSettings});
-  final VoidCallback onSettings;
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppTheme.of(context);
-    return Row(
-      key: const Key('homeBrandHeader'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 2),
-          child: MetadataMark(size: 48),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                AppBrand.name,
-                style: TextStyle(
-                  fontSize: 26,
-                  height: 1.15,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'by ${AppBrand.developer}',
-                style: TextStyle(
-                  color: colors.muted,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: -0.2,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton(
-          key: const Key('openSettings'),
-          tooltip: 'Settings',
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          style: IconButton.styleFrom(
-            backgroundColor: colors.surface.withValues(alpha: 0.65),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-          ),
-          icon: const Icon(Icons.tune_rounded, size: 23),
-          onPressed: onSettings,
-        ),
-      ],
-    );
-  }
-}
-
-class _ImportHome extends StatelessWidget {
-  const _ImportHome({required this.controller});
-  final EditorController controller;
-
-  Future<void> _chooseSource(BuildContext context) async {
-    final photos = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                key: const Key('importPhotos'),
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('Photos'),
-                subtitle: const Text('Choose one or more photos or videos'),
-                onTap: () => Navigator.pop(context, true),
-              ),
-              ListTile(
-                key: const Key('importFiles'),
-                leading: const Icon(Icons.folder_open_rounded),
-                title: const Text('Files'),
-                subtitle: const Text('Choose from your device or iCloud Drive'),
-                onTap: () => Navigator.pop(context, false),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (photos != null &&
-        context.mounted &&
-        controller.ready &&
-        !controller.busy) {
-      await controller.importBatch(photos: photos);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppTheme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: double.infinity,
-          child: Material(
-            color: colors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-              side: BorderSide(color: colors.border),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: const Key('selectMedia'),
-              onTap: controller.ready && !controller.busy
-                  ? () => _chooseSource(context)
-                  : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 42,
-                ),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.add_photo_alternate_outlined,
-                      size: 38,
-                      color: colors.accent,
-                    ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Select photos or videos',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Select multiple for a batch',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14, color: colors.muted),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

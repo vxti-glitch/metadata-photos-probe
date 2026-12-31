@@ -37,6 +37,7 @@ final class NativeMediaBridge: NSObject {
     private let channel: FlutterMethodChannel
     private let store: NativeSessionStore
     private let gate = NativeOperationGate()
+    private var documentToRelease: (WorkspaceDocument, URL)?
     private var pendingResult: FlutterResult?
     private var task: Task<Void, Never>?
     private var pickerDelegate: NativePickerDelegate?
@@ -101,6 +102,35 @@ final class NativeMediaBridge: NSObject {
                         try Task.checkCancellation()
                         try presentExport(urls: [url], token: token); task = nil
                     } catch { finish(token, value: Self.flutterError(error)) }
+                }
+            case WorkspaceWire.InspectTags.method:
+                let request = try WorkspaceWire.InspectTags(call.arguments)
+                try perform(result: result) {
+                    let fields = try await self.store.reportFields(for: request.sessionId)
+                    return WorkspaceWire.reply(["entries": fields])
+                }
+            case WorkspaceWire.WriteDocument.method:
+                let request = try WorkspaceWire.WriteDocument(call.arguments)
+                let document = try WorkspaceDocument(kind: request.kind)
+                let token = try start { response in
+                    if let reply = response as? [String: Any] { result(WorkspaceWire.reply(reply)) }
+                    else { result(response) }
+                }
+                do {
+                    let output = try document.stage(request.payload)
+                    documentToRelease = (document, output)
+                    try presentExport(urls: [output], token: token)
+                } catch { finish(token, value: Self.flutterError(error)) }
+            case WorkspaceWire.ReadDocument.method:
+                let request = try WorkspaceWire.ReadDocument(call.arguments)
+                let document = try WorkspaceDocument(kind: request.kind)
+                guard document.readable else { throw NativeMediaError.invalidArgument }
+                try presentSingleFile(types: [.json], result: { reply in
+                    if reply == nil { result(WorkspaceWire.reply(["canceled": true])) }
+                    else { result(reply) }
+                }) { url in
+                    let payload = try await document.read(url)
+                    return WorkspaceWire.reply(["document": payload])
                 }
             case WorkspaceWire.ExecutePlan.method:
                 let plan = try WorkspaceWire.ExecutePlan(call.arguments)
@@ -288,6 +318,10 @@ final class NativeMediaBridge: NSObject {
 
     private func finish(_ token: UUID, value: Any?) {
         guard gate.finish(token) else { return }
+        if let (document, file) = documentToRelease {
+            document.release(file)
+            documentToRelease = nil
+        }
         let completion = pendingResult
         pendingResult = nil; task = nil; pickerDelegate = nil; presentedPicker = nil
         completion?(value)

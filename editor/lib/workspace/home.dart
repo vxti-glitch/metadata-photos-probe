@@ -1,0 +1,319 @@
+// Dart · home.dart · Flutter · native selection and recovery
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import '../app_brand.dart';
+import '../app_theme.dart';
+import '../components/controls.dart';
+import '../components/metadata_mark.dart';
+import '../editor_controller.dart';
+import 'batch_screen.dart';
+
+class HomeHeader extends StatelessWidget {
+  const HomeHeader({super.key, required this.onSettings});
+  final VoidCallback onSettings;
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppTheme.of(context);
+    return Row(
+      key: const Key('homeBrandHeader'),
+      children: [
+        const MetadataMark(size: 52),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SemanticsTitle(AppBrand.name),
+              const SizedBox(height: 3),
+              Text(
+                'by ${AppBrand.developer}',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: colors.muted,
+                  letterSpacing: -.1,
+                ),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          key: const Key('openSettings'),
+          tooltip: 'Settings',
+          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+          icon: const Icon(Icons.tune_rounded, size: 23),
+          onPressed: onSettings,
+        ),
+      ],
+    );
+  }
+}
+
+class SemanticsTitle extends StatelessWidget {
+  const SemanticsTitle(this.name, {super.key});
+  final String name;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Text(
+      name,
+      style: const TextStyle(
+        fontWeight: FontWeight.w700,
+        fontSize: 22,
+        height: 1.19,
+        letterSpacing: -.65,
+      ),
+    ),
+  );
+}
+
+class ImportHome extends StatelessWidget {
+  const ImportHome({super.key, required this.controller});
+  final EditorController controller;
+
+  Future<void> _chooseSource(BuildContext context) async {
+    final photos = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Choose a source',
+                style: TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              InsetGroup(
+                children: [
+                  ActionRow(
+                    key: const Key('importPhotos'),
+                    title: 'Photos',
+                    detail: 'Choose one or more photos or videos',
+                    icon: CupertinoIcons.photo_on_rectangle,
+                    onTap: () => Navigator.pop(context, true),
+                  ),
+                  ActionRow(
+                    key: const Key('importFiles'),
+                    title: 'Files',
+                    detail: 'Choose from your device or iCloud Drive',
+                    icon: CupertinoIcons.folder,
+                    onTap: () => Navigator.pop(context, false),
+                  ),
+                ],
+              ),
+              const Footnote(
+                'JPEG, HEIC, PNG, MOV and MP4. We’ll check each file before editing.',
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (photos != null &&
+        context.mounted &&
+        controller.ready &&
+        !controller.busy) {
+      await controller.importBatch(photos: photos);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppTheme.of(context);
+    final canOpen = controller.ready && !controller.busy;
+    final attention = controller.queueAttentionCount,
+        ready = controller.queueCompletedCount,
+        total = controller.queueTotal;
+    final compact = MediaQuery.sizeOf(context).height < 700;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(height: compact ? 18 : 34),
+        Semantics(
+          button: true,
+          child: Material(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(24),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const Key('selectMedia'),
+              onTap: canOpen ? () => _chooseSource(context) : null,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: compact ? 36 : 62,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CustomPaint(
+                      size: const Size.square(44),
+                      painter: _ImportSymbol(colors.accent),
+                    ),
+                    const SizedBox(height: 19),
+                    const Text(
+                      'Select photos or videos',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -.5,
+                        height: 1.22,
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    Text(
+                      'Choose more than one for a batch',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.25,
+                        color: colors.muted,
+                        letterSpacing: -.15,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Center(
+          child: TextButton.icon(
+            key: const Key('browseFiles'),
+            onPressed: canOpen
+                ? () => controller.importBatch(photos: false)
+                : null,
+            icon: const Icon(CupertinoIcons.folder, size: 19),
+            label: const Text('Browse Files', style: TextStyle(fontSize: 16)),
+          ),
+        ),
+        if (controller.hasWorkToResume) ...[
+          SizedBox(height: compact ? 14 : 30),
+          InsetGroup(
+            children: [
+              InkWell(
+                key: const Key('resumeHome'),
+                onTap: canOpen
+                    ? () => BatchScreen.open(context, controller)
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      SizedBox.square(
+                        dimension: 34,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            CircularProgressIndicator(
+                              value: ready / total,
+                              backgroundColor: colors.border,
+                              strokeWidth: 3.5,
+                              color: colors.accent,
+                            ),
+                            Icon(
+                              CupertinoIcons.pause_fill,
+                              color: colors.accent,
+                              size: 14,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              total == 1 ? 'Resume edit' : 'Resume batch',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '$ready of $total ready · ${attention == 0 ? 'Ready to resume' : '$attention ${attention == 1 ? 'needs' : 'need'} attention'}',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: colors.muted,
+                                height: 1.32,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Icon(
+                        CupertinoIcons.chevron_forward,
+                        color: colors.subtle,
+                        size: 16,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ImportSymbol extends CustomPainter {
+  const _ImportSymbol(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = color
+      ..strokeWidth = 2.55
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(
+      Path()
+        ..moveTo(23, 6)
+        ..lineTo(10, 6)
+        ..quadraticBezierTo(6, 6, 6, 10)
+        ..lineTo(6, 34)
+        ..quadraticBezierTo(6, 38, 10, 38)
+        ..lineTo(33, 38)
+        ..quadraticBezierTo(37, 38, 37, 34)
+        ..lineTo(37, 21)
+        ..moveTo(10, 37)
+        ..lineTo(24, 23)
+        ..quadraticBezierTo(27, 20, 30, 23)
+        ..lineTo(37, 30)
+        ..moveTo(28, 9)
+        ..lineTo(40, 9)
+        ..moveTo(34, 3)
+        ..lineTo(34, 15),
+      stroke,
+    );
+    canvas.drawCircle(const Offset(16, 16.5), 3.5, stroke);
+  }
+
+  @override
+  bool shouldRepaint(_ImportSymbol oldDelegate) => color != oldDelegate.color;
+}

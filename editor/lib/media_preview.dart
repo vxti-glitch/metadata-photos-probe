@@ -12,12 +12,14 @@ class MediaPreview extends StatelessWidget {
     required this.session,
     this.height = 220,
     this.width,
+    this.fit = BoxFit.contain,
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
   });
 
   final MediaSession session;
   final double height;
   final double? width;
+  final BoxFit fit;
   final BorderRadius borderRadius;
 
   @override
@@ -54,7 +56,7 @@ class MediaPreview extends StatelessWidget {
                     height: 512,
                     policy: ResizeImagePolicy.fit,
                   ),
-                  fit: BoxFit.contain,
+                  fit: fit,
                   errorBuilder: (context, error, stackTrace) => fallback(),
                 ),
         ),

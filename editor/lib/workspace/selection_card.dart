@@ -1,0 +1,171 @@
+// Dart · selection_card.dart · Flutter · file and batch preview
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import '../media_models.dart';
+import '../media_preview.dart';
+
+class SelectionCard extends StatelessWidget {
+  const SelectionCard({
+    super.key,
+    required this.sources,
+    required this.inspect,
+    required this.change,
+  });
+  final List<MediaSession> sources;
+  final VoidCallback? inspect;
+  final VoidCallback? change;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = sources.first;
+    final multiple = sources.length > 1;
+    final count = sources.length;
+    final compact =
+        MediaQuery.textScalerOf(context).scale(15) > 19 ||
+        MediaQuery.sizeOf(context).width < 350;
+    final title = multiple ? '$count files selected' : first.displayName;
+    final detail = multiple
+        ? 'One shared metadata plan'
+        : '${first.inspection.kind.label} · ${first.inspection.sizeLabel}';
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: ColoredBox(
+        color: const Color(0xff101113),
+        child: Stack(
+          alignment: Alignment.bottomLeft,
+          children: [
+            Positioned.fill(
+              child: Row(
+                children: [
+                  for (final source in sources.take(3))
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(left: source == first ? 0 : 2),
+                        child: MediaPreview(
+                          session: source,
+                          height: double.infinity,
+                          fit: BoxFit.cover,
+                          borderRadius: BorderRadius.zero,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x00000000),
+                        Color(0x19000000),
+                        Color(0xdc000000),
+                      ],
+                      stops: [0, .48, 1],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: multiple ? 156 : 200),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        if (multiple)
+                          TextButton(
+                            key: const Key('changeSources'),
+                            style: TextButton.styleFrom(
+                              backgroundColor: const Color(0xaa000000),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(44, 44),
+                            ),
+                            onPressed: change,
+                            child: const Text('Change selection'),
+                          ),
+                        IconButton(
+                          key: const Key('mediaInfo'),
+                          tooltip: 'View file information',
+                          style: IconButton.styleFrom(
+                            backgroundColor: const Color(0xaa000000),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size.square(44),
+                            side: const BorderSide(
+                              color: Color(0x66ffffff),
+                              width: .5,
+                            ),
+                          ),
+                          onPressed: inspect,
+                          icon: const Icon(CupertinoIcons.info, size: 22),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                    child: DefaultTextStyle(
+                      style: TextStyle(
+                        fontFamily: Theme.of(context)
+                            .textTheme
+                            .bodyMedium
+                            ?.fontFamily,
+                        color: Colors.white,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        shadows: [Shadow(color: Colors.black, blurRadius: 5)],
+                      ),
+                      child: Flex(
+                        direction: compact ? Axis.vertical : Axis.horizontal,
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: compact
+                            ? CrossAxisAlignment.start
+                            : CrossAxisAlignment.center,
+                        children: [
+                          if (compact)
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            )
+                          else
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          SizedBox(width: 8, height: compact ? 3 : null),
+                          Text(
+                            detail,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

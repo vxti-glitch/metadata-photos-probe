@@ -80,6 +80,35 @@ enum WorkspaceWire {
         }
     }
 
+    struct InspectTags {
+        static let method = "workspace.inspectTags"
+        let sessionId: UUID
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["sessionId"])
+            sessionId = try WorkspaceWire.uuid(data["sessionId"])
+        }
+    }
+
+    struct WriteDocument {
+        static let method = "workspace.writeDocument"
+        let kind: String
+        let payload: [String: Any]
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["kind", "payload"])
+            kind = try WorkspaceWire.text(data["kind"])
+            payload = try WorkspaceWire.parameters(data["payload"])
+        }
+    }
+
+    struct ReadDocument {
+        static let method = "workspace.readDocument"
+        let kind: String
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["kind"])
+            kind = try WorkspaceWire.text(data["kind"])
+        }
+    }
+
     struct VerifyReceipt {
         static let method = "workspace.verifyReceipt"
         let sessionId: UUID

@@ -4,6 +4,7 @@ import 'app_brand.dart';
 import 'media_models.dart';
 import 'metadata_patch.dart';
 import 'workspace/job_executor.dart';
+import 'workspace/documents.dart';
 import 'workspace/workspace_wire.dart';
 
 abstract interface class MediaBridge {
@@ -48,11 +49,51 @@ abstract interface class MediaBridge {
   Future<Map<String, String>?> getHostDevice();
 }
 
-class NativeMediaBridge implements MediaBridge, JobExecutor {
+class NativeMediaBridge implements MediaBridge, JobExecutor, DocumentExchange {
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
   final MethodChannel _channel;
   late final _workspace = WorkspaceWire(_channel);
+
+  @override
+  Future<List<InspectedTag>> inspectTags(String id) async {
+    final response = await _workspace.inspectTags(sessionId: id);
+    final fields = response['entries'];
+    if (fields is! List || fields.length > 301) {
+      throw const FormatException('Unexpected file information.');
+    }
+    return fields.map(InspectedTag.from).toList(growable: false);
+  }
+
+  @override
+  Future<bool> exportDocument(
+    DocumentKind kind,
+    Map<String, Object?> document,
+  ) async {
+    final reply = await _workspace.writeDocument(
+      kind: kind.name,
+      payload: {...document, 'document': kind.name},
+    );
+    final saved = reply['completed'];
+    if (saved is! bool) {
+      throw const FormatException('The save could not be confirmed.');
+    }
+    return saved;
+  }
+
+  @override
+  Future<Map<String, Object?>?> importDocument(DocumentKind kind) async {
+    if (kind != DocumentKind.cameras && kind != DocumentKind.presets) {
+      throw const FormatException('Choose a configuration.');
+    }
+    final reply = await _workspace.readDocument(kind: kind.name);
+    if (reply['canceled'] == true) return null;
+    final result = objectMap(reply['document']);
+    if (result['document'] != kind.name) {
+      throw const FormatException('This is a different configuration type.');
+    }
+    return result;
+  }
 
   @override
   Future<MediaSession> executePlan({

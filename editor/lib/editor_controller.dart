@@ -568,8 +568,10 @@ class EditorController extends ChangeNotifier {
   bool _current(int generation) => !_disposed && generation == _generation;
 
   Future<Map<String, String>> reserveOutputNames(
-    List<String> sessionIds,
-  ) async {
+    List<String> sessionIds, {
+    bool background = false,
+  }) async {
+    final previousNotice = notice;
     var names = <String, String>{};
     await _run(EditorOperation.preparingCopies, (generation) async {
       if (sessionIds.isEmpty ||
@@ -603,6 +605,7 @@ class EditorController extends ChangeNotifier {
       if (_current(generation)) {
         names = reserved;
         _reviewedNames.addAll(names);
+        if (background && notice == null) notice = previousNotice;
       }
     });
     return names;
@@ -747,8 +750,6 @@ class EditorController extends ChangeNotifier {
         if (result.errors.isNotEmpty) {
           notice =
               '${result.sessions.length} imported. ${result.errors.join('\n')}';
-        } else if (result.sessions.length > 1) {
-          notice = '${result.sessions.length} file(s) imported.';
         }
         await _persist();
       }, reconcileOnFailure: true);
@@ -1053,6 +1054,26 @@ class EditorController extends ChangeNotifier {
       }
     });
   }
+
+  Future<void> skipRemaining() => _run(EditorOperation.deleting, (_) async {
+    final prior = {
+      for (final item in queue.where((q) => !q.finished))
+        item: (item.stage, item.message),
+    };
+    for (final item in prior.keys) {
+      item.stage = WorkStage.skipped;
+      item.message = 'Skipped. Original unchanged.';
+    }
+    try {
+      await _persist();
+    } catch (_) {
+      for (final item in prior.keys) {
+        item.stage = prior[item]!.$1;
+        item.message = prior[item]!.$2;
+      }
+      rethrow;
+    }
+  });
 
   Future<void> retryFile(String id) =>
       _runSubset((q) => q.sessionId == id && (q.canRetry || q.canResume));

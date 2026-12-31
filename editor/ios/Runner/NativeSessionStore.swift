@@ -228,10 +228,17 @@ actor NativeSessionStore {
             notes: notes, processing: nil, history: [])
         // This optional decoded, oriented <=512px PNG is for display only.
         // Source bytes remain the sole input to processing and integrity checks.
-        if inspection.kind.isImage {
+        do {
             let previewName = "\(id.uuidString).png"
             let preview = try confinedPreview(id, name: previewName)
-            if NativeReadableMetadata.createPreview(source: target, output: preview) {
+            let madePreview: Bool
+            if inspection.kind.isImage {
+                madePreview = NativeReadableMetadata.createPreview(source: target, output: preview)
+            } else {
+                madePreview = await InspectionReport.moviePreview(target, output: preview)
+                try Task.checkCancellation()
+            }
+            if madePreview {
                 session.previewName = previewName
                 session.notes.append("The display preview is a separate image capped at 512 pixels; it is never processed or exported as media.")
             }

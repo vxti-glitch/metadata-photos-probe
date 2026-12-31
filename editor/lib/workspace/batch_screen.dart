@@ -1,0 +1,640 @@
+// Dart · batch_screen.dart · Flutter · restart, recovery and early delivery
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import '../app_theme.dart';
+import '../components/controls.dart';
+import '../editor_controller.dart';
+import '../media_models.dart';
+import '../media_preview.dart';
+import '../metadata_patch.dart';
+
+String _summary(QueueItem item) {
+  if (item.message != null && item.message!.isNotEmpty) return item.message!;
+  return switch (item.stage) {
+    WorkStage.pending => 'Waiting',
+    WorkStage.running => 'Processing…',
+    WorkStage.interrupted => 'Ready to resume',
+    WorkStage.completed => item.reservedName ?? 'Ready to export',
+    WorkStage.missing => 'Original unavailable',
+    WorkStage.failed => 'Processing stopped',
+    WorkStage.review => 'Check the previous copy',
+    WorkStage.skipped => 'Skipped',
+  };
+}
+
+class BatchScreen extends StatelessWidget {
+  const BatchScreen({super.key, required this.controller});
+  final EditorController controller;
+
+  static Future<void> open(BuildContext context, EditorController controller) =>
+      Navigator.of(context).push<void>(
+        CupertinoPageRoute(builder: (_) => BatchScreen(controller: controller)),
+      );
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final c = controller, colors = AppTheme.of(context);
+      final media = {for (final s in c.sessions) s.id: s};
+      final rows = c.queue;
+      final ready = c.queueCompletedCount;
+      final attention = c.queueAttentionCount;
+      final waiting = c.queueWaitingCount;
+      final failed = c.queueFailedCount;
+      final paused = waiting > 0;
+      final working = c.operation == EditorOperation.processing;
+      final available = !c.busy && c.ready;
+      final status = working
+          ? (c.pauseRequested ? 'Pausing…' : 'Processing')
+          : paused
+          ? 'Batch paused'
+          : attention > 0
+          ? 'Check your files'
+          : ready == 0
+          ? 'Batch stopped'
+          : 'Copies ready';
+      final key = waiting > 0
+          ? 'resumeWaiting'
+          : failed > 0
+          ? 'retryFailures'
+          : ready > 0
+          ? 'saveReady'
+          : 'closeQueue';
+      final label = working
+          ? c.pauseRequested
+                ? 'Pausing after this file'
+                : 'Pause after this file'
+          : waiting > 0
+          ? 'Resume $waiting ${waiting == 1 ? 'file' : 'files'}'
+          : failed > 0
+          ? 'Retry $failed failed ${failed == 1 ? 'file' : 'files'}'
+          : ready > 0
+          ? 'Export $ready ${ready == 1 ? 'copy' : 'copies'}'
+          : 'Done';
+      final attentionRows = rows.where((e) => e.needsHelp).toList();
+      final regularRows = rows.where((e) => !e.needsHelp).toList();
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(rows.length == 1 ? 'Recovery' : 'Batch'),
+          leading: IconButton(
+            tooltip: 'Back',
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(CupertinoIcons.chevron_back),
+          ),
+          actions: [
+            PopupMenuButton<String>(
+              tooltip: 'Batch options',
+              icon: const Icon(CupertinoIcons.ellipsis_circle),
+              onSelected: (choice) async {
+                switch (choice) {
+                  case 'ready':
+                    await c.exportSelectedBatch(onlyReady: true);
+                  case 'retry':
+                    await c.retryFailures();
+                  case 'cancel':
+                    await c.cancel();
+                  case 'skip':
+                    await _stop(context);
+                  case 'refresh':
+                    await c.initialize();
+                  case 'review':
+                    await _readPlan(context, rows);
+                }
+              },
+              itemBuilder: (_) => [
+                if (available && ready > 0)
+                  PopupMenuItem(
+                    value: 'ready',
+                    child: Text('Export ready copies ($ready)'),
+                  ),
+                if (available && failed > 0)
+                  const PopupMenuItem(
+                    value: 'retry',
+                    child: Text('Retry failures'),
+                  ),
+                if (rows.isNotEmpty)
+                  const PopupMenuItem(
+                    value: 'review',
+                    child: Text('Review settings'),
+                  ),
+                if (working)
+                  const PopupMenuItem(
+                    value: 'cancel',
+                    child: Text('Interrupt current file'),
+                  ),
+                if (available && c.hasWorkToResume)
+                  const PopupMenuItem(
+                    value: 'skip',
+                    child: Text('Skip unfinished files'),
+                  ),
+                if (!c.ready && !c.busy)
+                  const PopupMenuItem(
+                    value: 'refresh',
+                    child: Text('Reload history'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 700),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ListView(
+                      key: const PageStorageKey('work-items'),
+                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+                      children: [
+                        Semantics(
+                          header: true,
+                          liveRegion: true,
+                          child: Text(
+                            status,
+                            style: const TextStyle(
+                              fontSize: 25,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -.6,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          runSpacing: 6,
+                          spacing: 8,
+                          children: [
+                            Text(
+                              '$ready of ${rows.length} ready',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              [
+                                if (waiting > 0) '$waiting waiting',
+                                if (attention > 0)
+                                  attention == 1
+                                      ? '1 needs help'
+                                      : '$attention need help',
+                                if (rows.any(
+                                  (e) => e.stage == WorkStage.skipped,
+                                ))
+                                  '${rows.where((e) => e.stage == WorkStage.skipped).length} skipped',
+                              ].join(' · '),
+                              style: TextStyle(
+                                color: colors.muted,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        _BatchProgress(items: rows),
+                        if (rows.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          InsetGroup(
+                            children: [
+                              ActionRow(
+                                icon: CupertinoIcons.shuffle,
+                                title: hasOverrides(rows)
+                                    ? 'Per-file edits'
+                                    : 'Shared edits',
+                                detail:
+                                    '${rows.length == 1 ? 'Saved settings' : 'Unique filenames'} · Original files kept',
+                                value: 'View',
+                                onTap: () => _readPlan(context, rows),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (c.error != null ||
+                            c.statePersistenceError != null ||
+                            c.notice != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                c.statePersistenceError ?? c.error ?? c.notice!,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color:
+                                      c.error == null &&
+                                          c.statePersistenceError == null
+                                      ? colors.muted
+                                      : colors.error,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (ready > 0 && (waiting + attention > 0) && available)
+                          TextButton.icon(
+                            key: const Key('exportPartial'),
+                            onPressed: () =>
+                                c.exportSelectedBatch(onlyReady: true),
+                            label: Text('Export ready copies ($ready)'),
+                            icon: const Icon(CupertinoIcons.folder),
+                          ),
+                        if (attentionRows.isNotEmpty) ...[
+                          const SectionLabel('Needs attention'),
+                          for (final item in attentionRows)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: BatchFileRow(
+                                item: item,
+                                source: media[item.sessionId],
+                                controller: c,
+                                expanded: true,
+                              ),
+                            ),
+                        ],
+                        if (regularRows.isNotEmpty) ...[
+                          const SectionLabel('Files'),
+                          InsetGroup(
+                            inset: 70,
+                            children: [
+                              for (final item in regularRows)
+                                BatchFileRow(
+                                  item: item,
+                                  source: media[item.sessionId],
+                                  controller: c,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * .32,
+                    ),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          MainAction(
+                            key: Key(working ? 'pauseBatch' : key),
+                            label: label,
+                            icon: working
+                                ? CupertinoIcons.pause
+                                : waiting > 0
+                                ? CupertinoIcons.play
+                                : failed > 0
+                                ? CupertinoIcons.refresh
+                                : ready > 0
+                                ? CupertinoIcons.folder
+                                : CupertinoIcons.check_mark,
+                            onPressed: working
+                                ? (c.canPause ? c.pauseAfterCurrent : null)
+                                : !available
+                                ? null
+                                : waiting > 0
+                                ? c.resumeWaiting
+                                : failed > 0
+                                ? c.retryFailures
+                                : ready > 0
+                                ? () => c.exportSelectedBatch(onlyReady: true)
+                                : () => Navigator.pop(context),
+                          ),
+                          Footnote(
+                            c.statePersistenceError != null
+                                ? 'Leave the app open until progress can be saved.'
+                                : paused
+                                ? 'Finished files will be skipped.'
+                                : 'Progress is saved on this iPhone.',
+                            centered: true,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  bool hasOverrides(List<QueueItem> rows) =>
+      rows.any((e) => !e.patch.equivalent(rows.first.patch));
+
+  Future<void> _stop(BuildContext context) async {
+    final confirm = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: const Text('Skip unfinished files?'),
+        content: const Text(
+          'Finished copies and original files will stay available. Skipped files will need a new edit.',
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Skip files'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true) await controller.skipRemaining();
+  }
+}
+
+Future<void> _readPlan(BuildContext context, List<QueueItem> rows) =>
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: .74,
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+            children: [
+              Text(
+                rows.length == 1 ? 'Saved edits' : 'Batch settings',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const Footnote(
+                'These values stay the same when you resume or retry.',
+              ),
+              for (final (index, item) in rows.indexed)
+                ExpansionTile(
+                  initiallyExpanded: rows.length == 1,
+                  title: Text(item.reservedName ?? 'File ${index + 1}'),
+                  subtitle: Text(
+                    item.automaticSave
+                        ? 'Auto-save verified copies'
+                        : 'Save manually',
+                  ),
+                  children: [
+                    for (final entry in item.patch.values.entries)
+                      ListTile(
+                        title: Text(fieldTitle(entry.key)),
+                        subtitle: SelectableText(entry.value.toString()),
+                      ),
+                    for (final key in item.patch.removals)
+                      ListTile(
+                        title: Text(fieldTitle(key)),
+                        subtitle: const Text('Remove'),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+String fieldTitle(String key) =>
+    metadataFields.where((e) => e.key == key).firstOrNull?.label ?? key;
+
+class _BatchProgress extends StatelessWidget {
+  const _BatchProgress({required this.items});
+  final List<QueueItem> items;
+  @override
+  Widget build(BuildContext context) {
+    final c = AppTheme.of(context);
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Row(
+      children: [
+        for (final row in items)
+          Expanded(
+            child: Container(
+              margin: EdgeInsets.symmetric(
+                horizontal: items.length > 40
+                    ? 0.25
+                    : items.length > 20
+                    ? 0.75
+                    : 1.5,
+              ),
+              height: 7,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: row.stage == WorkStage.completed
+                    ? c.success
+                    : row.needsHelp
+                    ? c.warning
+                    : row.stage == WorkStage.running
+                    ? c.accent
+                    : c.border,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class BatchFileRow extends StatelessWidget {
+  const BatchFileRow({
+    super.key,
+    required this.item,
+    required this.source,
+    required this.controller,
+    this.expanded = false,
+  });
+  final QueueItem item;
+  final MediaSession? source;
+  final EditorController controller;
+  final bool expanded;
+
+  Future<void> _locate(BuildContext context) async {
+    final photos = await showCupertinoModalPopup<bool>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('Locate original'),
+        message: const Text(
+          'Select the unedited file. We’ll check that it matches before using the saved edits.',
+        ),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Photos'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Files'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (photos != null) {
+      await controller.reconnectFile(item.sessionId, photos: photos);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppTheme.of(context), s = source;
+    final ready = item.stage == WorkStage.completed;
+    final missing = item.stage == WorkStage.missing;
+    final status = ready
+        ? CupertinoIcons.checkmark_circle
+        : item.needsHelp
+        ? CupertinoIcons.exclamationmark_circle
+        : item.stage == WorkStage.skipped
+        ? CupertinoIcons.minus_circle
+        : CupertinoIcons.clock;
+    final available = !controller.busy && controller.ready;
+    final main = InkWell(
+      onTap: () => _readPlan(context, [item]),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            if (s != null)
+              MediaPreview(
+                session: s,
+                height: 44,
+                width: 44,
+                fit: BoxFit.cover,
+                borderRadius: BorderRadius.circular(10),
+              )
+            else
+              SizedBox.square(
+                dimension: 44,
+                child: Icon(CupertinoIcons.folder, color: c.muted),
+              ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s?.displayName ?? item.reservedName ?? 'Missing original',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _summary(item),
+                    style: TextStyle(color: c.muted, fontSize: 13, height: 1.3),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (item.stage == WorkStage.running)
+              const CupertinoActivityIndicator()
+            else
+              Icon(
+                status,
+                semanticLabel: ready ? 'Ready' : null,
+                size: 21,
+                color: ready
+                    ? c.success
+                    : item.needsHelp
+                    ? c.warning
+                    : c.muted,
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!expanded) return main;
+    final canReconnect =
+        missing &&
+        item.sourceDigest != null &&
+        item.reservedName != null &&
+        item.processingId == null;
+    final check =
+        item.stage == WorkStage.review && s != null && item.matches(s);
+    return InsetGroup(
+      children: [
+        main,
+        if (!canReconnect && missing ||
+            !check && item.stage == WorkStage.review)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Footnote(
+              'This earlier edit can’t be matched automatically. Check Files for a saved copy before starting a new edit.',
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Wrap(
+            alignment: WrapAlignment.spaceEvenly,
+            children: [
+              if (item.canRetry)
+                TextButton(
+                  key: ValueKey('retry-${item.sessionId}'),
+                  onPressed: available
+                      ? () => controller.retryFile(item.sessionId)
+                      : null,
+                  child: const Text('Retry this file'),
+                ),
+              if (canReconnect)
+                TextButton(
+                  key: ValueKey('locate-${item.sessionId}'),
+                  onPressed: available ? () => _locate(context) : null,
+                  child: const Text('Locate original'),
+                ),
+              if (check)
+                TextButton(
+                  onPressed: available
+                      ? () => controller.useExistingCopy(item.sessionId)
+                      : null,
+                  child: const Text('Check copy'),
+                ),
+              TextButton(
+                key: ValueKey('skip-${item.sessionId}'),
+                onPressed: available
+                    ? () async {
+                        final confirm = await showCupertinoDialog<bool>(
+                          context: context,
+                          builder: (ctx) => CupertinoAlertDialog(
+                            title: const Text('Skip this file?'),
+                            content: const Text(
+                              'The original will stay unchanged. You can edit it again separately.',
+                            ),
+                            actions: [
+                              CupertinoDialogAction(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
+                              ),
+                              CupertinoDialogAction(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                isDestructiveAction: true,
+                                child: const Text('Skip file'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirm == true) {
+                          await controller.skipJob(item.sessionId);
+                        }
+                      }
+                    : null,
+                child: const Text('Skip'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

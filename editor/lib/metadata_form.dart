@@ -3,6 +3,13 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+
+import 'components/controls.dart';
+import 'workspace/selection_card.dart';
+import 'workspace/documents.dart';
+import 'workspace/inspector_screen.dart';
+import 'workspace/batch_screen.dart';
 
 import 'camera_profiles.dart';
 import 'editor_controller.dart';
@@ -64,6 +71,7 @@ class _MetadataFormState extends State<MetadataForm>
   String? _reviewedDraftSignature;
   Map<String, String> _reviewedNames = {};
   bool _preparingDraft = false;
+  bool _startingCopy = false;
   bool _autoMatched = false;
   bool _viewingExistingCopy = false;
   Map<String, String?> _processingIdsBefore = {};
@@ -198,6 +206,29 @@ class _MetadataFormState extends State<MetadataForm>
       }
       _preparingDraft = false;
     });
+    if (_stage == _FormStage.edit) await _primeOutputNames();
+  }
+
+  List<MediaSession> get _sources => widget.batch
+      ? widget.controller.sessions
+            .where((s) => widget.controller.batchSelection.contains(s.id))
+            .toList()
+      : [widget.session];
+
+  Future<void> _primeOutputNames() async {
+    if (!mounted ||
+        widget.controller.busy ||
+        widget.controller.hasWorkToResume) {
+      return;
+    }
+    final ids = _sources.map((s) => s.id).toList();
+    if (ids.isEmpty) return;
+    final names = await widget.controller.reserveOutputNames(
+      ids,
+      background: true,
+    );
+    if (!mounted || names.isEmpty) return;
+    setState(() => _reviewedNames = Map.unmodifiable(names));
   }
 
   Future<void> _restoreSavedProfile(List<CameraProfile> profiles) async {
@@ -878,7 +909,42 @@ class _MetadataFormState extends State<MetadataForm>
     );
   }
 
+  Future<void> _quickProcess() async {
+    if (_stage != _FormStage.edit ||
+        _startingCopy ||
+        widget.controller.busy ||
+        _preparingDraft) {
+      return;
+    }
+    setState(() => _startingCopy = true);
+    try {
+      await _reviewChanges();
+      if (!mounted ||
+          _stage != _FormStage.review ||
+          formError != null ||
+          _draftSignature() != _reviewedDraftSignature) {
+        return;
+      }
+      final edits = _reviewedPatches!;
+      // Only proceed without a second tap if every input is eligible.
+      if (edits.values.any((e) => e.values.isEmpty && e.removals.isEmpty) ||
+          _hasCompetingMetadata ||
+          _hasTimedMetadata ||
+          _sources.map((s) => s.inspection.kind.isImage).toSet().length > 1) {
+        return;
+      }
+      await _createReviewedCopy();
+    } finally {
+      if (mounted) setState(() => _startingCopy = false);
+    }
+  }
+
   Future<void> _reviewChanges() async {
+    if (_stage != _FormStage.edit ||
+        widget.controller.busy ||
+        _preparingDraft) {
+      return;
+    }
     try {
       if (_reviewedPatches != null &&
           _reviewedDraftSignature == _draftSignature()) {
@@ -935,7 +1001,18 @@ class _MetadataFormState extends State<MetadataForm>
 
   Future<void> _createReviewedCopy() async {
     final patches = _reviewedPatches;
-    if (patches == null || widget.controller.busy) return;
+    if (_stage != _FormStage.review ||
+        patches == null ||
+        widget.controller.busy) {
+      return;
+    }
+    if (_draftSignature() != _reviewedDraftSignature) {
+      setState(() {
+        formError = 'These edits changed. Review your copies again.';
+        _stage = _FormStage.edit;
+      });
+      return;
+    }
     try {
       _acknowledgeBatchExport = false;
       _viewingExistingCopy = false;
@@ -980,14 +1057,18 @@ class _MetadataFormState extends State<MetadataForm>
     }
   }
 
-  void _returnToEdit() => setState(() {
-    if (_stage == _FormStage.result) {
-      _reviewedPatches = null;
-      _reviewedDraftSignature = null;
-      _reviewedNames = {};
-    }
-    _stage = _FormStage.edit;
-  });
+  void _returnToEdit() {
+    final reset = _stage == _FormStage.result;
+    setState(() {
+      if (_stage == _FormStage.result) {
+        _reviewedPatches = null;
+        _reviewedDraftSignature = null;
+        _reviewedNames = {};
+      }
+      _stage = _FormStage.edit;
+    });
+    if (reset) unawaited(_primeOutputNames());
+  }
 
   Future<void> _openModelSearchSheet(
     BuildContext context,
@@ -1407,78 +1488,95 @@ class _MetadataFormState extends State<MetadataForm>
     );
   }
 
-  Widget _primaryActionBar() => SafeArea(
-    top: false,
-    child: Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      decoration: BoxDecoration(
-        color: AppTheme.of(context).raised,
-        border: Border(top: BorderSide(color: AppTheme.of(context).border)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: _stage == _FormStage.result
-            ? _resultFooterActions()
-            : [
-                FilledButton.icon(
-                  key: Key('primary${_stage.name}Action'),
-                  onPressed:
-                      widget.controller.busy ||
-                          (_stage == _FormStage.edit && _preparingDraft)
-                      ? null
-                      : () {
-                          switch (_stage) {
-                            case _FormStage.edit:
-                              _reviewChanges();
-                            case _FormStage.review:
-                              _createReviewedCopy();
-                            case _FormStage.result:
-                              _returnToEdit();
-                          }
-                        },
-                  icon: Icon(switch (_stage) {
-                    _FormStage.edit => Icons.fact_check_outlined,
-                    _FormStage.review => Icons.auto_fix_high_outlined,
-                    _FormStage.result => Icons.edit_outlined,
-                  }),
-                  label: Text(switch (_stage) {
-                    _FormStage.edit =>
-                      widget.batch
-                          ? 'Review ${widget.controller.batchSelection.length} files'
-                          : 'Review changes',
-                    _FormStage.review =>
-                      widget.batch
-                          ? 'Create ${_reviewedNames.length} copies'
-                          : 'Create edited copy',
-                    _FormStage.result => 'Edit changes',
-                  }),
-                ),
-                if (_stage == _FormStage.edit) ...[
-                  TextButton(
-                    key: const Key('savingGuide'),
-                    onPressed: _showSavingGuide,
-                    child: const Text('How saving works'),
-                  ),
-                  Text(
-                    'Your originals stay unchanged.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppTheme.of(context).muted,
-                      fontSize: 11,
+  Widget _primaryActionBar() {
+    final c = widget.controller;
+    final busy = c.busy || _startingCopy;
+    final colors = AppTheme.of(context);
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .35,
+        ),
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: switch (_stage) {
+              _FormStage.result => _resultFooterActions(),
+              _FormStage.edit => [
+                FilledButton(
+                  key: const Key('primaryeditAction'),
+                  style: FilledButton.styleFrom(
+                    foregroundColor: colors.accent,
+                    backgroundColor: Colors.transparent,
+                    disabledBackgroundColor: Colors.transparent,
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
                     ),
                   ),
-                ],
-                if (_stage == _FormStage.review)
-                  TextButton(
-                    key: const Key('returnToEdit'),
-                    onPressed: widget.controller.busy ? null : _returnToEdit,
-                    child: const Text('Back to edit'),
+                  onPressed: !busy && !_preparingDraft ? _reviewChanges : null,
+                  child: Text(
+                    widget.batch
+                        ? 'Review ${c.batchSelection.length} files'
+                        : 'Review changes',
+                    textAlign: TextAlign.center,
                   ),
+                ),
+                MainAction(
+                  key: const Key('processCopy'),
+                  label: widget.batch
+                      ? 'Process ${c.batchSelection.length} files'
+                      : 'Process copy',
+                  icon: CupertinoIcons.check_mark,
+                  onPressed: busy || _preparingDraft ? null : _quickProcess,
+                  busy: _startingCopy && c.busy,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  widget.batch
+                      ? 'Your originals stay unchanged.'
+                      : 'Your original stays unchanged.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.muted, fontSize: 12),
+                ),
               ],
+              _FormStage.review => [
+                FilledButton.icon(
+                  key: const Key('primaryreviewAction'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 52),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    backgroundColor: colors.button,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: busy ? null : _createReviewedCopy,
+                  icon: const Icon(CupertinoIcons.check_mark, size: 20),
+                  label: Text(
+                    widget.batch
+                        ? 'Create ${_reviewedNames.length} copies'
+                        : 'Create edited copy',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                TextButton(
+                  key: const Key('returnToEdit'),
+                  onPressed: busy ? null : _returnToEdit,
+                  child: const Text('Back to edit'),
+                ),
+              ],
+            },
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   List<Widget> _resultFooterActions() {
     if (!widget.batch) {
@@ -1919,23 +2017,39 @@ class _MetadataFormState extends State<MetadataForm>
           ),
         if (controller.queue.any(
           (item) =>
-              _attemptedBatchIds.contains(item.sessionId) &&
-              item.status != 'completed',
-        ))
-          OutlinedButton.icon(
-            key: const Key('retryUnfinishedBatch'),
-            onPressed: controller.busy || !controller.ready
-                ? null
-                : () {
-                    setState(() {
-                      _acknowledgeBatchExport = false;
-                      _acknowledgedBatchOutputs = null;
-                    });
-                    controller.retryBatch();
-                  },
-            icon: const Icon(Icons.refresh),
-            label: const Text('Retry unfinished files'),
+              _attemptedBatchIds.contains(item.sessionId) && !item.finished,
+        )) ...[
+          FilledButton.tonalIcon(
+            key: const Key('openRecovery'),
+            onPressed: () => BatchScreen.open(context, controller),
+            icon: const Icon(CupertinoIcons.list_bullet),
+            label: const Text('Review individual files'),
           ),
+          if (controller.queueFailedCount > 0 ||
+              controller.queueWaitingCount > 0)
+            OutlinedButton.icon(
+              key: const Key('retryUnfinishedBatch'),
+              onPressed: controller.busy || !controller.ready
+                  ? null
+                  : () {
+                      setState(() {
+                        _acknowledgeBatchExport = false;
+                        _acknowledgedBatchOutputs = null;
+                      });
+                      if (controller.queueWaitingCount > 0) {
+                        controller.resumeWaiting();
+                      } else {
+                        controller.retryFailures();
+                      }
+                    },
+              icon: const Icon(Icons.refresh),
+              label: Text(
+                controller.queueWaitingCount > 0
+                    ? 'Resume waiting files'
+                    : 'Retry failed files',
+              ),
+            ),
+        ],
         if (withOutput.any(
           (session) => session.processing!.integrity.needsAcknowledgment,
         ))
@@ -1959,137 +2073,136 @@ class _MetadataFormState extends State<MetadataForm>
     );
   }
 
+  String _quickSummary(BuildContext context) {
+    if (_preparingDraft) return 'Preparing compatible changes…';
+    final activeDate = [
+      'dateTimeOriginal',
+      'movieCreateDate',
+      'createDate',
+    ].where((key) => modes[key] == 'set').firstOrNull;
+    final match = activeDate == null
+        ? null
+        : RegExp(r'[ T](\d\d):(\d\d)').firstMatch(inputs[activeDate]!.text);
+    final hour = int.tryParse(match?[1] ?? '');
+    final minute = int.tryParse(match?[2] ?? '');
+    final t = hour == null || minute == null || hour > 23 || minute > 59
+        ? null
+        : TimeOfDay(hour: hour, minute: minute);
+    final parts = [
+      if (_reviewedNames.isNotEmpty)
+        widget.batch
+            ? '${_sources.length} filenames'
+            : _reviewedNames.values.first.split('.').first,
+      if (modes['iso'] == 'set' && inputs['iso']!.text.isNotEmpty)
+        'ISO ${inputs['iso']!.text}',
+      if (t != null) t.format(context),
+    ];
+    return parts.isEmpty ? 'Choose what changes' : parts.join(' · ');
+  }
+
   Widget _minimalEditContent(BuildContext context) {
     final controller = widget.controller;
-    final sources = widget.batch
-        ? controller.sessions
-              .where((s) => controller.batchSelection.contains(s.id))
-              .toList()
-        : [widget.session];
+    final sources = _sources;
     final colors = AppTheme.of(context);
+    final enabled = !controller.busy && !_preparingDraft && !_startingCopy;
+    final location = _hasTimedMetadata
+        ? 'Continuous location track'
+        : modes['latitude'] == 'set' && modes['longitude'] == 'set'
+        ? '${inputs['latitude']!.text}, ${inputs['longitude']!.text}'
+        : modes['latitude'] == 'remove' || modes['longitude'] == 'remove'
+        ? 'Remove'
+        : 'Choose on map';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.batch)
-          Row(
-            children: [
-              for (final item in sources.take(3))
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: MediaPreview(session: item, height: 120),
-                  ),
-                ),
-            ],
-          )
-        else
-          MediaPreview(session: widget.session, height: 200),
-        const SizedBox(height: 12),
-        Row(
+        if (sources.isNotEmpty)
+          SelectionCard(
+            sources: sources,
+            inspect: !enabled ? null : () => _inspectSources(sources),
+            change: controller.busy
+                ? null
+                : () => _showSelectionInfo(context, sources),
+          ),
+        const SizedBox(height: 14),
+        InsetGroup(
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.batch
-                        ? '${sources.length} files selected'
-                        : widget.session.displayName,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    widget.batch
-                        ? 'One shared metadata plan'
-                        : '${widget.session.inspection.kind.label} · ${widget.session.inspection.sizeLabel}',
-                    style: TextStyle(color: colors.muted, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-            TextButton(
-              onPressed: controller.busy
-                  ? null
-                  : () => _showSelectionInfo(context, sources),
-              child: Text(widget.batch ? 'Change selection' : 'Change'),
+            ActionRow(
+              key: const Key('randomizationSummary'),
+              icon: CupertinoIcons.shuffle,
+              title: profileBaseline != null || _generatedDateFamily != null
+                  ? 'Randomized'
+                  : 'Edit settings',
+              detail: _quickSummary(context),
+              onTap: enabled ? _configureRandomization : null,
             ),
           ],
         ),
-        const SizedBox(height: 18),
-        Card(
-          margin: EdgeInsets.zero,
-          child: Column(
-            children: [
-              ListTile(
-                key: const Key('chooseHostProfile'),
-                leading: const Icon(Icons.phone_iphone),
-                title: const Text('Your phone'),
-                subtitle: Text(
-                  profile == null
-                      ? 'Choose a supported phone profile'
-                      : '${profile!.brand} · ${profile!.model}${_autoMatched ? '\nAuto-matched' : ''}',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: controller.busy || _preparingDraft
+        const SizedBox(height: 14),
+        InsetGroup(
+          children: [
+            ActionRow(
+              key: const Key('chooseHostProfile'),
+              icon: CupertinoIcons.device_phone_portrait,
+              title: 'Your phone',
+              iconColor: colors.text,
+              detail: _autoMatched ? 'Auto-matched' : null,
+              detailColor: colors.success,
+              value: profile == null
+                  ? 'Choose a model'
+                  : '${profile!.brand} · ${profile!.model}',
+              valueColor: colors.text,
+              onTap: !enabled
+                  ? null
+                  : () async {
+                      final profiles = await catalog;
+                      if (mounted && context.mounted) {
+                        await _openModelSearchSheet(context, profiles);
+                      }
+                    },
+            ),
+            ActionRow(
+              key: const Key('chooseMainCamera'),
+              icon: CupertinoIcons.camera,
+              title: 'Camera',
+              value: camera?.name ?? 'Choose a model first',
+              iconColor: colors.text,
+              valueColor: colors.text,
+              onTap: !enabled || profile == null
+                  ? null
+                  : () => _openCameraPickerSheet(context, profile!.cameras),
+            ),
+            if (supported.contains('latitude') &&
+                supported.contains('longitude'))
+              ActionRow(
+                key: const Key('pickLocationMap'),
+                icon: CupertinoIcons.location,
+                title: 'Location',
+                value: location,
+                iconColor: colors.text,
+                valueColor: colors.text,
+                onTap: !enabled || _hasTimedMetadata
                     ? null
-                    : () async {
-                        final profiles = await catalog;
-                        if (mounted && context.mounted) {
-                          _openModelSearchSheet(context, profiles);
-                        }
-                      },
+                    : _selectLocationOnMap,
               ),
-              const Divider(height: 1, indent: 56),
-              ListTile(
-                key: const Key('chooseMainCamera'),
-                leading: const Icon(Icons.camera_alt_outlined),
-                title: const Text('Camera'),
-                subtitle: Text(camera?.name ?? 'Choose a model first'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: controller.busy || profile == null
-                    ? null
-                    : () => _openCameraPickerSheet(context, profile!.cameras),
-              ),
-              if (supported.contains('latitude') &&
-                  supported.contains('longitude')) ...[
-                const Divider(height: 1, indent: 56),
-                ListTile(
-                  key: const Key('pickLocationMap'),
-                  leading: const Icon(Icons.place_outlined),
-                  title: const Text('Location'),
-                  subtitle: Text(
-                    _hasTimedMetadata
-                        ? 'Disabled: continuous GPS track present'
-                        : modes['latitude'] == 'set' &&
-                              modes['longitude'] == 'set'
-                        ? '${inputs['latitude']!.text}, ${inputs['longitude']!.text}'
-                        : 'Choose on map',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: _hasTimedMetadata
-                      ? null
-                      : const Icon(Icons.chevron_right),
-                  onTap: controller.busy || _preparingDraft || _hasTimedMetadata
-                      ? null
-                      : _selectLocationOnMap,
-                ),
-              ],
-            ],
-          ),
+          ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         Card(
           margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(17),
+          ),
           child: ExpansionTile(
             key: const Key('manualEditing'),
             maintainState: true,
-            leading: const Icon(Icons.tune_rounded),
-            title: const Text('Manual editing'),
-            subtitle: const Text('Adjust the prepared changes'),
-            enabled: !_preparingDraft,
+            shape: const Border(),
+            leading: const Icon(CupertinoIcons.slider_horizontal_3, size: 21),
+            title: const Text(
+              'Manual editing',
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w500),
+            ),
+            enabled: enabled,
             childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             children: [
               _presets(context),
@@ -2123,15 +2236,12 @@ class _MetadataFormState extends State<MetadataForm>
           ),
         ),
         const SizedBox(height: 12),
-        if (_preparingDraft)
-          const LinearProgressIndicator()
-        else
-          Text(
-            widget.batch
-                ? 'The same randomized metadata is prepared for all ${sources.length} files. Each copy gets a unique IMG_#### filename.'
-                : 'Randomized changes are ready to review.',
-            style: TextStyle(color: colors.muted, fontSize: 12, height: 1.5),
-          ),
+        if (_preparingDraft) const LinearProgressIndicator(minHeight: 2),
+        TextButton(
+          key: const Key('savingGuide'),
+          onPressed: _showSavingGuide,
+          child: const Text('How saving works', style: TextStyle(fontSize: 13)),
+        ),
         if (profile == null && !_preparingDraft)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -2147,6 +2257,44 @@ class _MetadataFormState extends State<MetadataForm>
           ),
       ],
     );
+  }
+
+  Future<void> _inspectSources(List<MediaSession> sources) async {
+    final api = widget.controller.bridge;
+    final ordered = [
+      ...sources,
+      for (final item in widget.controller.sessions)
+        if (!sources.any((e) => e.id == item.id)) item,
+    ];
+    final fields = await Navigator.of(context).push<Map<String, Object>>(
+      MaterialPageRoute(
+        builder: (ctx) => InspectorScreen(
+          sources: ordered,
+          capabilities: widget.controller.capabilities!,
+          allowed: {
+            for (final key in supported)
+              if (!_hasTimedMetadata ||
+                  !{
+                    'latitude',
+                    'longitude',
+                    'altitude',
+                    'imageDirection',
+                  }.contains(key))
+                key,
+          },
+          documents: api is DocumentExchange ? api as DocumentExchange : null,
+        ),
+      ),
+    );
+    if (!mounted || fields == null || widget.controller.busy) return;
+    setState(() {
+      for (final e in fields.entries) {
+        inputs[e.key]?.text = e.value.toString();
+        modes[e.key] = 'set';
+        explicitOverrides.add(e.key);
+      }
+      formError = null;
+    });
   }
 
   void _showSelectionInfo(BuildContext context, List<MediaSession> sources) {

@@ -49,6 +49,8 @@ class ActionRow extends StatelessWidget {
     this.accent = false,
     this.destructive = false,
     this.iconColor,
+    this.detailColor,
+    this.valueColor,
   });
   final IconData icon;
   final String title;
@@ -56,7 +58,7 @@ class ActionRow extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool accessory, accent, destructive;
-  final Color? iconColor;
+  final Color? iconColor, detailColor, valueColor;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +89,7 @@ class ActionRow extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 15,
                           height: 1.35,
-                          color: c.muted,
+                          color: valueColor ?? c.muted,
                         ),
                       );
                 return Row(
@@ -120,7 +122,7 @@ class ActionRow extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 13.5,
                                 height: 1.32,
-                                color: c.muted,
+                                color: detailColor ?? c.muted,
                               ),
                             ),
                           ],
@@ -133,7 +135,12 @@ class ActionRow extends StatelessWidget {
                     ),
                     if (readout != null && !stack) ...[
                       const SizedBox(width: 8),
-                      Flexible(child: readout),
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: readout,
+                        ),
+                      ),
                     ],
                     if (trailing != null) ...[
                       const SizedBox(width: 6),

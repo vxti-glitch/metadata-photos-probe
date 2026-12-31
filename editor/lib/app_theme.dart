@@ -119,6 +119,14 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
+        toolbarHeight: 50,
+        titleTextStyle: TextStyle(
+          fontFamily: Typography.material2021().black.titleMedium?.fontFamily,
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -.35,
+          color: colors.text,
+        ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: colors.surface,

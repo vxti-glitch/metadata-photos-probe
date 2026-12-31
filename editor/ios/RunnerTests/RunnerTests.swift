@@ -1172,6 +1172,25 @@ class RunnerTests: XCTestCase {
     }
   }
 
+  func testRealMoviePreviewAndStreamReportDoNotAlterSamples() async throws {
+    for ext in ["mov","mp4"] {
+      let provider = folder.appendingPathComponent("inspection.\(ext)")
+      try await syntheticMP4(provider, fileType: ext == "mov" ? .mov : .mp4)
+      let original = try WholeFileDigest.sha256(provider)
+      let store = NativeSessionStore(authorize: {}, root: folder.appendingPathComponent("tags-\(ext)"))
+      let session = try await store.importFile(provider)
+      let report = try await store.reportFields(for: session.id)
+      XCTAssertTrue(report.contains { $0["name"] == "Dimensions" && !($0["value"] ?? "").isEmpty })
+      XCTAssertTrue(report.contains { $0["name"] == "Codec" && !($0["value"] ?? "").isEmpty })
+      XCTAssertTrue(report.contains { $0["name"] == "Duration" })
+      let mapped = try await store.bridgeMap(session)
+      let path = try XCTUnwrap(mapped["previewPath"] as? String)
+      XCTAssertNotEqual(path, provider.path)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+      XCTAssertEqual(try WholeFileDigest.sha256(provider), original)
+    }
+  }
+
   func testRealMovieMetadataWarningRemainsExportableAfterRecovery() async throws {
     let provider = folder.appendingPathComponent("additional-date-source.mov")
     try await syntheticMP4(provider, fileType: .mov)

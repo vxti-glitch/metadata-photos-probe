@@ -30,6 +30,42 @@ final class WorkspaceTests: XCTestCase {
         NativeSessionStore(authorize: {}, root: root, previousRoot: old, autoExportRoot: published)
     }
 
+    func testReportsUseTheSelectedSourceWithoutEmbeddingPathOrBinaryData() async throws {
+        let store = workspace()
+        let imported = try await store.importFile(image)
+        let rows = try await store.reportFields(for: imported.id)
+        XCTAssertTrue(rows.contains { $0["group"] == "Image" && $0["name"] == "PixelWidth" })
+        XCTAssertFalse(rows.contains { $0["value"]?.contains(folder.path) == true })
+        XCTAssertTrue(rows.allSatisfy { $0.count == 3 && $0["value"] != nil })
+        do {
+            _ = try await store.reportFields(for: UUID())
+            XCTFail("Unknown session")
+        } catch NativeMediaError.notFound { }
+        var many = InspectionReport()
+        for i in 0..<512 { many.add("XMP", "\(i)", String(repeating: "a", count: 4000)) }
+        XCTAssertLessThanOrEqual(many.rows.count, 300)
+        XCTAssertLessThan(many.rows[0]["value"]?.utf8.count ?? 9999, 1100)
+    }
+
+    func testReviewedDocumentRoundTripHasFixedNameAndBounds() async throws {
+        let exchange = WorkspaceDocument.cameras
+        let payload: [String: Any] = ["document": "cameras", "version": 1, "profiles": [["model": "One"]]]
+        let output = try exchange.stage(payload)
+        defer { exchange.release(output) }
+        XCTAssertEqual(output.lastPathComponent, "Camera-Profiles.json")
+        let data = try await exchange.read(output)
+        XCTAssertEqual(data["document"] as? String, "cameras")
+        do {
+            _ = try await WorkspaceDocument.presets.read(output)
+            XCTFail("Wrong configuration type")
+        } catch { }
+        XCTAssertThrowsError(try WorkspaceDocument(kind: "../presets"))
+        XCTAssertThrowsError(try WorkspaceDocument.reportJSON.encoded(payload))
+        XCTAssertThrowsError(try exchange.encoded(["document": "cameras", "a": String(repeating:"!", count:9000)]))
+        let report = try WorkspaceDocument.reportText.encoded(["document": "reportText", "lines": ["1","2"]])
+        XCTAssertEqual(String(data: report, encoding:.utf8), "1\n2\n")
+    }
+
     func testFailureBeforeCommitAndReopen() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let db = try WorkspaceLedger(root: root)

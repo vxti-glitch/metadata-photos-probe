@@ -284,8 +284,13 @@ class EditorPackagingTests(unittest.TestCase):
         self.assertIn("key: const Key('backToHome')", app_dart)
         self.assertIn("tooltip: 'Back to Home'", app_dart)
         form_dart = (package.ROOT / "editor/lib/metadata_form.dart").read_text(encoding="utf-8")
-        self.assertIn("Retry unfinished files", form_dart)
-        self.assertIn("controller.retryBatch", form_dart)
+        recovery = (package.ROOT / "editor/lib/workspace/batch_screen.dart").read_text(encoding="utf-8")
+        self.assertIn("Retry failed files", form_dart)
+        self.assertIn("controller.retryFailures()", form_dart)
+        self.assertIn("controller.resumeWaiting()", form_dart)
+        self.assertNotIn("controller.retryBatch()", form_dart)
+        self.assertIn("controller.retryFile(item.sessionId)", recovery)
+        self.assertIn("c.exportSelectedBatch(onlyReady: true)", recovery)
 
     def test_metadata_form_unconstrained_tab_and_compact_dropdowns(self):
         form_dart = (package.ROOT / "editor/lib/metadata_form.dart").read_text(encoding="utf-8")
@@ -320,4 +325,3 @@ class EditorPackagingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

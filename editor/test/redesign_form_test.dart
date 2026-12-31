@@ -137,6 +137,54 @@ void main() {
   }
 
   testWidgets(
+    'quick process uses the visible reservation and produces one copy on repeated taps',
+    (tester) async {
+      final b = _TrackingBridge()..sessions = [fixture()];
+      final c = await mount(tester, b);
+      final reserved = b.reservedOutputNames[sourceId]!;
+      expect(find.textContaining(reserved.split('.').first), findsOneWidget);
+      final process = find.byKey(const Key('processCopy'));
+      await tester.tap(process);
+      await tester.tap(process);
+      await tester.pumpAndSettle();
+      expect(
+        c.sessions.single.processing?.outputDisplayName?.toUpperCase(),
+        reserved,
+      );
+      expect(b.patches[sourceId], hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'quick process routes mixed selections to compatibility review before writing',
+    (tester) async {
+      final b = _TrackingBridge()
+        ..sessions = [fixture(), fixture(id: outputId, kind: MediaKind.mov)];
+      await mount(tester, b, batch: true);
+      await tap(tester, 'processCopy');
+      expect(b.patches, isEmpty);
+      expect(find.byKey(const Key('primaryreviewAction')), findsOneWidget);
+      await tap(tester, 'primaryreviewAction');
+      expect(b.patches.keys, {sourceId, outputId});
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('information opens without changing prepared edits', (
+    tester,
+  ) async {
+    final b = _TrackingBridge()..sessions = [fixture()];
+    await mount(tester, b);
+    final original = b.reservedOutputNames[sourceId];
+    await tap(tester, 'mediaInfo');
+    expect(find.text('File information'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(b.reservedOutputNames[sourceId], original);
+    expect(b.processes, 0);
+  });
+  testWidgets(
     'automatic host profile prepares supported values without extra actions',
     (tester) async {
       final bridge = FakeMediaBridge()..sessions = [fixture()];
