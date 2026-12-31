@@ -47,7 +47,13 @@ task_dart="$task_root/.tools/flutter-3.47.6/bin/dart"
 "$task_flutter" --suppress-analytics --version --machine > "$task_build/evidence/flutter-version.json"
 python3 scripts/test-build-scripts.py 2>&1 | tee "$task_build/evidence/signing-policy-tests.log"
 python3 scripts/editor-package-tests.py 2>&1 | tee "$task_build/evidence/editor-packaging-tests.log"
-swift test 2>&1 | tee "$task_build/evidence/core-tests.log"
+EDITOR_SYNTHETIC_READBACK=1 swift test 2>&1 | tee "$task_build/evidence/core-tests.log"
+for sample in jpeg heic png png-removed mov mov-removed mp4 mp4-removed; do
+  extension="${sample%%-*}"
+  for file in "$sample.json" "$sample-source.$extension" "$sample-copy.$extension"; do
+    [[ -s "$task_build/evidence/readback/$file" ]] || { printf 'Missing generated sample %s\n' "$file" >&2; exit 1; }
+  done
+done
 cd "$task_root/editor"
 "$task_flutter" --suppress-analytics pub get --enforce-lockfile 2>&1 | tee "$task_build/evidence/dependency-resolution.log"
 python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"

@@ -375,6 +375,25 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertFalse(result.integrity.checks.contains { $0.status == .failed })
         XCTAssertEqual(result.integrity.status, .incomplete)
     }
+    func testEditorPhotoReadbackSamples() async throws {
+        for (kind, type) in [(MediaKind.jpeg, UTType.jpeg), (MediaKind.heic, UTType.heic)] {
+            let name = kind.rawValue
+            let input = folder.appendingPathComponent("test-source." + name)
+            let edited = folder.appendingPathComponent("test-edit." + name)
+            try makeImage(input, type: type.identifier, orientation: 6)
+            let patch = MetadataPatch(values: [
+                "make": .string("Example Imaging"), "model": .string("Test Camera 2"),
+                "lensModel": .string("Lab Prime"), "focalLength35mm": .number(24),
+                "iso": .number(320), "exposureTime": .number(0.004), "fNumber": .number(1.78),
+                "dateTimeOriginal": .string("2026:04:05 06:07:08"), "offsetTimeOriginal": .string("-04:00"),
+                "artist": .string("Test Unit"), "whiteBalance": .number(1),
+                "title": .string("Été"), "author": .string("検証"), "comments": .string("Studio study"),
+                "rating": .number(4), "latitude": .number(0), "longitude": .number(0)
+            ])
+            try await EditorReadbackSamples.edit(input, edited, name: name, patch: patch)
+        }
+    }
+
     func testCompleteJPEGAndHEICFieldEditingWithoutRecompression() async throws {
         for kind in [MediaKind.jpeg, .heic, .png] {
             let source = folder.appendingPathComponent("full-source.\(kind.rawValue)"), output = folder.appendingPathComponent("full-output.\(kind.rawValue)")

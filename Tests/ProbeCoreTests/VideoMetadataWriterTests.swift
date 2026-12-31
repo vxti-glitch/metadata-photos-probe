@@ -198,6 +198,38 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertTrue(try boxes(body).contains { body.subdata(in: $0.range) == other })
     }
 
+    func testEditorMovieReadbackSamples() async throws {
+        for kind in [MediaKind.mov, .mp4] {
+            let name = kind.rawValue
+            let input = directory.appendingPathComponent("test-source." + name)
+            let edited = directory.appendingPathComponent("test-edit." + name)
+            let removed = directory.appendingPathComponent("test-remove." + name)
+            let rotate = kind == .mov
+            try await makeNativeMOV(input, includeMetadata: false, kind: kind, includeAudio: true, fastStart: true,
+                                    frameCount: 90, audioSampleRate: 48_000, noisyAudio: true,
+                                    width: 320, height: 180, quarterTurn: rotate)
+            var values: [String: MetadataValue] = [
+                "make": .string("Example Imaging"), "model": .string("Test Camera 2"),
+                "lensModel": .string("Lab Prime"), "focalLength35mm": .number(24),
+                "iso": .number(320), "exposureTime": .number(0.004), "fNumber": .number(1.78),
+                "software": .string("Synthetic 2.0"), "comments": .string("Été"),
+                "description": .string("Readback chart"), "author": .string("検証"),
+                "artist": .string("Test Unit"), "latitude": .number(0), "longitude": .number(0)
+            ]
+            for key in VideoMetadataFields.dateKeys.union(["dateTimeOriginal"]) {
+                values[key] = .string("2026-04-05T06:07:08-04:00")
+            }
+            try await EditorReadbackSamples.edit(input, edited, name: name, patch: MetadataPatch(values: values))
+            try await EditorReadbackSamples.edit(edited, removed, name: name + "-removed",
+                patch: MetadataPatch(removals: ["artist", "description", "latitude", "longitude"]))
+            let result = try await MetadataEngine.inspect(removed)
+            XCTAssertEqual(result.metadata["author"], "検証")
+            XCTAssertEqual(result.metadata["comments"], "Été")
+            XCTAssertEqual(result.metadata["model"], "Test Camera 2")
+            XCTAssertEqual(result.metadata["iso"], "320")
+        }
+    }
+
     func testMovieCreditsAndNotesStayDistinctAcrossSetAndRemove() async throws {
         for kind in [MediaKind.mov, .mp4] {
             let source = directory.appendingPathComponent("credit-\(kind.rawValue).\(kind.rawValue)")
@@ -934,7 +966,7 @@ final class VideoMetadataWriterTests: XCTestCase {
 
     private func makeNativeMOV(_ url: URL, includeMetadata: Bool, kind: MediaKind = .mov, includeAudio: Bool = false, fastStart: Bool = false,
                                frameCount: Int = 3, audioSampleRate: Int = 48_000, noisyAudio: Bool = false,
-                               width: Int = 32, height: Int = 32) async throws {
+                               width: Int = 32, height: Int = 32, quarterTurn: Bool = false) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: kind == .mp4 ? .mp4 : .mov)
         writer.shouldOptimizeForNetworkUse = fastStart
         if includeMetadata {
@@ -946,6 +978,7 @@ final class VideoMetadataWriterTests: XCTestCase {
         }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width, AVVideoHeightKey: height])
+        if quarterTurn { input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: CGFloat(height), ty: 0) }
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height])

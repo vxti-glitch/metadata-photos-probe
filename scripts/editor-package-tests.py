@@ -324,6 +324,20 @@ class EditorPackagingTests(unittest.TestCase):
                 self.inspect()
             file.write_bytes(original)
 
+    def test_readback_is_opt_in_synthetic_and_required_for_all_output_kinds(self):
+        root = Path(__file__).resolve().parent.parent
+        builder = (root / "scripts/build-editor-macos.sh").read_text(encoding="utf-8")
+        self.assertIn("EDITOR_SYNTHETIC_READBACK=1 swift test", builder)
+        self.assertIn("for sample in jpeg heic png png-removed mov mov-removed mp4 mp4-removed;", builder)
+        self.assertIn('[[ -s "$task_build/evidence/readback/$file" ]]', builder)
+        writer = (root / "Tests/ProbeCoreTests/EditorReadbackSamples.swift").read_text(encoding="utf-8")
+        self.assertIn('guard ProcessInfo.processInfo.environment["EDITOR_SYNTHETIC_READBACK"] == "1"', writer)
+        self.assertIn('folder.resolvingSymlinksInPath()', writer)
+        self.assertIn('options: .withoutOverwriting', writer)
+        self.assertNotIn("EDITOR_SYNTHETIC_READBACK", (root / "Package.swift").read_text(encoding="utf-8"))
+        for path in (root / "Sources").rglob("*.swift"):
+            self.assertNotIn("EDITOR_SYNTHETIC_READBACK", path.read_text(encoding="utf-8"), path.name)
+
     def test_codemagic_ci_configuration(self):
         cm_path = package.ROOT / "codemagic.yaml"
         self.assertTrue(cm_path.exists(), "codemagic.yaml must exist at repository root")

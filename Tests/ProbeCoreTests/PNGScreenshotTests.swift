@@ -55,6 +55,25 @@ final class PNGScreenshotTests: XCTestCase {
             "offsetTimeDigitized": .string("-04:00")
         ])
     }
+    func testEditorScreenshotReadbackSamples() async throws {
+        let input = folder.appendingPathComponent("test-source.png")
+        let edited = folder.appendingPathComponent("test-edit.png")
+        let removed = folder.appendingPathComponent("test-remove.png")
+        try screenshot(colorType: 6).write(to: input)
+        var patch = profilePatch()
+        patch.values["make"] = .string("Example Imaging")
+        patch.values["model"] = .string("Test Camera 2")
+        patch.values["title"] = .string("Été")
+        patch.values["comments"] = .string("検証")
+        patch.values["rating"] = .number(4)
+        try await EditorReadbackSamples.edit(input, edited, name: "png", patch: patch)
+        try await EditorReadbackSamples.edit(edited, removed, name: "png-removed",
+                                             patch: MetadataPatch(removals: ["make", "model", "title", "rating"]))
+        let read = try await MetadataEngine.inspect(removed)
+        XCTAssertEqual(read.metadata["comments"], "検証")
+        XCTAssertEqual(read.metadata["iso"], "400")
+    }
+
     func testMetadataFreeRGBRGBAAndPaletteScreenshotsAcceptFullProfileWithoutConversion() async throws {
         for colorType in [UInt8(2), 6, 3] {
             let source = folder.appendingPathComponent("screenshot-\(colorType).png")
