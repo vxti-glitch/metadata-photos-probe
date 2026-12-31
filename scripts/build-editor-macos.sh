@@ -59,6 +59,13 @@ task_dart="$task_root/.tools/flutter-3.47.6/bin/dart"
 "$task_flutter" --suppress-analytics --version --machine > "$task_build/evidence/flutter-version.json"
 python3 scripts/test-build-scripts.py 2>&1 | tee "$task_build/evidence/signing-policy-tests.log"
 python3 scripts/editor-package-tests.py 2>&1 | tee "$task_build/evidence/editor-packaging-tests.log"
+# Standalone Intel and alternate lanes keep the original Swift-generated suite.
+if [[ "$(uname -m)" == arm64 && "$task_expected_sdk" == 26.2 ]]; then
+  python3 -I scripts/editor-video-controls.py 2>&1 | tee "$task_build/evidence/video-controls.log"
+  export EDITOR_GENERATED_MOVIES=1
+else
+  unset EDITOR_GENERATED_MOVIES
+fi
 EDITOR_SYNTHETIC_READBACK=1 swift test 2>&1 | tee "$task_build/evidence/core-tests.log"
 for sample in jpeg heic png png-removed mov mov-removed mp4 mp4-removed; do
   extension="${sample%%-*}"
@@ -66,6 +73,15 @@ for sample in jpeg heic png png-removed mov mov-removed mp4 mp4-removed; do
     [[ -s "$task_build/evidence/readback/$file" ]] || { printf 'Missing generated sample %s\n' "$file" >&2; exit 1; }
   done
 done
+if [[ "${EDITOR_GENERATED_MOVIES:-}" == 1 ]]; then
+  for file in portrait20.mp4 variable44.mp4 two-tracks.mp4 pq10.mov prores.mov; do
+    sample="${file%.*}"
+    extension="${file##*.}"
+    for output in "$sample.json" "$sample-source.$extension" "$sample-copy.$extension"; do
+      [[ -s "$task_build/evidence/readback/$output" ]] || { printf 'Missing video output %s\n' "$output" >&2; exit 1; }
+    done
+  done
+fi
 cd "$task_root/editor"
 "$task_flutter" --suppress-analytics pub get --enforce-lockfile 2>&1 | tee "$task_build/evidence/dependency-resolution.log"
 python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"

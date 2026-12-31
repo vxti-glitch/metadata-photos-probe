@@ -961,6 +961,8 @@ final class NativeMediaBridge: NSObject {
             "video exposed track inventory": "video_track_inventory",
             "video exposed duration": "video_duration",
             "video compressed samples": "video_compressed_samples",
+            "movie media bytes": "movie_media_bytes",
+            "movie playback tables": "movie_playback_tables",
             "Processing report status mismatch": "report_status",
             "Processing returned an inconsistent integrity report": "report_consistency"
         ]

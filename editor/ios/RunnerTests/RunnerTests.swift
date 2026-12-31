@@ -1485,6 +1485,7 @@ class RunnerTests: XCTestCase {
     let details = try XCTUnwrap(mapped.details as? [String: Any])
     XCTAssertEqual(details["stage"] as? String, "integrity")
     XCTAssertEqual(details["failedChecks"] as? [String], ["retained_metadata", "video_samples_track_1", "video_target_iso", "image_target_software"])
+    XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("movie playback tables, movie media bytes"), ["movie_playback_tables", "movie_media_bytes"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("new EXIF bytes"), ["added_image_fields"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("Processing report status mismatch"), ["report_status"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("Processing returned an inconsistent integrity report"), ["report_consistency"])

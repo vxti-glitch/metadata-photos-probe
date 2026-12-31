@@ -448,6 +448,54 @@ class EditorPackagingTests(unittest.TestCase):
         for path in (root / "Sources").rglob("*.swift"):
             self.assertNotIn("EDITOR_SYNTHETIC_READBACK", path.read_text(encoding="utf-8"), path.name)
 
+    def test_movie_fixtures_are_synthetic_test_only_and_pinned(self):
+        spec = importlib.util.spec_from_file_location("movie_controls", package.ROOT / "scripts/editor-video-controls.py")
+        controls = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(controls)
+        self.assertEqual(controls.BASE, package.ROOT / "build/editor-video-controls")
+        self.assertTrue(controls.WHEEL.startswith("https://files.pythonhosted.org/"))
+        for digest in (controls.WHEEL_HASH, controls.EXEC_HASH):
+            with self.assertRaises(ValueError):
+                controls.checked(b"altered", digest)
+        script = (package.ROOT / "scripts/build-editor-macos.sh").read_text(encoding="utf-8")
+        self.assertIn('python3 -I scripts/editor-video-controls.py', script)
+        self.assertIn('export EDITOR_GENERATED_MOVIES=1', script)
+        swift = (package.ROOT / "Tests/ProbeCoreTests/EditorReadbackSamples.swift").read_text(encoding="utf-8")
+        self.assertIn("try WholeFileDigest.sha256(url) == expected", swift)
+        for name in controls.CASES:
+            self.assertIn('"' + name + '"', swift)
+            self.assertIn(name, script)
+        for folder in ("Sources", "editor/ios/Runner"):
+            for path in (package.ROOT / folder).rglob("*.swift"):
+                self.assertNotIn("EDITOR_GENERATED_MOVIES", path.read_text(encoding="utf-8"))
+
+    def test_movie_generator_never_reads_media_or_replaces_a_previous_run(self):
+        spec = importlib.util.spec_from_file_location("movie_controls", package.ROOT / "scripts/editor-video-controls.py")
+        controls = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(controls)
+        observed = []
+
+        def fake(args, **opts):
+            observed.append(Path(args[-1]).name)
+            for index, item in enumerate(args):
+                if item == "-i":
+                    self.assertEqual(args[index-2:index], ["-f", "lavfi"])
+                    self.assertTrue(args[index+1].startswith(("testsrc2=", "aevalsrc=", "nullsrc=")))
+            self.assertIn("-n", args)
+            self.assertIn("-nostdin", args)
+            self.assertTrue(opts["check"])
+            self.assertLessEqual(opts["timeout"], 180)
+            Path(args[-1]).write_bytes(b"synthetic" * 256)
+
+        with tempfile.TemporaryDirectory() as scratch, patch.object(controls.subprocess, "run", side_effect=fake):
+            folder = Path(scratch) / "new"
+            controls.generate("ffmpeg", folder)
+            self.assertEqual(observed, list(controls.CASES))
+            self.assertTrue((folder / "fixtures.json").exists())
+            with self.assertRaises(FileExistsError):
+                controls.generate("ffmpeg", folder)
+            self.assertEqual(len(observed), 5)
+
     def test_codemagic_ci_configuration(self):
         cm_path = package.ROOT / "codemagic.yaml"
         self.assertTrue(cm_path.exists(), "codemagic.yaml must exist at repository root")

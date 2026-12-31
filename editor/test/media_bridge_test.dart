@@ -36,6 +36,20 @@ void main() {
     );
   });
 
+  test('movie checks explain recording data and playback separately', () {
+    final failure = PlatformException(
+      code: 'integrity',
+      message: 'Check the copy.',
+      details: {
+        'failedChecks': ['movie_media_bytes', 'movie_playback_tables'],
+      },
+    );
+    expect(
+      readableError(failure),
+      'Check the copy. Checks: Original recording data, Playback settings.',
+    );
+  });
+
   test('malformed and oversized integrity diagnostics remain generic', () {
     for (final details in [
       {'failedChecks': List.filled(33, 'container')},

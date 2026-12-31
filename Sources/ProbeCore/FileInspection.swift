@@ -172,11 +172,13 @@ struct JPEGInventory: Equatable {
 struct BoxInventory {
     let types: [String]
     let payloadHashes: [String]
+    let payloadRanges: [Range<UInt64>]
     /// Top-level ISO BMFF inventory, intentionally not a full HEIF graph verifier.
     static func read(_ url: URL, hashMediaPayload: Bool = true) throws -> BoxInventory {
         let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
         let end = try handle.seekToEnd(); try handle.seek(toOffset: 0)
         var offset: UInt64 = 0, types = [String](), hashes = [String]()
+        var ranges = [Range<UInt64>]()
         func exact(_ count: Int) throws -> Data {
             guard let data = try handle.read(upToCount: count), data.count == count else { throw ProbeError.malformed("Truncated ISO media box") }
             return data
@@ -192,6 +194,7 @@ struct BoxInventory {
             if size == 0 { size = end - offset }
             guard size >= headerSize, size <= end - offset else { throw ProbeError.malformed("Box exceeds file bounds") }
             types.append(type)
+            ranges.append((offset + headerSize)..<(offset + size))
             guard types.count <= 10_000 else { throw ProbeError.malformed("Too many top-level boxes") }
             if type == "mdat", hashMediaPayload {
                 var digest = SHA256(), remaining = size - headerSize
@@ -205,6 +208,6 @@ struct BoxInventory {
             offset += size; try handle.seek(toOffset: offset)
         }
         guard !types.isEmpty else { throw ProbeError.malformed("Empty ISO media container") }
-        return BoxInventory(types: types, payloadHashes: hashes)
+        return BoxInventory(types: types, payloadHashes: hashes, payloadRanges: ranges)
     }
 }

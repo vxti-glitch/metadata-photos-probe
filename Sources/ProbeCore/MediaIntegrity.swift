@@ -19,7 +19,7 @@ public enum MediaIntegrity {
     // Within one comparison the strict and typed checks use the same snapshot.
     // Never retain it across requests or skip reinspection of a restored file.
     private static func compare(source: URL, output: URL, before: MediaInspection, after: MediaInspection,
-                                patch: CameraPatch?) async throws -> IntegrityComparison {
+                                patch: CameraPatch?, movieTargets: Set<String>? = nil) async throws -> IntegrityComparison {
         var checks = [IntegrityCheck](), limitations = [String]()
         func check(_ name: String, _ matches: Bool, _ detail: String) {
             checks.append(IntegrityCheck(name: name, status: matches ? .passed : .failed, detail: detail))
@@ -73,6 +73,11 @@ public enum MediaIntegrity {
             // Known inventory loss remains a failure even if an opaque sample stops
             // compressed verification later. Never put these checks in that catch.
             checks += videoStructureChecks(source: before, output: after)
+            // Only edited files have this writer's strict layout contract.
+            // Preserve arbitrary unedited comparisons, including external remuxes.
+            if movieTargets != nil || patch != nil {
+                checks += try MoviePlaybackEvidence.checks(source: source, copy: output, targets: movieTargets ?? [])
+            }
             do {
                 let original = try await videoFingerprints(source), edited = try await videoFingerprints(output)
                 check("video track count", original.count == edited.count, "Inventory every AVFoundation-exposed track, including audio and metadata.")
@@ -100,7 +105,8 @@ public enum MediaIntegrity {
     public static func compareMetadata(source: URL, output: URL, patch: MetadataPatch, integrityPolicy: IntegrityPolicy = .strict) async throws -> IntegrityComparison {
         try patch.validate()
         let before = try await MetadataEngine.inspect(source), after = try await MetadataEngine.inspect(output)
-        let baseline = try await compare(source: source, output: output, before: before, after: after, patch: nil)
+        let baseline = try await compare(source: source, output: output, before: before, after: after, patch: nil,
+                                         movieTargets: patch.targetedKeys.isEmpty ? nil : patch.targetedKeys)
         let excluded = Set(["retained embedded metadata", "exposed embedded location", "ImageIO exposed non-target properties"])
         var checks = baseline.checks.filter { !excluded.contains($0.name) }
         do { try patch.validateReadback(after); checks.append(IntegrityCheck(name: "requested metadata", status: .passed, detail: "Every selected value and removal was independently read back.")) }

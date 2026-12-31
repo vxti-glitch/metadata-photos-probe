@@ -239,6 +239,56 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertEqual(entry, "-00.125000+009.500000-1.250000/")
     }
 
+    func testExtraUnreferencedMediaFailsEvenWhenAllExposedSamplesPass() async throws {
+        let source = directory.appendingPathComponent("test-source.mp4")
+        let edited = directory.appendingPathComponent("test-edit.mp4")
+        let damaged = directory.appendingPathComponent("extra-payload.mp4")
+        try await makeNativeMOV(source, includeMetadata: false, kind: .mp4, includeAudio: true)
+        let patch = MetadataPatch(values: ["make": .string("Test brand")])
+        let copy = try await MetadataEngine.processMetadataPatch(source: source, output: edited, patch: patch)
+        XCTAssertTrue(copy.integrity.checks.contains { $0.name == "movie media bytes" && $0.status == .passed })
+        var altered = try Data(contentsOf: edited)
+        altered.append(box("mdat", Data([9,8,7,6])))
+        try altered.write(to: damaged, options: .withoutOverwriting)
+        let report = try await MediaIntegrity.compareMetadata(source: source, output: damaged, patch: patch,
+                                                             integrityPolicy: .allowAdditionalMetadataChanges)
+        XCTAssertEqual(report.status, .mismatch)
+        XCTAssertTrue(report.checks.contains { $0.name == "movie media bytes" && $0.status == .failed })
+        XCTAssertTrue(report.checks.contains { $0.name == "movie playback tables" && $0.status == .passed })
+        XCTAssertEqual(report.checks.filter { $0.name.contains("compressed data") && $0.status == .passed }.count, 2)
+        XCTAssertTrue(report.checks.contains { $0.name == "requested metadata" && $0.status == .passed })
+    }
+
+    private func movieReadbackPatch() -> MetadataPatch {
+        var values: [String: MetadataValue] = [
+            "make": .string("Example Imaging"), "model": .string("Test Camera 2"),
+            "lensModel": .string("Lab Prime"), "focalLength35mm": .number(24),
+            "iso": .number(320), "exposureTime": .number(0.004), "fNumber": .number(1.78),
+            "software": .string("Synthetic 2.0"), "comments": .string("Été"),
+            "description": .string("Readback chart"), "author": .string("検証"),
+            "artist": .string("Test Unit"), "latitude": .number(0), "longitude": .number(0)
+        ]
+        for key in VideoMetadataFields.dateKeys.union(["dateTimeOriginal"]) {
+            values[key] = .string("2026-04-05T06:07:08-04:00")
+        }
+        return MetadataPatch(values: values)
+    }
+
+    func testExtendedReadbackOfGeneratedMovies() async throws {
+        // Native Swift controls remain mandatory even where the additional
+        // macOS arm64 generator is unavailable. These five run on the editor CI.
+        guard ProcessInfo.processInfo.environment["EDITOR_GENERATED_MOVIES"] == "1",
+              ProcessInfo.processInfo.environment["EDITOR_SYNTHETIC_READBACK"] == "1" else {
+            throw XCTSkip("Additional generated movie suite is enabled in the macOS arm64 editor lane")
+        }
+        for input in try EditorReadbackSamples.generatedMovies() {
+            let name = input.deletingPathExtension().lastPathComponent
+            print("Generated movie control \(name)")
+            let copy = directory.appendingPathComponent(input.lastPathComponent)
+            try await EditorReadbackSamples.edit(input, copy, name: name, patch: movieReadbackPatch())
+        }
+    }
+
     func testEditorMovieReadbackSamples() async throws {
         for kind in [MediaKind.mov, .mp4] {
             let name = kind.rawValue
@@ -249,18 +299,7 @@ final class VideoMetadataWriterTests: XCTestCase {
             try await makeNativeMOV(input, includeMetadata: false, kind: kind, includeAudio: true, fastStart: true,
                                     frameCount: 90, audioSampleRate: 48_000, noisyAudio: true,
                                     width: 320, height: 180, quarterTurn: rotate)
-            var values: [String: MetadataValue] = [
-                "make": .string("Example Imaging"), "model": .string("Test Camera 2"),
-                "lensModel": .string("Lab Prime"), "focalLength35mm": .number(24),
-                "iso": .number(320), "exposureTime": .number(0.004), "fNumber": .number(1.78),
-                "software": .string("Synthetic 2.0"), "comments": .string("Été"),
-                "description": .string("Readback chart"), "author": .string("検証"),
-                "artist": .string("Test Unit"), "latitude": .number(0), "longitude": .number(0)
-            ]
-            for key in VideoMetadataFields.dateKeys.union(["dateTimeOriginal"]) {
-                values[key] = .string("2026-04-05T06:07:08-04:00")
-            }
-            try await EditorReadbackSamples.edit(input, edited, name: name, patch: MetadataPatch(values: values))
+            try await EditorReadbackSamples.edit(input, edited, name: name, patch: movieReadbackPatch())
             try await EditorReadbackSamples.edit(edited, removed, name: name + "-removed",
                 patch: MetadataPatch(removals: ["artist", "description", "latitude", "longitude"]))
             let result = try await MetadataEngine.inspect(removed)

@@ -734,6 +734,8 @@ Map<String, String> _knownIntegrityCheckLabels() {
     'video_track_inventory': 'Video track inventory',
     'video_duration': 'Video duration',
     'video_compressed_samples': 'Encoded video samples',
+    'movie_media_bytes': 'Original recording data',
+    'movie_playback_tables': 'Playback settings',
     'report_status': 'Processing report status',
     'report_consistency': 'Processing report consistency',
   };
