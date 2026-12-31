@@ -246,6 +246,8 @@ def inspect_app(app):
     for name, executable in executables.items():
         if not executable.is_file():
             raise ValueError(f"Archive is missing {name} executable.")
+        if b"editor.qa.control.v1" in executable.read_bytes():
+            raise ValueError(f"Simulator test control found in {name}.")
         architectures = macho_architectures(executable)
         if arm64 not in architectures or any(cpu != arm64 for cpu in architectures):
             raise ValueError(f"{name} is not a device-only arm64 binary.")

@@ -1,0 +1,158 @@
+// Swift · EditorFlowTests.swift · XCTest · simulator-only editor qualification
+#if targetEnvironment(simulator)
+import Flutter
+import ProbeCore
+import UIKit
+import XCTest
+@testable import Runner
+
+/// A second engine runs the production editor over the actual method channels.
+/// Provider choices and the signed test lease are local to this test process.
+@MainActor
+final class EditorFlowTests: XCTestCase {
+    private var bridge: NativeMediaBridge?
+    private var licenseBridge: ZlarpLicenseBridge?
+    private var samples: [URL] = []
+    private var directory: URL!
+    private var saved: [String: String] = [:]
+    private var archives = 0
+    private var visits = 0
+
+    func testEditorThroughPlatformChannels() async throws {
+        let bundle = Bundle(for: Self.self)
+        guard bundle.url(forResource: "png-source", withExtension: "png") != nil else {
+            throw XCTSkip("Use build-editor-macos.sh to supply synthetic media and the simulator target.")
+        }
+        let fileManager = FileManager.default
+        directory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        let engine = FlutterEngine(name: "editor-journey")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let service = try await editorTestLicense()
+        XCTAssertTrue(service.allowsAccess)
+        guard engine.run(withEntrypoint: "exerciseEditor") else { return XCTFail("Simulator target did not start") }
+        let channel = FlutterMethodChannel(name: "editor.qa.control.v1", binaryMessenger: engine.binaryMessenger)
+        let done = expectation(description: "Editor, native writer, recovery and export")
+        let host = UIWindow(windowScene: scene)
+        defer {
+            channel.setMethodCallHandler(nil)
+            host.isHidden = true
+            host.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            bridge = nil
+            licenseBridge = nil
+            engine.destroyContext()
+        }
+        licenseBridge = ZlarpLicenseBridge(messenger: engine.binaryMessenger, license: service)
+        channel.setMethodCallHandler { [weak self] call, reply in
+            guard let self else { return }
+            do {
+                switch call.method {
+                case "start":
+                    reply(true)
+                case "workspace":
+                    let name = try XCTUnwrap(call.arguments as? String)
+                    guard ["single", "mixed", "resume"].contains(name) else { throw NativeMediaError.invalidArgument }
+                    let root = directory.appendingPathComponent(name == "single" ? "one" : "batch")
+                    let store = NativeSessionStore(authorize: {
+                        try await MainActor.run {
+                            guard service.allowsAccess else { throw NativeMediaError.invalidArgument }
+                        }
+                    }, root: root.appendingPathComponent("Workspace", isDirectory: true),
+                       autoExportRoot: root.appendingPathComponent("Processed Media", isDirectory: true))
+                    let media = NativeMediaBridge(messenger: engine.binaryMessenger, store: store, license: service)
+                    bridge = media
+                    samples = try files(for: name, bundle: bundle)
+                    let count = samples.count
+                    media.selectDocuments = { [weak self] in
+                        guard let self else { return [] }
+                        defer { self.samples = [] }
+                        return self.samples
+                    }
+                    media.exportDocuments = { [weak self] urls in
+                        guard let self else { throw NativeMediaError.invalidArgument }
+                        return try self.copyToProvider(urls)
+                    }
+                    visits += 1
+                    reply(count)
+                case "step":
+                    print("EDITOR_FLOW \(call.arguments as? String ?? "")")
+                    reply(nil)
+                case "check":
+                    let expected = try XCTUnwrap(call.arguments as? [String: String])
+                    XCTAssertEqual(saved, expected, "Files provider did not receive every verified byte stream")
+                    XCTAssertTrue(samples.isEmpty)
+                    saved = [:]
+                    reply(nil)
+                case "passed":
+                    XCTAssertEqual(visits, 3)
+                    XCTAssertEqual(archives, 1)
+                    print("EDITOR_FLOW_OK \(call.arguments as? String ?? "")")
+                    reply(nil)
+                    done.fulfill()
+                case "failed":
+                    XCTFail("Editor flow failed at \(call.arguments as? String ?? "unknown")")
+                    reply(nil)
+                    done.fulfill()
+                default: reply(FlutterMethodNotImplemented)
+                }
+            } catch {
+                reply(FlutterError(code: "test_host", message: String(describing: error), details: nil))
+            }
+        }
+        host.rootViewController = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+        host.makeKeyAndVisible()
+        await fulfillment(of: [done], timeout: 240)
+    }
+
+    private func files(for name: String, bundle: Bundle) throws -> [URL] {
+        if name == "resume" { return [] }
+        if name == "single" {
+            let format = UIGraphicsImageRendererFormat()
+            format.opaque = true
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1125, height: 2436), format: format)
+            let png = renderer.pngData { context in
+                for row in 0..<84 {
+                    UIColor(hue: CGFloat(row % 16) / 16, saturation: 0.63, brightness: 0.8, alpha: 1).setFill()
+                    context.fill(CGRect(x: 0, y: CGFloat(row * 29), width: 1125, height: 29))
+                }
+            }
+            let path = directory.appendingPathComponent("Screenshot.png")
+            try png.write(to: path, options: .withoutOverwriting)
+            return [path]
+        }
+        let kinds = ["mp4", "jpeg", "heic", "png", "mov"]
+        var result = try kinds.map { try XCTUnwrap(bundle.url(forResource: $0 + "-source", withExtension: $0)) }
+        for (sample, ext) in [("portrait20","mp4"), ("variable44","mp4"), ("two-tracks","mp4"),
+                              ("pq10","mov"), ("prores","mov")] {
+            if let url = bundle.url(forResource: sample + "-source", withExtension: ext) {
+                result.append(url)
+            }
+        }
+        return result
+    }
+
+    private func copyToProvider(_ urls: [URL]) throws -> [URL] {
+        let target = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        return try urls.map { url in
+            let copy = target.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.copyItem(at: url, to: copy)
+            let digest = try WholeFileDigest.sha256(copy)
+            XCTAssertEqual(digest, try WholeFileDigest.sha256(url))
+            if copy.pathExtension.lowercased() == "zip" {
+                archives += 1
+                let data = try Data(contentsOf: copy, options: .mappedIfSafe)
+                XCTAssertTrue(data.starts(with: [0x50, 0x4b, 3, 4]))
+            } else {
+                XCTAssertNil(saved.updateValue(digest, forKey: copy.lastPathComponent))
+            }
+            return copy
+        }
+    }
+}
+#endif

@@ -8,7 +8,7 @@ abstract final class AppBrand {
   static const headline = 'Your media.\nYour metadata.';
   static const bridgeChannel = 'com.vxtiglitch.metadataeditor/media_v1';
   static const version = '2.0.0';
-  static const buildNumber = '27';
+  static const buildNumber = '28';
   static const developer = 'vxti';
   static const websiteUrl = 'https://zlarp.com';
   static const supportEmail = 'vxti.dev@gmail.com';

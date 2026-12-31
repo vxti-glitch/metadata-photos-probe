@@ -16,6 +16,36 @@ private final class MemoryLicenseStorage: ZlarpLicenseStorage {
     func delete() throws { data = nil }
 }
 
+#if targetEnvironment(simulator)
+// Real verification of a test lease. The signer, clock and storage never enter Runner.
+@MainActor
+func editorTestLicense() async throws -> ZlarpLicenseService {
+    let signing = Curve25519.Signing.PrivateKey()
+    let now = Date()
+    let service = ZlarpLicenseService(storage: MemoryLicenseStorage(), now: { now },
+                                      publicKey: signing.publicKey.rawRepresentation) { request in
+        guard let body = request.httpBody,
+              let sent = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let device = sent["device"], let nonce = sent["nonce"] else { throw LicenseFailure.invalidResponse }
+        func part(_ data: Data) -> String {
+            data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        }
+        let expires = Int(now.timeIntervalSince1970) + 3600
+        let claims: [String: Any] = ["iss": "zlarp", "aud": "metadata-editor", "ent": "active",
+                                    "dev": device, "nonce": nonce, "exp": expires]
+        let header = part(try JSONSerialization.data(withJSONObject: ["alg": "EdDSA", "typ": "JWT"]))
+        let payload = part(try JSONSerialization.data(withJSONObject: claims))
+        let input = header + "." + payload
+        let token = input + "." + part(try signing.signature(for: Data(input.utf8)))
+        let response = try XCTUnwrap(HTTPURLResponse(url: ZlarpLicenseConfiguration.endpoint,
+            statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (try JSONSerialization.data(withJSONObject: ["ok": true, "token": token, "expires_at": expires]), response)
+    }
+    _ = await service.refresh(key: "test-only")
+    return service
+}
+#endif
+
 @MainActor
 final class ZlarpLicenseTests: XCTestCase {
     private let clock = Date(timeIntervalSince1970: 2_000_000_000)

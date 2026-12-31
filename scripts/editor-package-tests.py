@@ -458,6 +458,13 @@ class EditorPackagingTests(unittest.TestCase):
         self.assertIn("scheme.add_test_target(ui)", sync)
         self.assertIn("scheme.add_build_target(ui, false)", sync)
 
+    def test_simulator_channel_cannot_ship(self):
+        binary = self.app / "Frameworks/App.framework/App"
+        with binary.open("ab") as output:
+            output.write(b"editor.qa.control.v1")
+        with self.assertRaisesRegex(ValueError, "Simulator test control"):
+            self.inspect()
+
     def test_ui_tests_never_ship_and_os_floor_stays_compatible(self):
         bundle = self.app / "PlugIns/RunnerUITests.xctest"
         bundle.mkdir(parents=True)

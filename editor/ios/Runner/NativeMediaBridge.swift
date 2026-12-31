@@ -46,15 +46,28 @@ final class NativeMediaBridge: NSObject {
     private var pickerDelegate: NativePickerDelegate?
     private weak var presentedPicker: UIViewController?
 
-    init(messenger: FlutterBinaryMessenger) {
-        channel = FlutterMethodChannel(name: "com.vxtiglitch.metadataeditor/media_v1", binaryMessenger: messenger)
+    private let license: ZlarpLicenseService
+    #if targetEnvironment(simulator)
+    // Only the OS file selection/copy is provided by the simulator test host.
+    var selectDocuments: (() -> [URL])?
+    var exportDocuments: (([URL]) throws -> [URL])?
+    #endif
+
+    convenience init(messenger: FlutterBinaryMessenger) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        store = NativeSessionStore(root: support.appendingPathComponent("MediaWorkspace2", isDirectory: true),
+        let store = NativeSessionStore(root: support.appendingPathComponent("MediaWorkspace2", isDirectory: true),
             previousRoot: support.appendingPathComponent("NativeMediaSessions", isDirectory: true),
             previewRoot: cache.appendingPathComponent("MediaPreviews2", isDirectory: true),
             autoExportRoot: documents.appendingPathComponent("Processed Media", isDirectory: true))
+        self.init(messenger: messenger, store: store, license: .shared)
+    }
+
+    init(messenger: FlutterBinaryMessenger, store: NativeSessionStore, license: ZlarpLicenseService) {
+        channel = FlutterMethodChannel(name: "com.vxtiglitch.metadataeditor/media_v1", binaryMessenger: messenger)
+        self.store = store
+        self.license = license
         super.init()
         channel.setMethodCallHandler { [weak self] call, result in
             guard let self else { result(FlutterError(code: "storage", message: "Native media service is unavailable.", details: nil)); return }
@@ -67,7 +80,7 @@ final class NativeMediaBridge: NSObject {
             // Native enforcement is independent of the Flutter activation screen.
             // Keep cancellation/support and read-only capability discovery usable.
             if !["capabilities", "cancel", "openSupportEmail", "getHostDevice", WorkspaceWire.RunDiagnostics.method, WorkspaceWire.OpenUpdate.method].contains(call.method),
-               !ZlarpLicenseService.shared.allowsAccess {
+               !self.license.allowsAccess {
                 result(FlutterError(code: "license_required", message: "Activate your Zlarp license to continue.", details: nil))
                 return
             }
@@ -380,7 +393,7 @@ final class NativeMediaBridge: NSObject {
                     try presentShare(urls: intent.files, token: token)
                     task = nil
                 case .photos:
-                    guard ZlarpLicenseService.shared.allowsAccess else {
+                    guard self.license.allowsAccess else {
                         throw NativeMediaError.unsupported("Activate your Zlarp license to export.")
                     }
                     try await PhotosResource.add(intent.files)
@@ -497,6 +510,14 @@ final class NativeMediaBridge: NSObject {
             if inspection { self?.finish(token, value: WorkspaceWire.reply(["reports": []])) }
             else { self?.finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil) }
         }
+        #if targetEnvironment(simulator)
+        if let selectDocuments {
+            let documents = selectDocuments()
+            if documents.isEmpty { delegate.onCancel?(token) }
+            else { delegate.onFiles?(token, documents) }
+            return
+        }
+        #endif
         picker.delegate = delegate; pickerDelegate = delegate; presentedPicker = picker
         picker.presentationController?.delegate = delegate
         controller.present(picker, animated: true)
@@ -545,7 +566,7 @@ final class NativeMediaBridge: NSObject {
     }
 
     private func presentExport(urls: [URL], token: UUID) throws {
-        guard ZlarpLicenseService.shared.allowsAccess else {
+        guard self.license.allowsAccess else {
             throw NativeMediaError.unsupported("Activate your Zlarp license to export.")
         }
         let controller = try presenter()
@@ -563,13 +584,21 @@ final class NativeMediaBridge: NSObject {
             }
         }
         delegate.onCancel = { [weak self] token in self?.finish(token, value: ["completed": false]) }
+        #if targetEnvironment(simulator)
+        if let exportDocuments {
+            let files = try exportDocuments(urls)
+            // Match the asynchronous ordering of document picker callbacks.
+            Task { @MainActor in delegate.onFiles?(token, files) }
+            return
+        }
+        #endif
         picker.delegate = delegate; pickerDelegate = delegate; presentedPicker = picker
         controller.present(picker, animated: true)
         picker.presentationController?.delegate = delegate
     }
 
     private func presentShare(urls: [URL], token: UUID) throws {
-        guard ZlarpLicenseService.shared.allowsAccess else {
+        guard self.license.allowsAccess else {
             throw NativeMediaError.unsupported("Activate your Zlarp license to share.")
         }
         let controller = try presenter()
@@ -744,7 +773,7 @@ final class NativeMediaBridge: NSObject {
                 }
                 report(token, number, ImportStep(.preparing))
                 do {
-                    guard ZlarpLicenseService.shared.allowsAccess else {
+                    guard self.license.allowsAccess else {
                         finish(token, value: FlutterError(code: "license_required",
                             message: "Activate your license to continue.", details: nil))
                         return

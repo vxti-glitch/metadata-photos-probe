@@ -6,10 +6,10 @@ import UIKit
 final class ZlarpLicenseBridge {
     private let channel: FlutterMethodChannel
 
-    init(messenger: FlutterBinaryMessenger) {
+    init(messenger: FlutterBinaryMessenger, license: ZlarpLicenseService? = nil) {
+        let service = license ?? ZlarpLicenseService.shared
         channel = FlutterMethodChannel(name: "com.vxtiglitch.metadataeditor/license_v1", binaryMessenger: messenger)
         channel.setMethodCallHandler { call, result in
-            let service = ZlarpLicenseService.shared
             switch call.method {
             case "status": result(service.status)
             case "refresh":

@@ -31,6 +31,19 @@ end
       target.source_build_phase.add_file_reference(reference)
     end
   end
+  if directory == 'RunnerTests'
+    # Only synthetic samples from this run. Keep all media outside the device bundle.
+    %w[jpeg.jpeg heic.heic png.png mov.mov mp4.mp4 portrait20.mp4 variable44.mp4 two-tracks.mp4 pq10.mov prores.mov].each do |spec|
+      name, ext = spec.split('.')
+      sample = root.join('build/editor/evidence/readback', "#{name}-source.#{ext}")
+      next unless sample.file?
+      relative = sample.relative_path_from(ios.join(directory)).to_s
+      reference = group.files.find { |entry| entry.path == relative } || group.new_file(relative)
+      unless target.resources_build_phase.files_references.include?(reference)
+        target.resources_build_phase.add_file_reference(reference)
+      end
+    end
+  end
   if directory == 'Runner'
     manifest = 'PrivacyInfo.xcprivacy'
     reference = group.files.find { |entry| entry.path == manifest } || group.new_file(manifest)

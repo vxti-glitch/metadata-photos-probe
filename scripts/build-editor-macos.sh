@@ -89,7 +89,7 @@ python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"
 "$task_flutter" --suppress-analytics analyze --fatal-infos 2>&1 | tee "$task_build/evidence/flutter-analysis.log"
 TZ=America/New_York "$task_flutter" --suppress-analytics test --dart-define=REQUIRE_DST=true --reporter expanded 2>&1 | tee "$task_build/evidence/flutter-tests.log"
 # Generates the current Flutter framework and local plugin package before Xcode resolves it.
-"$task_flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign 2>&1 | tee "$task_build/evidence/flutter-ios-configuration.log"
+"$task_flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target=test/simulator_flow.dart 2>&1 | tee "$task_build/evidence/flutter-ios-configuration.log"
 ruby "$task_root/scripts/editor-sync-project.rb" 2>&1 | tee "$task_build/evidence/project-sync.log"
 task_destination="$(python3 "$task_root/scripts/select-simulator.py" "$task_expected_sdk" 2>"$task_build/evidence/simulator.txt")"
 cat "$task_build/evidence/simulator.txt"
@@ -99,13 +99,18 @@ set +e
 xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
   -destination "$task_destination" -derivedDataPath "$task_build/DerivedData" \
   -resultBundlePath "$task_build/NativeTests.xcresult" -parallel-testing-enabled NO test \
-  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee "$task_build/evidence/native-tests.log"
+  FLUTTER_TARGET=test/simulator_flow.dart CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee "$task_build/evidence/native-tests.log"
 task_native_status=${PIPESTATUS[0]}
 set -e
 printf '%s\n' "$task_native_status" > "$task_build/evidence/native-test-exit.txt"
 python3 "$task_root/scripts/editor-test-results.py" --result "$task_build/NativeTests.xcresult" \
   --evidence "$task_build/evidence" 2>&1 | tee "$task_build/evidence/native-test-diagnostics.txt" || true
 [[ "$task_native_status" == 0 ]] || exit "$task_native_status"
+# Never ship an archive if the actual Flutter-to-native customer journey was skipped.
+grep -Eq 'testEditorThroughPlatformChannels.*passed' "$task_build/evidence/native-tests.log" || {
+  printf '%s\n' 'Editor channel journey did not pass.' >&2
+  exit 1
+}
 task_simulator_id="${task_destination##*id=}"
 task_simulator_app="$task_build/DerivedData/Build/Products/Debug-iphonesimulator/Runner.app"
 [[ -d "$task_simulator_app" ]] || { printf '%s\n' 'Simulator test build did not produce the editor app.' >&2; exit 1; }
@@ -120,7 +125,7 @@ printf '%s\n' "$task_launch" | tee "$task_build/evidence/simulator-launch.txt"
 sleep 5
 xcrun simctl spawn "$task_simulator_id" launchctl list | grep -F com.vxtiglitch.metadataeditor > "$task_build/evidence/simulator-running.txt"
 xcrun simctl io "$task_simulator_id" screenshot "$task_build/evidence/simulator-editor.png"
-"$task_flutter" --suppress-analytics build ipa --release --no-codesign 2>&1 | tee "$task_build/evidence/unsigned-archive.log"
+"$task_flutter" --suppress-analytics build ipa --release --no-codesign --target=lib/main.dart 2>&1 | tee "$task_build/evidence/unsigned-archive.log"
 cd "$task_root"
 python3 scripts/editor-package.py --archive editor/build/ios/archive/Runner.xcarchive --output build/editor
 git archive --format=zip --output="$task_build/Metadata-Editor-source.zip" HEAD
