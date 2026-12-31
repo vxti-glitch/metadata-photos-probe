@@ -980,7 +980,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dropdown menu constraints and model search sheet', (
+  testWidgets('model selector target size and model search sheet', (
     tester,
   ) async {
     final bridge = FakeMediaBridge();
@@ -989,6 +989,7 @@ void main() {
     final searchIcon = find.byKey(const Key('chooseHostProfile'));
     await tester.ensureVisible(searchIcon);
     expect(searchIcon, findsOneWidget);
+    expect(tester.getSize(searchIcon).height, greaterThanOrEqualTo(48));
     await tester.tap(searchIcon);
     await tester.pumpAndSettle();
 
@@ -1025,6 +1026,7 @@ void main() {
     );
     await tester.ensureVisible(cameraSelector);
     expect(cameraSelector, findsOneWidget);
+    expect(tester.getSize(cameraSelector).height, greaterThanOrEqualTo(48));
     expect(find.text('Main Camera'), findsOneWidget);
 
     await tester.tap(cameraSelector);

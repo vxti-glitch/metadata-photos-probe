@@ -112,7 +112,6 @@ extension _CameraChoices on _MetadataFormState {
     required VoidCallback? onTap,
     Widget? trailing,
   }) {
-    // Dropdowns must use compact 48px height (itemHeight: 48.0)
     final isPlaceholder =
         !enabled || value.startsWith('Select') || value.startsWith('Choose');
     return Container(

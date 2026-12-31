@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import re
 import struct
 import subprocess
 import tempfile
@@ -16,6 +17,19 @@ package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 ARM64 = 0x0100000C
 X64 = 0x01000007
+
+
+def editor_form():
+    """Follow actual library declarations so unrelated files cannot satisfy layout checks."""
+    root = package.ROOT / "editor/lib"
+    library = (root / "metadata_form.dart").read_text(encoding="utf-8")
+    pieces = [library]
+    for relative in re.findall(r"^part '(workspace/[a-z_]+\.dart)';$", library, re.MULTILINE):
+        content = (root / relative).read_text(encoding="utf-8")
+        if "part of '../metadata_form.dart';" not in content.splitlines():
+            raise ValueError(f"Detached form part {relative}")
+        pieces.append(content)
+    return "\n".join(pieces)
 
 
 class SimulatorExportTests(unittest.TestCase):
@@ -320,7 +334,7 @@ class EditorPackagingTests(unittest.TestCase):
         self.assertIn("0xFF84E4C7", app_dart, "WorkflowNote accent must be #84E4C7")
         self.assertIn("0xFFEAF5EE", app_dart, "Light WorkflowNote must have its own readable surface")
         self.assertIn("Theme.of(context).brightness == Brightness.dark", app_dart)
-        form_dart = (package.ROOT / "editor/lib/metadata_form.dart").read_text(encoding="utf-8")
+        form_dart = editor_form()
         self.assertIn("import 'editor_app.dart' show WorkflowNote;", form_dart)
         self.assertIn("WorkflowNote()", form_dart, "Post-processing guidance must reuse the qualified shared card")
 
@@ -333,7 +347,7 @@ class EditorPackagingTests(unittest.TestCase):
         self.assertIn("controller.isBatchMode", app_dart)
         self.assertIn("key: const Key('backToHome')", app_dart)
         self.assertIn("tooltip: 'Back to Home'", app_dart)
-        form_dart = (package.ROOT / "editor/lib/metadata_form.dart").read_text(encoding="utf-8")
+        form_dart = editor_form()
         recovery = (package.ROOT / "editor/lib/workspace/batch_screen.dart").read_text(encoding="utf-8")
         self.assertIn("Retry failed files", form_dart)
         self.assertIn("controller.retryFailures()", form_dart)
@@ -342,10 +356,12 @@ class EditorPackagingTests(unittest.TestCase):
         self.assertIn("controller.retryFile(item.sessionId)", recovery)
         self.assertIn("c.exportSelectedBatch(onlyReady: true)", recovery)
 
-    def test_metadata_form_unconstrained_tab_and_compact_dropdowns(self):
-        form_dart = (package.ROOT / "editor/lib/metadata_form.dart").read_text(encoding="utf-8")
+    def test_metadata_form_unconstrained_tab_and_camera_rows(self):
+        form_dart = editor_form()
         self.assertNotIn("SizedBox(height: 460", form_dart, "Fixed 460px height barrier must be removed")
-        self.assertIn("itemHeight: 48.0", form_dart, "Dropdowns must use compact 48px height")
+        selector = (package.ROOT / "editor/lib/workspace/camera_choices.dart").read_text(encoding="utf-8")
+        self.assertIn("part 'workspace/camera_choices.dart';", form_dart)
+        self.assertRegex(selector, r"(?m)^\s*constraints: const BoxConstraints\(minHeight: 52\.0\),$")
         camera = package.ROOT / "editor/lib/camera"
         browser = (camera / "profile_browser.dart").read_text(encoding="utf-8")
         self.assertIn("ProfileBrowser(", form_dart)
