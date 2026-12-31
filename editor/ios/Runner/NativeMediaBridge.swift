@@ -99,7 +99,10 @@ final class NativeMediaBridge: NSObject {
                     try presentPhotos(result: completed, batch: true, source: source, request: request.requestId)
                 }
             case "loadEditorState":
-                Task { do { result(try await store.loadEditorState()) } catch { result(Self.flutterError(error)) } }
+                Task {
+                    do { result(try await store.loadEditorState()) }
+                    catch { result(Self.startupError(error)) }
+                }
             case "saveEditorState":
                 let arguments = try Self.arguments(call.arguments)
                 guard let state = arguments["state"] as? [String: Any] else { throw NativeMediaError.invalidArgument }
@@ -906,6 +909,24 @@ final class NativeMediaBridge: NSObject {
         var result = ["brand": "Apple", "model": "iPhone", "hardware": identifier]
         if let matched = mapping[identifier] { result["profileId"] = matched.profileId; result["model"] = matched.model }
         return result
+    }
+
+    static func startupError(_ error: Error) -> FlutterError {
+        let native = error as NSError
+        if (error as? WorkspaceLedger.OpenFailure)?.full == true ||
+            (native.domain == NSCocoaErrorDomain && native.code == NSFileWriteOutOfSpaceError) {
+            return FlutterError(code: "disk_full", message: "Free space on your iPhone, then retry startup.", details: nil)
+        }
+        if error is WorkspaceLedger.OpenFailure {
+            return FlutterError(code: "workspace_open", message: "Couldn’t open the project database. Retry startup.", details: nil)
+        }
+        if case NativeMediaError.storage = error {
+            return FlutterError(code: "workspace_read", message: "Couldn’t open local projects. Retry startup.", details: nil)
+        }
+        if native.domain == NSCocoaErrorDomain {
+            return FlutterError(code: "workspace_read", message: "Couldn’t access local files. Retry startup.", details: nil)
+        }
+        return flutterError(error)
     }
 
     static func flutterError(_ error: Error) -> FlutterError {

@@ -119,6 +119,30 @@ const List<ErrorGuideItem> kErrorGuideCatalog = [
         'A retry keeps the same name and edits. Finished files stay finished.',
   ),
   ErrorGuideItem(
+    code: 'ERR_WORKSPACE_OPEN',
+    title: 'Project database unavailable',
+    category: 'Storage',
+    cause: 'The editor couldn’t open its private database during startup.',
+    steps: [
+      'Unlock your iPhone and tap Retry startup.',
+      'If it happens again, close the app and open it once more.',
+      'Contact support with this code and your app version.',
+    ],
+    proTip: 'Keep the app installed to preserve your local projects.',
+  ),
+  ErrorGuideItem(
+    code: 'ERR_WORKSPACE_READ',
+    title: 'Local projects unavailable',
+    category: 'Storage',
+    cause: 'The editor couldn’t finish reading local files or recovering your projects.',
+    steps: [
+      'Keep your existing projects and presets in place.',
+      'Unlock your iPhone and tap Retry startup.',
+      'If the issue persists, contact support with this code and your app version.',
+    ],
+    proTip: 'Avoid clearing projects or reinstalling during recovery.',
+  ),
+  ErrorGuideItem(
     code: 'ERR_STORAGE_FULL',
     title: 'Local Storage or File Access Unavailable',
     category: 'Storage',

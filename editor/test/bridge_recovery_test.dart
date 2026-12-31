@@ -14,6 +14,37 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  for (final failure in {
+    'workspace_open': 'ERR_WORKSPACE_OPEN',
+    'workspace_read': 'ERR_WORKSPACE_READ',
+    'disk_full': 'ERR_STORAGE_FULL',
+  }.entries) {
+    testWidgets(
+      'startup isolates ${failure.key} without an extra save warning',
+      (tester) async {
+        var writes = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'loadEditorState') {
+            throw PlatformException(
+              code: failure.key,
+              message: 'Retry startup.',
+            );
+          }
+          if (call.method == 'saveEditorState') writes++;
+          return null;
+        });
+        final controller = EditorController(bridge);
+        addTearDown(controller.dispose);
+        await controller.initialize();
+        await tester.pump();
+        expect(controller.ready, isFalse);
+        expect(controller.lastErrorCode, failure.value);
+        expect(controller.statePersistenceError, isNull);
+        expect(writes, 0);
+      },
+    );
+  }
+
   testWidgets(
     'a stalled local read releases startup, retry ignores stale data and cannot lose preferences',
     (tester) async {

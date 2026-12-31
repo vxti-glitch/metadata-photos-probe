@@ -22,6 +22,8 @@ const supportCodes = {
   'ERR_EXPORT_UNREADY': 'EXP-01',
   'ERR_NAME_IN_USE': 'EXP-02',
   'ERR_STORAGE_FULL': 'STO-03',
+  'ERR_WORKSPACE_OPEN': 'STO-06',
+  'ERR_WORKSPACE_READ': 'STO-07',
   'batchFailed': 'BAT-01',
   'needsRecovery': 'REC-01',
   'startup': 'APP-04',

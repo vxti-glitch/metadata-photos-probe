@@ -1,5 +1,6 @@
 // Swift 5 · WorkspaceTests.swift · iOS 17 · real journal, file and engine boundaries
 import XCTest
+import Darwin
 import Flutter
 import Photos
 import UIKit
@@ -791,6 +792,43 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(empty.count, 0)
         XCTAssertEqual(try Data(contentsOf: manifest), before)
         XCTAssertEqual(try WholeFileDigest.sha256(priorFile), first.sourceSHA256)
+    }
+
+    func testFreshStorageUsesPhysicalParentAndReopensWithoutLegacyFolder() async throws {
+        let support = folder.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let fresh = support.appendingPathComponent("MediaWorkspace2", isDirectory: true)
+        let previous = support.appendingPathComponent("NativeMediaSessions", isDirectory: true)
+        let preview = folder.appendingPathComponent("Library/Caches/MediaPreviews2", isDirectory: true)
+        let store = NativeSessionStore(authorize: {}, root: fresh, previousRoot: previous, previewRoot: preview)
+        let empty = try await store.loadEditorState()
+        XCTAssertTrue(empty.isEmpty)
+        let physical = try XCTUnwrap(realpath(fresh.path, nil))
+        defer { free(physical) }
+        XCTAssertEqual(try WorkspaceLedger.databasePath(in: fresh), String(cString: physical) + "/workspace-v2.sqlite")
+        try await store.saveEditorState(["schemaVersion": 1, "appearance": "light"])
+        let next = NativeSessionStore(authorize: {}, root: fresh, previousRoot: previous, previewRoot: preview)
+        let restored = try await next.loadEditorState()
+        XCTAssertEqual(restored["appearance"] as? String, "light")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: previous.path))
+    }
+
+    func testWorkspaceRefusesLinkedDatabaseAndSidecars() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let original = try Data(contentsOf: image)
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let link = root.appendingPathComponent("workspace-v2.sqlite" + suffix)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: image)
+            XCTAssertThrowsError(try WorkspaceLedger(root: root))
+            try FileManager.default.removeItem(at: link)
+            XCTAssertEqual(try Data(contentsOf: image), original)
+        }
+    }
+
+    func testStartupDistinguishesFailedOpenFromDiskFull() {
+        let open = NativeMediaBridge.startupError(WorkspaceLedger.OpenFailure(full: false))
+        XCTAssertEqual(open.code, "workspace_open")
+        XCTAssertEqual(NativeMediaBridge.startupError(NativeMediaError.storage).code, "workspace_read")
+        XCTAssertEqual(NativeMediaBridge.startupError(CocoaError(.fileWriteOutOfSpace)).code, "disk_full")
     }
 
     func testFutureStateRemainsUntouched() async throws {

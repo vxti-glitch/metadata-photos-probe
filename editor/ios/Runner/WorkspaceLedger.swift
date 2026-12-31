@@ -1,6 +1,7 @@
 // Swift 5 · WorkspaceLedger.swift · iOS 17 · accessed only by NativeSessionStore
 import Foundation
 import SQLite3
+import Darwin
 
 /// One durable owner for metadata and receipt transitions. Media stays file-backed.
 /// The database lives beside the 1.x files. Never replace the previous database
@@ -20,15 +21,32 @@ final class WorkspaceLedger {
     }
     private var level = 0
 
+    // Foundation can shorten /private/var to /var. SQLite's NOFOLLOW
+    // checks the parent components too. Resolve only the trusted directory,
+    // never a database or sidecar that could itself be a symbolic link.
+    static func databasePath(in root: URL) throws -> String {
+        let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard root.isFileURL, values.isDirectory == true, values.isSymbolicLink != true,
+              NativeFileSystem.samePath(root.resolvingSymlinksInPath(), root),
+              let resolved = realpath(root.path, nil) else { throw NativeMediaError.storage }
+        defer { free(resolved) }
+        return String(cString: resolved) + "/workspace-v2.sqlite"
+    }
+
+    struct OpenFailure: Error {
+        let full: Bool
+    }
+
     init(root: URL) throws {
         let url = root.appendingPathComponent("workspace-v2.sqlite")
         try Self.checkPaths(url)
         var handle: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
-        let status = sqlite3_open_v2(url.path, &handle, flags, nil)
+        let path = try Self.databasePath(in: root)
+        let status = sqlite3_open_v2(path, &handle, flags, nil)
         guard status == SQLITE_OK, let handle else {
             if let handle { sqlite3_close_v2(handle) }
-            throw NativeMediaError.storage
+            throw OpenFailure(full: status == SQLITE_FULL)
         }
         self.db = handle
         self.url = url

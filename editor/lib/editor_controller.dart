@@ -424,7 +424,9 @@ class EditorController extends ChangeNotifier {
         'photo_save' ||
         'zip_limit' => 'ERR_EXPORT_UNREADY',
         'name_in_use' => 'ERR_NAME_IN_USE',
-        'storage' || 'cleanup_pending' => 'ERR_STORAGE_FULL',
+        'storage' || 'cleanup_pending' || 'disk_full' => 'ERR_STORAGE_FULL',
+        'workspace_open' => 'ERR_WORKSPACE_OPEN',
+        'workspace_read' => 'ERR_WORKSPACE_READ',
         'unsupported' || 'inspection' || 'malformed' => 'ERR_UNSUPPORTED_MEDIA',
         'readback' || 'integrity' => 'ERR_MEDIA_INTEGRITY',
         'not_found' ||
@@ -471,6 +473,9 @@ class EditorController extends ChangeNotifier {
   void _flushDeferredErrorHistoryPersistence() {
     if (!_deferredErrorHistoryPersistence || busy || _disposed) return;
     _deferredErrorHistoryPersistence = false;
+    // An unreadable workspace deliberately blocks writes. Reporting this as
+    // a second failed save obscures the original startup failure.
+    if (_stateWriteBlocked) return;
     unawaited(
       _persist().catchError((_) {
         if (!_disposed) _emit();

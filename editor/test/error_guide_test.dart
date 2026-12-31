@@ -214,8 +214,8 @@ void main() {
     controller.recordError('Processing failed', code: 'ERR_PROCESSING');
     await pumpGuide(tester);
     await openCatalog(tester);
-    expect(kErrorGuideCatalog, hasLength(10));
-    expect(kErrorGuideCatalog.map((item) => item.code).toSet(), hasLength(10));
+    expect(kErrorGuideCatalog, hasLength(12));
+    expect(kErrorGuideCatalog.map((item) => item.code).toSet(), hasLength(12));
     expect(
       kErrorGuideCatalog
           .singleWhere((item) => item.code == 'ERR_NAME_IN_USE')
