@@ -7,6 +7,8 @@ import '../components/controls.dart';
 import '../editor_controller.dart';
 import '../media_models.dart';
 import '../media_preview.dart';
+import 'save_screen.dart';
+import 'delivery.dart';
 import '../metadata_patch.dart';
 
 String _summary(QueueItem item) {
@@ -40,6 +42,17 @@ class BatchScreen extends StatelessWidget {
       final media = {for (final s in c.sessions) s.id: s};
       final rows = c.queue;
       final ready = c.queueCompletedCount;
+      Future<void> exportReady() async {
+        if (c.bridge is DeliveryService ||
+            c.completedCopies.any(
+              (s) => s.processing!.integrity.needsAcknowledgment,
+            )) {
+          await SaveScreen.open(context, c, c.completedCopies);
+        } else {
+          await c.exportSelectedBatch(onlyReady: true);
+        }
+      }
+
       final attention = c.queueAttentionCount;
       final waiting = c.queueWaitingCount;
       final failed = c.queueFailedCount;
@@ -90,7 +103,7 @@ class BatchScreen extends StatelessWidget {
               onSelected: (choice) async {
                 switch (choice) {
                   case 'ready':
-                    await c.exportSelectedBatch(onlyReady: true);
+                    await exportReady();
                   case 'retry':
                     await c.retryFailures();
                   case 'cancel':
@@ -237,8 +250,7 @@ class BatchScreen extends StatelessWidget {
                         if (ready > 0 && (waiting + attention > 0) && available)
                           TextButton.icon(
                             key: const Key('exportPartial'),
-                            onPressed: () =>
-                                c.exportSelectedBatch(onlyReady: true),
+                            onPressed: exportReady,
                             label: Text('Export ready copies ($ready)'),
                             icon: const Icon(CupertinoIcons.folder),
                           ),
@@ -303,7 +315,7 @@ class BatchScreen extends StatelessWidget {
                                 : failed > 0
                                 ? c.retryFailures
                                 : ready > 0
-                                ? () => c.exportSelectedBatch(onlyReady: true)
+                                ? exportReady
                                 : () => Navigator.pop(context),
                           ),
                           Footnote(

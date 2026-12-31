@@ -8,6 +8,7 @@ import '../components/controls.dart';
 import '../components/metadata_mark.dart';
 import '../editor_controller.dart';
 import 'batch_screen.dart';
+import 'save_screen.dart';
 
 class HomeHeader extends StatelessWidget {
   const HomeHeader({super.key, required this.onSettings});
@@ -205,6 +206,38 @@ class ImportHome extends StatelessWidget {
             label: const Text('Browse Files', style: TextStyle(fontSize: 16)),
           ),
         ),
+        if (controller.unconfirmedSaves.isNotEmpty ||
+            controller.receiptIssue) ...[
+          SizedBox(height: compact ? 12 : 22),
+          InsetGroup(
+            children: [
+              ActionRow(
+                key: const Key('checkSaveHome'),
+                icon: CupertinoIcons.exclamationmark_circle,
+                iconColor: colors.warning,
+                title: controller.receiptIssue
+                    ? 'Reload save history'
+                    : 'Check destination',
+                detail: controller.receiptIssue
+                    ? 'Save history is unavailable.'
+                    : 'A previous save was not confirmed.',
+                onTap: !canOpen
+                    ? null
+                    : controller.receiptIssue
+                    ? controller.refreshDeliveries
+                    : () {
+                        final pending = controller.unconfirmedSaves
+                            .map((r) => r.output)
+                            .toSet();
+                        final copies = controller.sessions
+                            .where((s) => pending.contains(s.processing?.id))
+                            .toList();
+                        SaveScreen.open(context, controller, copies);
+                      },
+              ),
+            ],
+          ),
+        ],
         if (controller.hasWorkToResume) ...[
           SizedBox(height: compact ? 14 : 30),
           InsetGroup(

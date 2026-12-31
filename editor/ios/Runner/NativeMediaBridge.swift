@@ -37,6 +37,8 @@ final class NativeMediaBridge: NSObject {
     private let channel: FlutterMethodChannel
     private let store: NativeSessionStore
     private let gate = NativeOperationGate()
+    private var currentDelivery: DeliveryRequest?
+    private var finishingDelivery: UUID?
     private var documentToRelease: (WorkspaceDocument, URL)?
     private var pendingResult: FlutterResult?
     private var task: Task<Void, Never>?
@@ -206,78 +208,39 @@ final class NativeMediaBridge: NSObject {
                     let session = try await self.store.process(sessionID: id, patch: patch)
                     return try await self.store.bridgeMap(session)
                 }
+            case WorkspaceWire.DeliveryHistory.method:
+                _ = try WorkspaceWire.DeliveryHistory(call.arguments)
+                try perform(result: result) { WorkspaceWire.reply(try await self.store.deliveryHistory()) }
+            case WorkspaceWire.ResolveDelivery.method:
+                let request = try WorkspaceWire.ResolveDelivery(call.arguments)
+                try perform(result: result) { WorkspaceWire.reply(try await self.store.resolveDelivery(request)) }
+            case WorkspaceWire.Deliver.method:
+                let request = try WorkspaceWire.Deliver(call.arguments)
+                guard let kind = DeliveryDestination(rawValue: request.kind), kind != .automatic,
+                      Set(request.selection.keys) == ["items"] else { throw NativeMediaError.invalidArgument }
+                let items = try Self.parseBatchItems(request.selection)
+                try deliver(kind, items: items) { outcome in
+                    if let reply = outcome as? [String: Any] { result(WorkspaceWire.reply(reply)) }
+                    else { result(outcome) }
+                }
             case "exportFiles":
-                let arguments = try Self.arguments(call.arguments)
-                let id = try Self.identifier(arguments, "sessionId")
-                let processingID = try Self.identifier(arguments, "processingId")
-                guard let raw = arguments["acknowledgeIncomplete"] as? NSNumber,
-                      CFGetTypeID(raw) == CFBooleanGetTypeID() else { throw NativeMediaError.invalidArgument }
-                let acknowledgement = raw.boolValue
-                let token = try start(result)
-                task = Task {
-                    do {
-                        let url = try await store.exportCopyURL(sessionID: id, processingID: processingID, acknowledgeIncomplete: acknowledgement)
-                        try Task.checkCancellation()
-                        guard gate.isCurrent(token), !gate.canceled else { throw NativeMediaError.canceled }
-                        try presentExport(urls: [url], token: token)
-                        task = nil
-                    } catch { finish(token, value: Self.flutterError(error)) }
-                }
+                try deliver(.files, items: Self.singleDelivery(call.arguments), result: result)
             case "exportFilesBatch":
-                let arguments = try Self.arguments(call.arguments)
-                let parsed = try Self.parseBatchItems(arguments)
-                let token = try start(result)
-                task = Task {
-                    do {
-                        var urls: [URL] = []
-                        for (id, output, acknowledgment) in parsed {
-                            try Task.checkCancellation()
-                            urls.append(try await store.exportCopyURL(sessionID: id, processingID: output, acknowledgeIncomplete: acknowledgment))
-                        }
-                        try Task.checkCancellation()
-                        guard gate.isCurrent(token), !gate.canceled else { throw NativeMediaError.canceled }
-                        try presentExport(urls: urls, token: token); task = nil
-                    } catch { finish(token, value: Self.flutterError(error)) }
-                }
+                try deliver(.files, items: Self.parseBatchItems(Self.arguments(call.arguments)), result: result)
             case "shareFiles":
-                let arguments = try Self.arguments(call.arguments)
-                let id = try Self.identifier(arguments, "sessionId")
-                let processingID = try Self.identifier(arguments, "processingId")
-                guard let raw = arguments["acknowledgeIncomplete"] as? NSNumber,
-                      CFGetTypeID(raw) == CFBooleanGetTypeID() else { throw NativeMediaError.invalidArgument }
-                let acknowledgement = raw.boolValue
-                let token = try start(result)
-                task = Task {
-                    do {
-                        let url = try await store.exportCopyURL(sessionID: id, processingID: processingID, acknowledgeIncomplete: acknowledgement)
-                        try Task.checkCancellation()
-                        guard gate.isCurrent(token), !gate.canceled else { throw NativeMediaError.canceled }
-                        try presentShare(urls: [url], token: token)
-                        task = nil
-                    } catch { finish(token, value: Self.flutterError(error)) }
-                }
+                try deliver(.share, items: Self.singleDelivery(call.arguments), result: result)
             case "shareFilesBatch":
-                let arguments = try Self.arguments(call.arguments)
-                let parsed = try Self.parseBatchItems(arguments)
-                let token = try start(result)
-                task = Task {
-                    do {
-                        var urls: [URL] = []
-                        for (id, output, acknowledgment) in parsed {
-                            try Task.checkCancellation()
-                            urls.append(try await store.exportCopyURL(sessionID: id, processingID: output, acknowledgeIncomplete: acknowledgment))
-                        }
-                        try Task.checkCancellation()
-                        guard gate.isCurrent(token), !gate.canceled else { throw NativeMediaError.canceled }
-                        try presentShare(urls: urls, token: token); task = nil
-                    } catch { finish(token, value: Self.flutterError(error)) }
-                }
+                try deliver(.share, items: Self.parseBatchItems(Self.arguments(call.arguments)), result: result)
             case "cancel":
                 gate.requestCancellation(); task?.cancel()
                 // Dismiss only a waiting picker. Once extraction/processing is
                 // underway, cancellation waits for its true native completion.
                 if task == nil, let picker = presentedPicker, let token = gate.token {
-                    picker.dismiss(animated: true) { self.finish(token, value: FlutterError(code: "canceled", message: "Operation canceled.", details: nil)) }
+                    // Dismissal alone does not tell us whether the provider wrote a copy.
+                    let error = currentDelivery == nil
+                        ? FlutterError(code: "canceled", message: "Operation canceled.", details: nil)
+                        : Self.flutterError(DeliveryFailure.uncertain)
+                    picker.dismiss(animated: true) { self.finish(token, value: error) }
                 }
                 result(nil)
             case "deleteSession":
@@ -347,8 +310,77 @@ final class NativeMediaBridge: NSObject {
         }
     }
 
+    private static func singleDelivery(_ raw: Any?) throws -> [DeliveryItem] {
+        let data = try arguments(raw)
+        return try parseBatchItems(["items": [data]])
+    }
+
+    private func deliver(_ kind: DeliveryDestination, items: [DeliveryItem],
+                         result: @escaping FlutterResult) throws {
+        let token = try start(result)
+        task = Task {
+            do {
+                if kind == .photos {
+                    try await PhotosResource.addPermission()
+                    try Task.checkCancellation()
+                }
+                let intent = try await store.prepareDelivery(kind, items: items)
+                currentDelivery = intent
+                try Task.checkCancellation()
+                guard gate.isCurrent(token), !gate.canceled else { throw NativeMediaError.canceled }
+                switch kind {
+                case .files, .archive:
+                    try presentExport(urls: intent.files, token: token)
+                    task = nil
+                case .share:
+                    try presentShare(urls: intent.files, token: token)
+                    task = nil
+                case .photos:
+                    guard ZlarpLicenseService.shared.allowsAccess else {
+                        throw NativeMediaError.unsupported("Activate your Zlarp license to export.")
+                    }
+                    try await PhotosResource.add(intent.files)
+                    // PhotoKit confirms one atomic change. A late UI cancellation
+                    // cannot undo a committed library addition.
+                    finish(token, value: ["completed": true])
+                case .automatic:
+                    throw NativeMediaError.invalidArgument
+                }
+            } catch {
+                finish(token, value: Self.flutterError(error))
+            }
+        }
+    }
+
     private func finish(_ token: UUID, value: Any?) {
+        guard gate.isCurrent(token), finishingDelivery == nil else { return }
+        guard let intent = currentDelivery else { releaseGate(token, value: value); return }
+        finishingDelivery = token
+        let outcome: DeliveryOutcome
+        if let error = value as? FlutterError {
+            if error.code == "canceled" { outcome = .canceled }
+            else if error.code == "save_uncertain" { outcome = .pending }
+            else { outcome = .failed }
+        } else if let done = (value as? [String: Any])?["completed"] as? Bool {
+            outcome = done ? (intent.kind == .share ? .handedOff : .saved) : .canceled
+        } else { outcome = .pending }
+        task = Task {
+            var response = value
+            do {
+                try await store.finishDelivery(intent, outcome: outcome)
+                if outcome == .pending { response = Self.flutterError(DeliveryFailure.uncertain) }
+            } catch {
+                response = Self.flutterError(DeliveryFailure.uncertain)
+            }
+            intent.releaseArchive()
+            releaseGate(token, value: response)
+        }
+    }
+
+    private func releaseGate(_ token: UUID, value: Any?) {
         guard gate.finish(token) else { return }
+        currentDelivery = nil
+        finishingDelivery = nil
         if let (document, file) = documentToRelease {
             document.release(file)
             documentToRelease = nil
@@ -481,9 +513,16 @@ final class NativeMediaBridge: NSObject {
         let controller = try presenter()
         let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
         let delegate = NativePickerDelegate(token: token)
-        delegate.onFiles = { [weak self] token, urls in
+        let expected = urls.count
+        delegate.onFiles = { [weak self] token, destinations in
             guard let self, self.gate.isCurrent(token) else { return }
-            self.finish(token, value: ["completed": !urls.isEmpty])
+            let confirmed = self.currentDelivery?.providerOutcome(count: destinations.count)
+                ?? (destinations.count == expected ? .saved : .pending)
+            if confirmed == .pending {
+                self.finish(token, value: Self.flutterError(DeliveryFailure.uncertain))
+            } else {
+                self.finish(token, value: ["completed": true])
+            }
         }
         delegate.onCancel = { [weak self] token in self?.finish(token, value: ["completed": false]) }
         picker.delegate = delegate; pickerDelegate = delegate; presentedPicker = picker
@@ -502,9 +541,15 @@ final class NativeMediaBridge: NSObject {
             popover.sourceRect = CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 0, height: 0)
             popover.permittedArrowDirections = []
         }
-        activity.completionWithItemsHandler = { [weak self] _, completed, _, _ in
-            guard let self, self.gate.isCurrent(token) else { return }
-            self.finish(token, value: ["completed": completed])
+        activity.completionWithItemsHandler = { [weak self] _, completed, _, error in
+            Task { @MainActor in
+                guard let self, self.gate.isCurrent(token) else { return }
+                guard error == nil else {
+                    self.finish(token, value: Self.flutterError(DeliveryFailure.destination))
+                    return
+                }
+                self.finish(token, value: ["completed": completed])
+            }
         }
         presentedPicker = activity
         controller.present(activity, animated: true)
@@ -571,11 +616,13 @@ final class NativeMediaBridge: NSObject {
         }
         let parsed = try items.map { item -> (id: UUID, output: UUID, acknowledged: Bool) in
             let id = try Self.identifier(item, "sessionId"), output = try Self.identifier(item, "processingId")
-            guard let raw = item["acknowledgeIncomplete"] as? NSNumber,
+            guard Set(item.keys) == ["sessionId", "processingId", "acknowledgeIncomplete"],
+                  let raw = item["acknowledgeIncomplete"] as? NSNumber,
                   CFGetTypeID(raw) == CFBooleanGetTypeID() else { throw NativeMediaError.invalidArgument }
             return (id, output, raw.boolValue)
         }
-        guard Set(parsed.map { $0.id }).count == parsed.count else { throw NativeMediaError.invalidArgument }
+        guard Set(parsed.map { $0.id }).count == parsed.count,
+              Set(parsed.map { $0.output }).count == parsed.count else { throw NativeMediaError.invalidArgument }
         return parsed
     }
 
@@ -713,6 +760,11 @@ final class NativeMediaBridge: NSObject {
         let code: String, message: String
         if error is CancellationError { return FlutterError(code: "canceled", message: "Operation canceled.", details: nil) }
         switch error {
+        case DeliveryFailure.addAccess: code = "photo_add_access"; message = "Allow adding to Photos in Settings, or export to Files."
+        case DeliveryFailure.photos: code = "photo_save"; message = "Photos could not add the selected copies. Check storage and access or use Files."
+        case DeliveryFailure.destination: code = "handoff"; message = "Sharing could not finish. Try another destination."
+        case DeliveryFailure.uncertain, DeliveryFailure.previous: code = "save_uncertain"; message = "Check the destination before saving again."
+        case DeliveryFailure.limit: code = "zip_limit"; message = "This ZIP needs to be under 4 GB. Choose fewer copies or export files separately."
         case NativeMediaError.busy: code = "busy"; message = "Wait for the current native operation to finish."
         case NativeMediaError.canceled: code = "canceled"; message = "Operation canceled."
         case NativeMediaError.permission: code = "permission"; message = "Allow Photos access to retrieve the selected original resource."
@@ -810,6 +862,7 @@ final class NativeMediaBridge: NSObject {
 
     private static func safeUnsupportedMessage(_ detail: String) -> String {
         // Match known causes without returning interpolated file content.
+        if detail.contains("Free up space") { return "Free up space on this iPhone and try again." }
         if detail.contains("incomplete integrity") { return "Review and acknowledge the incomplete integrity checks before export." }
         if detail.contains("Live Photos") { return "Choose a still image with Live turned off; Live Photos are unsupported." }
         if detail.contains("time zone") { return "Video dates require an explicit time zone. Check the date and time settings." }

@@ -51,6 +51,24 @@ class WorkspaceWire {
   Future<Map<String, Object?>> storageSnapshot() =>
       _request('storageSnapshot', {});
 
+  Future<Map<String, Object?>> deliver({
+    required String kind,
+    required Map<String, Object?> selection,
+  }) => _request('deliver', {'kind': kind, 'selection': selection});
+
+  Future<Map<String, Object?>> deliveryHistory() =>
+      _request('deliveryHistory', {});
+
+  Future<Map<String, Object?>> resolveDelivery({
+    required String processingId,
+    required String kind,
+    required String decision,
+  }) => _request('resolveDelivery', {
+    'processingId': processingId,
+    'kind': kind,
+    'decision': decision,
+  });
+
   Future<Map<String, Object?>> clearTemporary() =>
       _request('clearTemporary', {});
 

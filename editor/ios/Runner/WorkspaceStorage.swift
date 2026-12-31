@@ -31,7 +31,7 @@ extension NativeSessionStore {
         var preview: Int64 = 0
         var sources: Int64 = 0
         var history: Int64 = 0
-        var staging: Int64 = 0
+        var staging = try archiveStaging(clean: false)
         for item in sessions {
             let dir = root.appendingPathComponent(item.id.uuidString, isDirectory: true)
             sources += try size(dir.appendingPathComponent(item.sourceName))
@@ -60,6 +60,7 @@ extension NativeSessionStore {
         guard activePlan == nil else { throw NativeMediaError.busy }
         try recoverOrphans()
         try removeExports()
+        _ = try archiveStaging(clean: true)
         for item in sessions where item.previewName != nil { try removePreview(item.id) }
         return try storageSnapshot()
     }

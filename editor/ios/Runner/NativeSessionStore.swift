@@ -769,6 +769,7 @@ actor NativeSessionStore {
         try persist([])
         for id in identifiers { try removeDirectory(id); try removePreview(id) }
         try removeExports()
+        _ = try archiveStaging(clean: true)
     }
 
     func load() throws {
@@ -839,6 +840,17 @@ actor NativeSessionStore {
             let rows = try WorkspaceMigration.entries(replacement)
             try ledger.transaction {
                 try ledger.replace(.manifests, rows)
+                let retained = Set(replacement.flatMap { $0.history + ($0.processing.map { [$0] } ?? []) }.map(\.id))
+                for removed in sessions.flatMap({ $0.history + ($0.processing.map { [$0] } ?? []) }) where !retained.contains(removed.id) {
+                    for kind in DeliveryDestination.allCases {
+                        try ledger.remove(.deliveries, "\(removed.id.uuidString)-\(kind.rawValue)")
+                    }
+                    if let plan = removed.planID {
+                        for bucket in [WorkspaceLedger.Bucket.plans, .attempts, .prepared] {
+                            try ledger.remove(bucket, plan.uuidString)
+                        }
+                    }
+                }
                 if let plan = activePlan,
                    let receipt = replacement.compactMap(\.processing).first(where: { $0.planID == plan }) {
                     try ledger.set(.prepared, plan.uuidString, WorkspaceLedger.encode([

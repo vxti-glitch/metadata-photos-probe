@@ -8,6 +8,7 @@ import 'camera_profiles.dart';
 import 'camera/library.dart';
 import 'metadata_patch.dart';
 import 'workspace/recovery.dart';
+import 'workspace/delivery.dart';
 import 'workspace/places.dart';
 import 'workspace/presets.dart';
 import 'workspace/documents.dart';
@@ -19,6 +20,7 @@ import 'media_bridge.dart';
 import 'media_models.dart';
 
 part 'workspace/preset_actions.dart';
+part 'workspace/delivery_actions.dart';
 
 enum EditorOperation {
   loading,
@@ -35,6 +37,8 @@ enum EditorOperation {
 class EditorController extends ChangeNotifier {
   EditorController(this.bridge);
   final MediaBridge bridge;
+  List<SaveReceipt> receipts = const [];
+  bool receiptIssue = false;
   List<SavedPreset> presets = [];
   Set<String> disabledWorkflows = {};
   SavedPreset? pendingPreset;
@@ -327,7 +331,11 @@ class EditorController extends ChangeNotifier {
   static String classifyFailureCode(Object failure, String message) {
     if (failure is PlatformException) {
       return switch (failure.code) {
-        'permission' => 'ERR_PHOTOS_ACCESS',
+        'permission' || 'photo_add_access' => 'ERR_PHOTOS_ACCESS',
+        'handoff' ||
+        'save_uncertain' ||
+        'photo_save' ||
+        'zip_limit' => 'ERR_EXPORT_UNREADY',
         'storage' => 'ERR_STORAGE_FULL',
         'unsupported' || 'malformed' => 'ERR_UNSUPPORTED_MEDIA',
         'readback' || 'integrity' => 'ERR_MEDIA_INTEGRITY',
@@ -601,11 +609,21 @@ class EditorController extends ChangeNotifier {
             }
           }
         }
-        operation = null;
-        cancellationRequested = false;
-        _emit();
-        _flushDeferredErrorHistoryPersistence();
-        _flushDeferredAppearancePersistence();
+        if (ready &&
+            {
+              EditorOperation.exporting,
+              EditorOperation.processing,
+              EditorOperation.deleting,
+            }.contains(next)) {
+          await _readDeliveries();
+        }
+        if (!_disposed) {
+          operation = null;
+          cancellationRequested = false;
+          _emit();
+          _flushDeferredErrorHistoryPersistence();
+          _flushDeferredAppearancePersistence();
+        }
       }
     }
   }
@@ -769,6 +787,7 @@ class EditorController extends ChangeNotifier {
     isBatchMode = false;
     _normalizeBatchState();
     await _verifyRecoveredRows(generation);
+    await _readDeliveries();
     if (!_current(generation)) return;
     _stateRestored = true;
   }, needsReady: false);
@@ -1381,96 +1400,12 @@ class EditorController extends ChangeNotifier {
   Future<void> exportSelectedBatch({
     bool acknowledgeIncomplete = false,
     bool onlyReady = false,
-  }) => _run(EditorOperation.exporting, (_) async {
-    if (_reconcileCompletedQueueRows()) await _persist();
-    final completedIds = queue
-        .where((q) => q.status == 'completed')
-        .map((q) => q.sessionId)
-        .toSet();
-    final chosen = onlyReady
-        ? sessions.where((s) => completedIds.contains(s.id)).toList()
-        : sessions.where((s) => batchSelection.contains(s.id)).toList();
-    final readyTargets = chosen
-        .where(
-          (s) =>
-              s.processing != null &&
-              !s.processing!.integrity.hasMismatch &&
-              (!s.processing!.integrity.needsAcknowledgment ||
-                  acknowledgeIncomplete),
-        )
-        .toList();
-    if (readyTargets.isEmpty) {
-      throw const FormatException(
-        'No processed copies are ready for export. Process files first.',
-      );
-    }
-    if (!onlyReady && readyTargets.length < chosen.length) {
-      throw const FormatException(
-        'Selected files contain unprocessed copies. Process them before exporting.',
-      );
-    }
-    final targets = onlyReady ? readyTargets : chosen;
-    final completed = await bridge.exportBatch(
-      targets
-          .map(
-            (s) => <String, Object?>{
-              'sessionId': s.id,
-              'processingId': s.processing!.id,
-              'acknowledgeIncomplete': acknowledgeIncomplete,
-            },
-          )
-          .toList(),
-    );
-    notice = completed
-        ? 'Copies saved to Files. Upload in Safari to finish.'
-        : 'Export canceled.';
-  }, reconcileOnFailure: true);
-
+  }) => _deliverReady(Destination.files, acknowledgeIncomplete, onlyReady);
   Future<void> shareSelectedBatch({
     bool acknowledgeIncomplete = false,
     bool onlyReady = false,
-  }) => _run(EditorOperation.exporting, (_) async {
-    if (_reconcileCompletedQueueRows()) await _persist();
-    final completedIds = queue
-        .where((q) => q.status == 'completed')
-        .map((q) => q.sessionId)
-        .toSet();
-    final chosen = onlyReady
-        ? sessions.where((s) => completedIds.contains(s.id)).toList()
-        : sessions.where((s) => batchSelection.contains(s.id)).toList();
-    final readyTargets = chosen
-        .where(
-          (s) =>
-              s.processing != null &&
-              !s.processing!.integrity.hasMismatch &&
-              (!s.processing!.integrity.needsAcknowledgment ||
-                  acknowledgeIncomplete),
-        )
-        .toList();
-    if (readyTargets.isEmpty) {
-      throw const FormatException(
-        'No processed copies are ready to share. Process files first.',
-      );
-    }
-    if (!onlyReady && readyTargets.length < chosen.length) {
-      throw const FormatException(
-        'Selected files contain unprocessed copies. Process them before sharing.',
-      );
-    }
-    final targets = onlyReady ? readyTargets : chosen;
-    final completed = await bridge.shareBatch(
-      targets
-          .map(
-            (s) => <String, Object?>{
-              'sessionId': s.id,
-              'processingId': s.processing!.id,
-              'acknowledgeIncomplete': acknowledgeIncomplete,
-            },
-          )
-          .toList(),
-    );
-    notice = completed ? 'Batch shared.' : 'Share canceled.';
-  }, reconcileOnFailure: true);
+  }) => _deliverReady(Destination.share, acknowledgeIncomplete, onlyReady);
+
   Future<void> process(CameraPatch patch) async {
     final source = selected;
     if (busy || !ready || source == null) return;
@@ -1509,38 +1444,16 @@ class EditorController extends ChangeNotifier {
 
   Future<void> exportFiles() async {
     if (!canExport) return;
-    final source = selected!;
-    final processing = source.processing!;
-    final acknowledged = acknowledgedProcessingId == processing.id;
-    await _run(EditorOperation.exporting, (generation) async {
-      final completed = await bridge.exportFiles(
-        source.id,
-        processing.id,
-        acknowledged,
-      );
-      if (!_current(generation)) return;
-      notice = completed
-          ? 'Copy saved to Files. Upload it in Safari to finish the Photos workflow.'
-          : 'Export canceled. Your processed copy is still available here.';
-    }, reconcileOnFailure: true);
+    await deliverCopies(Destination.files, [
+      selected!,
+    ], acknowledgedIds: acknowledged ? {selected!.processing!.id} : {});
   }
 
   Future<void> shareFiles() async {
     if (!canExport) return;
-    final source = selected!;
-    final processing = source.processing!;
-    final acknowledged = acknowledgedProcessingId == processing.id;
-    await _run(EditorOperation.exporting, (generation) async {
-      final completed = await bridge.shareFiles(
-        source.id,
-        processing.id,
-        acknowledged,
-      );
-      if (!_current(generation)) return;
-      notice = completed
-          ? 'Share sheet completed.'
-          : 'Share canceled. Your processed copy is still available here.';
-    }, reconcileOnFailure: true);
+    await deliverCopies(Destination.share, [
+      selected!,
+    ], acknowledgedIds: acknowledged ? {selected!.processing!.id} : {});
   }
 
   Future<void> cancel() async {

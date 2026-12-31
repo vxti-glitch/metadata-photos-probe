@@ -37,6 +37,7 @@ class EditorPackagingTests(unittest.TestCase):
             "CFBundleDisplayName": package.DISPLAY_NAME, "CFBundleName": package.BUNDLE_NAME,
             "DTPlatformName": "iphoneos",
             "NSPhotoLibraryUsageDescription": "Test description",
+            "NSPhotoLibraryAddUsageDescription": "Save a copy",
             "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
         }
         self.write_info()
@@ -154,6 +155,12 @@ class EditorPackagingTests(unittest.TestCase):
         del self.info["NSPhotoLibraryUsageDescription"]
         self.write_info()
         with self.assertRaisesRegex(ValueError, "Photos"):
+            self.inspect()
+
+    def test_missing_save_to_photos_reason_rejected(self):
+        del self.info["NSPhotoLibraryAddUsageDescription"]
+        self.write_info()
+        with self.assertRaisesRegex(ValueError, "Photos add"):
             self.inspect()
 
     def test_old_branding_rejected_even_when_identifier_and_version_match(self):

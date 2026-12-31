@@ -8,6 +8,7 @@ import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
 import 'workspace/workspace_wire.dart';
 import 'workspace/storage.dart';
+import 'workspace/delivery.dart';
 
 abstract interface class MediaBridge {
   Future<MediaCapabilities> capabilities();
@@ -57,12 +58,47 @@ class NativeMediaBridge
         JobExecutor,
         DocumentExchange,
         DocumentSharing,
+        DeliveryService,
         NamedCopies,
         WorkspaceStorage {
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
   final MethodChannel _channel;
   late final _workspace = WorkspaceWire(_channel);
+
+  @override
+  Future<List<SaveReceipt>> deliveryHistory() async =>
+      SaveReceipt.list(await _workspace.deliveryHistory());
+
+  @override
+  Future<List<SaveReceipt>> checkDestination(
+    SaveReceipt receipt,
+    bool found,
+  ) async => SaveReceipt.list(
+    await _workspace.resolveDelivery(
+      processingId: receipt.output,
+      kind: receipt.destination.name,
+      decision: found ? 'seen' : 'missing',
+    ),
+  );
+
+  @override
+  Future<bool> deliver(
+    Destination destination,
+    List<Map<String, Object?>> targets,
+  ) async {
+    final value = await _workspace.deliver(
+      kind: destination.name,
+      selection: {'items': targets},
+    );
+    final done = value['completed'];
+    if (done is! bool) {
+      throw const FormatException(
+        'Check your destination before saving again.',
+      );
+    }
+    return done;
+  }
 
   @override
   Future<StorageSnapshot> storageSnapshot() async =>

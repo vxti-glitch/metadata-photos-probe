@@ -8,6 +8,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'components/controls.dart';
 import 'workspace/selection_card.dart';
 import 'workspace/documents.dart';
+import 'workspace/save_screen.dart';
 import 'workspace/filenames.dart';
 import 'workspace/naming_screen.dart';
 import 'workspace/generation.dart';
@@ -2076,6 +2077,11 @@ class _MetadataFormState extends State<MetadataForm>
                   : 'Copy created',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
+            SaveOptions(
+              controller: controller,
+              items: [current],
+              acknowledged: controller.acknowledged ? {output.id} : {},
+            ),
             _buildProcessingResults(context, output),
           ],
         );
@@ -2099,6 +2105,13 @@ class _MetadataFormState extends State<MetadataForm>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text('Batch results', style: Theme.of(context).textTheme.headlineSmall),
+        SaveOptions(
+          controller: controller,
+          items: withOutput,
+          acknowledged: _acknowledgeBatchExport
+              ? withOutput.map((s) => s.processing!.id).toSet()
+              : {},
+        ),
         const SizedBox(height: 4),
         Text(
           '${withOutput.length} ${_viewingExistingCopy ? 'saved copies available' : 'new copies created'} · ${_attemptedBatchIds.length - withOutput.length} attempted files need attention',

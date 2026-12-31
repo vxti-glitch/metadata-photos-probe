@@ -96,6 +96,37 @@ enum WorkspaceWire {
         }
     }
 
+    struct Deliver {
+        static let method = "workspace.deliver"
+        let kind: String
+        let selection: [String: Any]
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["kind", "selection"])
+            kind = try WorkspaceWire.text(data["kind"])
+            selection = try WorkspaceWire.parameters(data["selection"])
+        }
+    }
+
+    struct DeliveryHistory {
+        static let method = "workspace.deliveryHistory"
+        init(_ raw: Any?) throws {
+            _ = try WorkspaceWire.arguments(raw, keys: [])
+        }
+    }
+
+    struct ResolveDelivery {
+        static let method = "workspace.resolveDelivery"
+        let processingId: UUID
+        let kind: String
+        let decision: String
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["processingId", "kind", "decision"])
+            processingId = try WorkspaceWire.uuid(data["processingId"])
+            kind = try WorkspaceWire.text(data["kind"])
+            decision = try WorkspaceWire.text(data["decision"])
+        }
+    }
+
     struct ClearTemporary {
         static let method = "workspace.clearTemporary"
         init(_ raw: Any?) throws {

@@ -154,6 +154,18 @@ class FakeMediaBridge implements MediaBridge {
   int cancels = 0;
   int opens = 0;
   String nextProcessingId = outputId;
+  int _resultSequence = 256;
+  String _outputFor(String sessionId) {
+    var proposed = nextProcessingId;
+    while (sessions.any(
+      (s) => s.id != sessionId && s.processing?.id == proposed,
+    )) {
+      proposed =
+          '00000000-0000-4000-8000-${(_resultSequence++).toRadixString(16).padLeft(12, "0")}';
+    }
+    return proposed;
+  }
+
   String? exportedProcessingId;
   bool? exportedAcknowledgment;
   CameraPatch? receivedPatch;
@@ -298,7 +310,7 @@ class FakeMediaBridge implements MediaBridge {
       inspection: source.inspection,
       notes: [],
       processing: Processing(
-        id: nextProcessingId,
+        id: _outputFor(source.id),
         createdAt: DateTime.utc(2026),
         patch: const CameraPatch(make: '', model: ''),
         metadataPatch: patch,

@@ -1,5 +1,6 @@
 // Swift 5 · WorkspaceTests.swift · iOS 17 · real journal, file and engine boundaries
 import XCTest
+import Photos
 import UIKit
 import ProbeCore
 @testable import Runner
@@ -129,6 +130,102 @@ final class WorkspaceTests: XCTestCase {
         } catch NativeMediaError.notFound { }
         let available = try await store.exportURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: true)
         XCTAssertEqual(try Data(contentsOf: available), approved)
+    }
+
+    private func deliveryItem(_ store: NativeSessionStore) async throws -> DeliveryItem {
+        let source = try await store.importFile(image)
+        let patch = MetadataPatch(values: ["make":.string("Apple")], removals: [])
+        let output = try await store.processMetadata(sessionID: source.id, patch: patch)
+        return (source.id, try XCTUnwrap(output.processing?.id), true)
+    }
+
+    private func deliveryRows(_ store: NativeSessionStore) async throws -> [[String: String]] {
+        let history = try await store.deliveryHistory()
+        return try XCTUnwrap(history["items"] as? [[String: String]])
+    }
+
+    func testInterruptedDeliveryRequiresCheckingBeforeRetryAndOldCallbackCannotReplaceNewReceipt() async throws {
+        let store = workspace()
+        let item = try await deliveryItem(store)
+        let first = try await store.prepareDelivery(.files, items: [item])
+        XCTAssertEqual(first.providerOutcome(count: 0), .pending)
+        XCTAssertEqual(first.providerOutcome(count: 1), .saved)
+        let other = workspace()
+        let pending = try await deliveryRows(other)
+        XCTAssertEqual(pending.first?["state"],"pending")
+        XCTAssertNil(pending.first?["attempt"])
+        XCTAssertNil(pending.first?["path"])
+        do {
+            _ = try await other.prepareDelivery(.files, items: [item])
+            XCTFail("Repeated an unconfirmed Files handoff")
+        } catch DeliveryFailure.previous { }
+        let resolve = try WorkspaceWire.ResolveDelivery(["version":2, "processingId":item.output.uuidString,
+                                                         "kind":"files", "decision":"missing"])
+        _ = try await other.resolveDelivery(resolve)
+        let newer = try await other.prepareDelivery(.files, items: [item])
+        do {
+            try await other.finishDelivery(first, outcome: .saved)
+            XCTFail("Late callback replaced the latest handoff")
+        } catch NativeMediaError.invalidArgument { }
+        try await other.finishDelivery(newer, outcome: .saved)
+        let again = try await other.prepareDelivery(.files, items: [item])
+        try await other.finishDelivery(again, outcome: .canceled)
+        let rows = try await deliveryRows(other)
+        XCTAssertEqual(rows.first?["state"], "canceled")
+        XCTAssertEqual(rows.first?["earlier"], "saved")
+        try await other.delete(item.id)
+        let empty = try await deliveryRows(other)
+        XCTAssertTrue(empty.isEmpty)
+    }
+
+    func testArchiveRequiresEveryMemberAndCleansOnlyStaging() async throws {
+        let store = workspace()
+        let a = try await deliveryItem(store)
+        let b = try await deliveryItem(store)
+        do {
+            _ = try await store.prepareDelivery(.archive, items: [a, (b.id,b.output,false)])
+            XCTFail("Missing acknowledgment")
+        } catch NativeMediaError.unsupported { }
+        let untouched = try await deliveryRows(store)
+        XCTAssertTrue(untouched.isEmpty)
+        let request = try await store.prepareDelivery(.archive, items: [a,b])
+        XCTAssertEqual(request.files.count,1)
+        XCTAssertEqual(request.providerOutcome(count:1),.saved)
+        let url = try XCTUnwrap(request.files.first)
+        XCTAssertEqual(url.pathExtension,"zip")
+        XCTAssertTrue(FileManager.default.fileExists(atPath:url.path))
+        let before = try await store.storageSnapshot()
+        XCTAssertGreaterThan(try XCTUnwrap(before["temporary"] as? Int64),0)
+        try await store.finishDelivery(request, outcome:.canceled)
+        let statuses = try await deliveryRows(store)
+        XCTAssertEqual(statuses.map { $0["state"] },["canceled","canceled"])
+        _ = try await store.clearTemporary()
+        XCTAssertFalse(FileManager.default.fileExists(atPath:url.path))
+        _ = try await store.exportURL(sessionID:a.id,processingID:a.output,acknowledgeIncomplete:true)
+        _ = try await store.exportURL(sessionID:b.id,processingID:b.output,acknowledgeIncomplete:true)
+    }
+
+    func testPhotoResourcePreservesSourceAndShareOnlyReportsHandoff() async throws {
+        let store = workspace()
+        let item = try await deliveryItem(store)
+        let save = try await store.prepareDelivery(.photos, items: [item])
+        let file = try XCTUnwrap(save.files.first)
+        let resource = try PhotosResource(file)
+        XCTAssertFalse(resource.video)
+        XCTAssertFalse(resource.options().shouldMoveFile)
+        XCTAssertEqual(resource.options().originalFilename,file.lastPathComponent)
+        // Do not request any real permission or add to the simulator library.
+        try await store.finishDelivery(save, outcome:.failed)
+        let share = try await store.prepareDelivery(.share,items:[item])
+        do {
+            try await store.finishDelivery(share, outcome:.saved)
+            XCTFail("A handoff is not proof of saving")
+        } catch NativeMediaError.invalidArgument { }
+        try await store.finishDelivery(share, outcome:.handedOff)
+        let states = try await deliveryRows(store)
+        XCTAssertEqual(states.first(where: { $0["kind"] == "share" })?["state"], "handedOff")
+        XCTAssertEqual(states.first(where: { $0["kind"] == "photos" })?["state"], "failed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath:file.path))
     }
 
     func testReportsUseTheSelectedSourceWithoutEmbeddingPathOrBinaryData() async throws {

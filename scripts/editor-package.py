@@ -219,6 +219,8 @@ def inspect_app(app):
         raise ValueError("Archive does not declare the iOS device platform.")
     if not info.get("NSPhotoLibraryUsageDescription"):
         raise ValueError("Archive is missing the Photos read permission explanation.")
+    if not info.get("NSPhotoLibraryAddUsageDescription"):
+        raise ValueError("Archive is missing the Photos add permission explanation.")
     if not info.get("UIApplicationSceneManifest"):
         raise ValueError("Flutter UIScene configuration is missing.")
     if list(app.rglob("embedded.mobileprovision")):
