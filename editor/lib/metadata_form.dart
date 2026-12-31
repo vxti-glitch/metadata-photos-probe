@@ -9,6 +9,7 @@ import 'components/controls.dart';
 import 'workspace/selection_card.dart';
 import 'workspace/documents.dart';
 import 'workspace/save_screen.dart';
+import 'workspace/delivery.dart';
 import 'workspace/filenames.dart';
 import 'workspace/naming_screen.dart';
 import 'workspace/generation.dart';
@@ -104,6 +105,11 @@ class _MetadataFormState extends State<MetadataForm>
   String? _presetId, _appliedSignature;
   DraftStatus? _lastStatus;
   bool _named = false;
+  bool _locationReview = false;
+  String? _defaultIssue;
+  static const _keptLocation =
+      'Location could not be removed automatically. These copies may still include a location. Check before sharing.';
+  String? _nameFailure;
   void _publishStatus() {
     if (widget.onDraftStatus == null) return;
     final current = (
@@ -153,7 +159,15 @@ class _MetadataFormState extends State<MetadataForm>
   @override
   void initState() {
     super.initState();
-    settings = const RandomizationSettings();
+    final defaults = widget.controller.preferences;
+    settings =
+        (defaults.useLastRanges
+            ? widget.controller.lastGeneration?.withoutLocation()
+            : null) ??
+        const RandomizationSettings();
+    settings = settings.withAutomaticDates(defaults.randomDates);
+    _nameOptions = defaults.names;
+    _showChangesOnly = !defaults.showUnchanged;
     _preparingDraft = widget.fillAvailableSpace;
     if (widget.fillAvailableSpace &&
         !widget.batch &&
@@ -272,8 +286,35 @@ class _MetadataFormState extends State<MetadataForm>
           notify: false,
         );
       }
-      _preparingDraft = false;
     });
+    final c = widget.controller;
+    final automatic = c.defaultPreset;
+    if (_stage == _FormStage.edit &&
+        c.pendingPreset == null &&
+        c.pendingWorkflow == null) {
+      if (automatic != null) {
+        await _loadPreset(automatic, knownProfiles: profiles);
+        if (mounted && _presetId != automatic.id) {
+          _defaultIssue = 'Your default preset couldn’t be applied. Review the proposed changes before continuing.';
+          formError = null;
+        }
+      }
+      if (!mounted) return;
+      if (c.preferences.removeLocation) {
+        if (_hasCompetingMetadata ||
+            _hasTimedMetadata ||
+            !supported.containsAll({'latitude', 'longitude'})) {
+          _locationReview = true;
+        } else {
+          for (final key in linkedLocationFields.where(supported.contains)) {
+            modes[key] = 'remove';
+            explicitOverrides.add(key);
+          }
+        }
+      }
+    }
+    if (!mounted) return;
+    setState(() => _preparingDraft = false);
     if (_stage == _FormStage.edit) await _primeOutputNames();
   }
 
@@ -305,6 +346,7 @@ class _MetadataFormState extends State<MetadataForm>
       _reviewedNames = Map.unmodifiable(result.names);
       _nameOptions = result.options;
       _named = true;
+      _nameFailure = null;
       _reviewedPatches = null;
       _reviewedDraftSignature = null;
       formError = null;
@@ -319,10 +361,32 @@ class _MetadataFormState extends State<MetadataForm>
     }
     final ids = _sources.map((s) => s.id).toList();
     if (ids.isEmpty) return;
+    Map<String, String>? stems;
+    final options = _nameOptions;
+    if (options.style != NamingStyle.camera ||
+        options.prefix.isNotEmpty ||
+        options.suffix.isNotEmpty) {
+      try {
+        stems = options.plan(_sources, random, DateTime.now());
+      } on FormatException catch (e) {
+        setState(() {
+          _nameFailure = e.message;
+          formError = e.message;
+        });
+        return;
+      }
+    }
     final names = await widget.controller.reserveOutputNames(
       ids,
       background: true,
+      stems: stems,
     );
+    if (mounted && stems != null && names.isEmpty) {
+      setState(
+        () => _nameFailure =
+            'Choose a different filename pattern before processing.',
+      );
+    }
     if (!mounted || names.isEmpty) return;
     setState(() => _reviewedNames = Map.unmodifiable(names));
   }
@@ -1153,7 +1217,11 @@ class _MetadataFormState extends State<MetadataForm>
       }
       final edits = _reviewedPatches!;
       // Only proceed without a second tap if every input is eligible.
-      if (edits.values.any((e) => e.values.isEmpty && e.removals.isEmpty) ||
+      if (widget.controller.preferences.reviewFirst ||
+          _locationReview ||
+          _defaultIssue != null ||
+          _presetId != null ||
+          edits.values.any((e) => e.values.isEmpty && e.removals.isEmpty) ||
           _hasCompetingMetadata ||
           _hasTimedMetadata ||
           _space.low(_capacity) ||
@@ -1180,6 +1248,7 @@ class _MetadataFormState extends State<MetadataForm>
     }
     setState(() => _updatingReview = true);
     try {
+      if (_nameFailure != null) throw FormatException(_nameFailure!);
       final pendingSignature = _draftSignature();
       if (_reviewedPatches != null &&
           _reviewedDraftSignature == _draftSignature()) {
@@ -1650,7 +1719,8 @@ class _MetadataFormState extends State<MetadataForm>
               style: TextStyle(color: AppTheme.of(context).error, fontSize: 13),
             ),
           ],
-          if (hasWarning) _integritySummary(output.integrity, output.id),
+          if (hasWarning || controller.preferences.expandChecks)
+            _integritySummary(output.integrity, output.id),
           if (needsAck) ...[
             const SizedBox(height: 12),
             Material(
@@ -1825,7 +1895,9 @@ class _MetadataFormState extends State<MetadataForm>
                 ),
                 MainAction(
                   key: const Key('processCopy'),
-                  label: widget.batch
+                  label: c.preferences.reviewFirst
+                      ? 'Review & process'
+                      : widget.batch
                       ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
                       : 'Process copy',
                   icon: CupertinoIcons.check_mark,
@@ -1877,6 +1949,26 @@ class _MetadataFormState extends State<MetadataForm>
   }
 
   List<Widget> _resultFooterActions() {
+    final c = widget.controller;
+    final preferred = c.bridge is DeliveryService
+        ? c.preferences.destination
+        : Destination.files;
+    final showOptions =
+        c.bridge is DeliveryService &&
+        (preferred != Destination.files || c.preferences.confirmSave);
+    Future<void> openSave(List<MediaSession> copies, Destination destination) =>
+        SaveScreen.open(
+          context,
+          c,
+          copies,
+          start: destination,
+          accepted: {
+            for (final item in copies)
+              if ((widget.batch ? _acknowledgeBatchExport : c.acknowledged) &&
+                  item.processing != null)
+                item.processing!.id,
+          },
+        );
     if (!widget.batch) {
       final current =
           widget.controller.sessions
@@ -1891,9 +1983,15 @@ class _MetadataFormState extends State<MetadataForm>
       return [
         FilledButton.icon(
           key: const Key('exportFiles'),
-          onPressed: canExport ? widget.controller.exportFiles : null,
-          icon: const Icon(Icons.folder_shared_outlined),
-          label: const Text('Export to Files'),
+          onPressed: !canExport
+              ? null
+              : showOptions
+              ? () => openSave([current], preferred)
+              : c.exportFiles,
+          icon: Icon(
+            showOptions ? preferred.symbol : Icons.folder_shared_outlined,
+          ),
+          label: Text(preferred.verb),
         ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -1903,9 +2001,26 @@ class _MetadataFormState extends State<MetadataForm>
           children: [
             TextButton.icon(
               key: const Key('shareFiles'),
-              onPressed: canExport ? widget.controller.shareFiles : null,
-              icon: const Icon(Icons.ios_share_outlined),
-              label: const Text('Share copy'),
+              onPressed: !canExport
+                  ? null
+                  : showOptions
+                  ? () => openSave(
+                      [current],
+                      preferred == Destination.share
+                          ? Destination.files
+                          : Destination.share,
+                    )
+                  : c.shareFiles,
+              icon: Icon(
+                preferred == Destination.share
+                    ? Icons.folder_open
+                    : Icons.ios_share_outlined,
+              ),
+              label: Text(
+                preferred == Destination.share
+                    ? 'Export to Files'
+                    : 'Share copy',
+              ),
             ),
             TextButton(
               key: const Key('primaryresultAction'),
@@ -1930,13 +2045,17 @@ class _MetadataFormState extends State<MetadataForm>
       FilledButton.icon(
         key: const Key('exportReadyBatchCopies'),
         onPressed: canExport
-            ? () => widget.controller.exportSelectedBatch(
-                acknowledgeIncomplete: _acknowledgeBatchExport,
-                onlyReady: true,
-              )
+            ? showOptions
+                  ? () => openSave(outputs, preferred)
+                  : () => widget.controller.exportSelectedBatch(
+                      acknowledgeIncomplete: _acknowledgeBatchExport,
+                      onlyReady: true,
+                    )
             : null,
-        icon: const Icon(Icons.folder_shared_outlined),
-        label: const Text('Export processed copies'),
+        icon: Icon(
+          showOptions ? preferred.symbol : Icons.folder_shared_outlined,
+        ),
+        label: Text(showOptions ? preferred.verb : 'Export processed copies'),
       ),
       Wrap(
         alignment: WrapAlignment.spaceBetween,
@@ -1947,13 +2066,28 @@ class _MetadataFormState extends State<MetadataForm>
           TextButton.icon(
             key: const Key('shareReadyBatchCopies'),
             onPressed: canExport
-                ? () => widget.controller.shareSelectedBatch(
-                    acknowledgeIncomplete: _acknowledgeBatchExport,
-                    onlyReady: true,
-                  )
+                ? showOptions
+                      ? () => openSave(
+                          outputs,
+                          preferred == Destination.share
+                              ? Destination.files
+                              : Destination.share,
+                        )
+                      : () => widget.controller.shareSelectedBatch(
+                          acknowledgeIncomplete: _acknowledgeBatchExport,
+                          onlyReady: true,
+                        )
                 : null,
-            icon: const Icon(Icons.ios_share_outlined),
-            label: const Text('Share copies'),
+            icon: Icon(
+              preferred == Destination.share
+                  ? Icons.folder_open
+                  : Icons.ios_share_outlined,
+            ),
+            label: Text(
+              preferred == Destination.share
+                  ? 'Export to Files'
+                  : 'Share copies',
+            ),
           ),
           TextButton(
             key: const Key('primaryresultAction'),
@@ -2019,6 +2153,7 @@ class _MetadataFormState extends State<MetadataForm>
   Widget _integritySummary(IntegrityReport report, String outputId) =>
       ExpansionTile(
         key: ValueKey('batchIntegrityDetails-$outputId'),
+        initiallyExpanded: widget.controller.preferences.expandChecks,
         title: const Text('Details', style: TextStyle(fontSize: 13)),
         tilePadding: const EdgeInsets.symmetric(horizontal: 16),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -2302,13 +2437,19 @@ class _MetadataFormState extends State<MetadataForm>
     final location = _hasTimedMetadata
         ? 'Continuous location track'
         : modes['latitude'] == 'set' && modes['longitude'] == 'set'
-        ? '${inputs['latitude']!.text}, ${inputs['longitude']!.text}'
+        ? controller.preferences.compass && _currentPoint != null
+              ? _currentPoint!.cardinal
+              : '${inputs['latitude']!.text}, ${inputs['longitude']!.text}'
         : modes['latitude'] == 'remove' || modes['longitude'] == 'remove'
         ? 'Remove'
         : 'Choose on map';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_locationReview) const Footnote(_keptLocation),
+        if (_defaultIssue != null) Footnote(_defaultIssue!),
+        if (_presetId != null && _presetId == controller.defaultPreset?.id)
+          Footnote('Default preset · ${controller.defaultPreset!.name}'),
         if (sources.isNotEmpty)
           SelectionCard(
             sources: sources,
@@ -2462,7 +2603,7 @@ class _MetadataFormState extends State<MetadataForm>
           onPressed: _showSavingGuide,
           child: const Text('How saving works', style: TextStyle(fontSize: 13)),
         ),
-        if (profile == null && !_preparingDraft)
+        if (profile == null && !_preparingDraft && _presetId == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
@@ -3677,12 +3818,15 @@ class _MetadataFormState extends State<MetadataForm>
     ],
   );
 
-  Future<void> _loadPreset(SavedPreset preset) async {
+  Future<void> _loadPreset(
+    SavedPreset preset, {
+    List<CameraProfile>? knownProfiles,
+  }) async {
     try {
       final recipe = preset.recipe;
       final profiles = recipe == null
           ? <CameraProfile>[]
-          : widget.controller.cameras.all(await catalog);
+          : knownProfiles ?? widget.controller.cameras.all(await catalog);
       if (!mounted || widget.controller.busy) return;
       final choice = recipe == null
           ? null
@@ -3754,6 +3898,7 @@ class _MetadataFormState extends State<MetadataForm>
         brand = choice?.model.brand;
         settings = config;
         _apply(resolved, notify: false, fromProfile: choice != null);
+        _defaultIssue = null;
         _presetId = preset.id;
         profileBaseline = generated?.patch;
         if (recipe != null) {
@@ -3771,7 +3916,7 @@ class _MetadataFormState extends State<MetadataForm>
         _appliedSignature = _draftSignature();
         formError = null;
       });
-      if (choice != null) {
+      if (choice != null && knownProfiles == null) {
         await widget.controller.rememberSelectedProfile(
           brand: brand,
           profileId: profile!.id,
@@ -4005,6 +4150,8 @@ class _MetadataFormState extends State<MetadataForm>
         builder: (_) => LocationEditor(
           controller: widget.controller,
           initial: _currentPoint,
+          imperial: widget.controller.preferences.imperial,
+          compass: widget.controller.preferences.compass,
           allowed: supported,
           allowRemoval: !_hasCompetingMetadata,
         ),

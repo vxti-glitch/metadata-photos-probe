@@ -46,7 +46,36 @@ class _MetadataEditorAppState extends State<MetadataEditorApp> {
     builder: (context, _) => MaterialApp(
       title: AppBrand.name,
       debugShowCheckedModeBanner: false,
-      builder: widget.applicationBuilder,
+      themeAnimationDuration: controller.preferences.reduceMotion
+          ? Duration.zero
+          : kThemeAnimationDuration,
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        final reduce =
+            controller.preferences.reduceMotion ||
+            media.disableAnimations ||
+            media.accessibleNavigation;
+        final content =
+            widget.applicationBuilder?.call(context, child) ??
+            child ??
+            const SizedBox.shrink();
+        return MediaQuery(
+          data: media.copyWith(disableAnimations: reduce),
+          child: Theme(
+            data: reduce
+                ? Theme.of(context).copyWith(
+                    pageTransitionsTheme: PageTransitionsTheme(
+                      builders: {
+                        for (final platform in TargetPlatform.values)
+                          platform: const _StaticPageTransition(),
+                      },
+                    ),
+                  )
+                : Theme.of(context),
+            child: content,
+          ),
+        );
+      },
       theme: AppTheme.lightTheme(),
       darkTheme: AppTheme.darkTheme(),
       themeMode: switch (controller.appearance) {
@@ -57,6 +86,22 @@ class _MetadataEditorAppState extends State<MetadataEditorApp> {
       home: EditorHome(controller: controller),
     ),
   );
+}
+
+class _StaticPageTransition extends PageTransitionsBuilder {
+  const _StaticPageTransition();
+  @override
+  Duration get transitionDuration => Duration.zero;
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
 }
 
 class EditorHome extends StatefulWidget {

@@ -31,7 +31,7 @@ class BatchScreen extends StatelessWidget {
 
   static Future<void> open(BuildContext context, EditorController controller) =>
       Navigator.of(context).push<void>(
-        CupertinoPageRoute(builder: (_) => BatchScreen(controller: controller)),
+        MaterialPageRoute(builder: (_) => BatchScreen(controller: controller)),
       );
 
   @override

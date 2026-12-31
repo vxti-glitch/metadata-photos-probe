@@ -692,16 +692,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ListView), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.textContaining(
-          'does not directly write processed copies to Photos',
-        ),
+        find.textContaining('Save to Photos adds a new asset if you allow it'),
         240,
         scrollable: find.byType(Scrollable).first,
       );
       expect(
-        find.textContaining(
-          'does not directly write processed copies to Photos',
-        ),
+        find.textContaining('Save to Photos adds a new asset if you allow it'),
         findsOneWidget,
       );
       expect(find.textContaining('zero third-party attribution'), findsNothing);

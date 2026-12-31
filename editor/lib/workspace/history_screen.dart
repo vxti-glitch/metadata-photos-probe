@@ -1,5 +1,5 @@
 // Dart · history_screen.dart · Flutter · private projects and recovery
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoPageRoute;
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
@@ -93,7 +93,7 @@ class HistoryScreen extends StatelessWidget {
                   onTap: enabled
                       ? () => Navigator.push<void>(
                           context,
-                          CupertinoPageRoute(
+                          MaterialPageRoute(
                             builder: (_) => StorageDetails(controller: c),
                           ),
                         )
@@ -109,7 +109,7 @@ class HistoryScreen extends StatelessWidget {
                 onTap: enabled
                     ? () => Navigator.push<void>(
                         context,
-                        CupertinoPageRoute(
+                        MaterialPageRoute(
                           builder: (_) => RetentionScreen(controller: c),
                         ),
                       )
@@ -125,7 +125,7 @@ class HistoryScreen extends StatelessWidget {
                   onTap: enabled
                       ? () => Navigator.push<void>(
                           context,
-                          CupertinoPageRoute(
+                          MaterialPageRoute(
                             builder: (_) => VersionsScreen(controller: c),
                           ),
                         )
@@ -168,7 +168,7 @@ class HistoryScreen extends StatelessWidget {
                         ? () async {
                             final open = await Navigator.push<bool>(
                               context,
-                              CupertinoPageRoute(
+                              MaterialPageRoute(
                                 builder: (_) =>
                                     RunDetails(controller: c, id: entry.id),
                               ),
@@ -433,7 +433,7 @@ class _EntryItem extends StatelessWidget {
                 : current
                 ? () => Navigator.push<void>(
                     context,
-                    CupertinoPageRoute(
+                    MaterialPageRoute(
                       builder: (_) => CompareCopy(
                         source: s,
                         output: s.processing!,
@@ -446,7 +446,7 @@ class _EntryItem extends StatelessWidget {
                 : older && c.bridge is VersionStore
                 ? () => Navigator.push<void>(
                     context,
-                    CupertinoPageRoute(
+                    MaterialPageRoute(
                       builder: (_) =>
                           VersionsScreen(controller: c, only: file.output),
                     ),
@@ -525,7 +525,7 @@ class VersionsScreen extends StatelessWidget {
                               }
                               await Navigator.push<void>(
                                 context,
-                                CupertinoPageRoute(
+                                MaterialPageRoute(
                                   builder: (_) => CompareCopy(
                                     source: next!,
                                     output: next.processing!,

@@ -7,7 +7,9 @@ extension PresetActions on EditorController {
     String message, {
     int? resolve,
   }) async {
-    final before = presets, rejected = _isolatedPresets;
+    final before = presets,
+        rejected = _isolatedPresets,
+        priorPreferences = preferences;
     if (resolve != null && (resolve < 0 || resolve >= rejected.length)) {
       throw const FormatException('Reopen the damaged preset.');
     }
@@ -17,6 +19,9 @@ extension PresetActions on EditorController {
     }
     try {
       presets = List.unmodifiable(next);
+      if (defaultPreset == null) {
+        preferences = preferences.changing('preset', null);
+      }
       if (resolve != null) {
         _isolatedPresets = List.of(rejected)..removeAt(resolve);
       }
@@ -24,6 +29,7 @@ extension PresetActions on EditorController {
       notice = message;
     } catch (_) {
       presets = before;
+      preferences = priorPreferences;
       _isolatedPresets = rejected;
       rethrow;
     }

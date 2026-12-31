@@ -218,7 +218,17 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(third.history.map(\.id), [first.id])
         let head = try XCTUnwrap(third.processing)
         let priorURL = try await store.ownedFile(original.id, name:first.outputName)
-        try Data([1,2,3]).write(to: priorURL)
+        // Simulate storage damage only in this test's sandbox. Normal copies
+        // stay read-only. Replace the fixture atomically via its test directory.
+        let attrs = try FileManager.default.attributesOfItem(atPath: priorURL.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o400)
+        guard priorURL.resolvingSymlinksInPath().path.hasPrefix(folder.resolvingSymlinksInPath().path + "/") else {
+            return XCTFail("Expected a disposable fixture in the test directory")
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: priorURL.path)
+        try Data([1,2,3]).write(to: priorURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: priorURL.path)
+        XCTAssertEqual(try Data(contentsOf: priorURL), Data([1,2,3]))
         do {
             _ = try await store.restoreVersion(original.id, first.id)
             XCTFail("Unverified earlier data replaced a good output")

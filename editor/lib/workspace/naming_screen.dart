@@ -19,7 +19,9 @@ class NamingScreen extends StatefulWidget {
     required this.initial,
     required this.controller,
     required this.current,
+    this.setDefault = false,
   });
+  final bool setDefault;
   final List<MediaSession> sources;
   final NameOptions initial;
   final EditorController controller;
@@ -66,6 +68,10 @@ class _NamingScreenState extends State<NamingScreen> {
   Future<void> apply(Map<String, String> proposed) async {
     if (busy) return;
     final value = options;
+    if (widget.setDefault) {
+      Navigator.of(context).pop<NameOptions>(value);
+      return;
+    }
     setState(() => busy = true);
     final names = await widget.controller.reserveOutputNames(
       proposed.keys.toList(),
@@ -134,7 +140,7 @@ class _NamingScreenState extends State<NamingScreen> {
       canPop: !busy,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Filenames'),
+          title: Text(widget.setDefault ? 'Default filenames' : 'Filenames'),
           leading: IconButton(
             tooltip: 'Back',
             onPressed: busy ? null : () => Navigator.pop(context),
@@ -146,12 +152,16 @@ class _NamingScreenState extends State<NamingScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
             child: MainAction(
-              label: modified ? 'Use these names' : 'Done',
+              label: widget.setDefault
+                  ? 'Use for new edits'
+                  : modified
+                  ? 'Use these names'
+                  : 'Done',
               key: const Key('saveNames'),
               busy: busy,
               onPressed: error != null
                   ? null
-                  : modified
+                  : modified || widget.setDefault
                   ? () => apply(proposed)
                   : () => Navigator.pop(context),
             ),
@@ -248,7 +258,7 @@ class _NamingScreenState extends State<NamingScreen> {
                       label: const Text('Generate again'),
                     ),
                   ),
-                const SectionLabel('Preview'),
+                SectionLabel(widget.setDefault ? 'Example names' : 'Preview'),
                 if (error != null || failure != null)
                   Semantics(
                     liveRegion: true,

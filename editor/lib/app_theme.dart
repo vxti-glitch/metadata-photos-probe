@@ -84,7 +84,9 @@ class AppTheme {
           brightness: brightness,
         ).copyWith(
           primary: colors.accent,
-          onPrimary: Colors.white,
+          onPrimary: brightness == Brightness.dark
+              ? Colors.black
+              : Colors.white,
           surface: colors.surface,
           onSurface: colors.text,
           onSurfaceVariant: colors.muted,
@@ -100,6 +102,18 @@ class AppTheme {
       scaffoldBackgroundColor: colors.background,
       canvasColor: colors.surface,
       dividerColor: colors.border,
+      switchTheme: SwitchThemeData(
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          final color = states.contains(WidgetState.selected)
+              ? colors.button
+              : const Color(0xff686B74);
+          return states.contains(WidgetState.disabled)
+              ? color.withValues(alpha: 0.45)
+              : color;
+        }),
+      ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: colors.button,

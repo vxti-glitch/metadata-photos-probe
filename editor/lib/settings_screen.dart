@@ -8,6 +8,7 @@ import 'legal_documents.dart';
 import 'license_gate.dart';
 import 'media_bridge.dart';
 import 'settings_destinations.dart';
+import 'preferences_screen.dart';
 import 'support/diagnostics_screen.dart';
 import 'workspace/preset_library.dart';
 import 'workspace/history_screen.dart';
@@ -74,7 +75,8 @@ class SettingsScreen extends StatelessWidget {
                       message: 'Your latest preferences could not be saved. Try again before closing the app.',
                       isError: true,
                     ),
-                  if (controller.error != null)
+                  if (controller.error != null &&
+                      !controller.supportHandoffFailed)
                     SettingsMessage(
                       key: const Key('settingsOperationError'),
                       message: controller.error!,
@@ -163,6 +165,16 @@ class SettingsScreen extends StatelessWidget {
                           AppearanceSettingsPage(controller: controller),
                         ),
                       ),
+                      if (controller.ready)
+                        SettingsItem(
+                          key: const Key('editingDefaults'),
+                          title: 'Editing & saving',
+                          icon: Icons.tune_rounded,
+                          onTap: () => _open(
+                            context,
+                            EditorDefaults(controller: controller),
+                          ),
+                        ),
                       SettingsItem(
                         key: const Key('localProjectsRow'),
                         title: 'Local projects',
@@ -229,6 +241,9 @@ class SettingsScreen extends StatelessWidget {
                       SettingsItem(
                         key: const Key('contactSupportRow'),
                         title: 'Contact support',
+                        subtitle: controller.supportHandoffFailed
+                            ? controller.error
+                            : null,
                         icon: Icons.mail_outline_rounded,
                         onTap: controller.busy
                             ? null

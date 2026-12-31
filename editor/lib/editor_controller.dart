@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'app_brand.dart';
+import 'preferences.dart';
 import 'support/diagnostics.dart';
 import 'camera_profiles.dart';
 import 'camera/library.dart';
@@ -26,6 +27,7 @@ part 'workspace/preset_actions.dart';
 part 'workspace/delivery_actions.dart';
 part 'workspace/activity_actions.dart';
 part 'support/support_actions.dart';
+part 'workspace/preferences_actions.dart';
 
 enum EditorOperation {
   loading,
@@ -94,6 +96,7 @@ class EditorController extends ChangeNotifier {
   String? selectedBrand;
   String? selectedProfileId;
   String? selectedCameraId;
+  EditorPreferences preferences = const EditorPreferences();
   bool checkForUpdates = false;
   DateTime? _lastUpdateCheck;
   bool _checkingUpdate = false;
@@ -143,6 +146,7 @@ class EditorController extends ChangeNotifier {
       ..._editorState,
       if (_stateRestored) ...activity.toMap(),
       if (_stateRestored) 'automaticSave': automaticSave,
+      if (_stateRestored) 'preferences': preferences.toMap(),
       if (_stateRestored) 'checkForUpdates': checkForUpdates,
       if (_stateRestored && _lastUpdateCheck != null)
         'updateChecked': _lastUpdateCheck!.toUtc().toIso8601String(),
@@ -170,6 +174,11 @@ class EditorController extends ChangeNotifier {
           : _editorState['selection'] ?? [],
       'appearance': appearance,
     };
+    if (_stateRestored) {
+      if (lastGeneration == null) state.remove('generation');
+      if (_lastUpdateCheck == null) state.remove('updateChecked');
+      if (_dismissedUpdate == null) state.remove('dismissedUpdate');
+    }
     if (_stateRestored && selectedBrand != null) {
       state['selectedBrand'] = selectedBrand;
     } else if (_stateRestored) {
@@ -248,6 +257,9 @@ class EditorController extends ChangeNotifier {
   MediaCapabilities? capabilities;
   EditorOperation? operation;
   String? error;
+  EditorOperation? _lastFailure;
+  bool get supportHandoffFailed =>
+      error != null && _lastFailure == EditorOperation.openingEmail;
   String? notice;
   String? acknowledgedProcessingId;
   bool cancellationRequested = false;
@@ -585,6 +597,7 @@ class EditorController extends ChangeNotifier {
     final generation = ++_generation;
     final selectedId = selected?.id;
     operation = next;
+    _lastFailure = null;
     error = null;
     notice = null;
     cancellationRequested = false;
@@ -598,6 +611,7 @@ class EditorController extends ChangeNotifier {
     } catch (failure) {
       if (!_disposed && generation == _generation) {
         error = readableError(failure);
+        _lastFailure = next;
         recordError(error!, code: classifyFailureCode(failure, error!));
         if (reconcileOnFailure) {
           acknowledgedProcessingId = null;
@@ -818,6 +832,10 @@ class EditorController extends ChangeNotifier {
     _isolatedPresets = restored.rejectedPresets;
     _isolatedJobs = restored.rejectedJobs;
     automaticSave = state['automaticSave'] != false;
+    preferences = EditorPreferences.from(state['preferences']);
+    if (defaultPreset == null) {
+      preferences = preferences.changing('preset', null);
+    }
     cameras = CameraLibrary.restore(state['cameras']);
     lastGeneration = null;
     if (state['generation'] != null) {
@@ -1455,6 +1473,11 @@ class EditorController extends ChangeNotifier {
           }
           if (item.stage == WorkStage.failed) {
             _noteFailure(classifyErrorCode(item.message ?? ''));
+            if (preferences.pauseOnError &&
+                ids.length > 1 &&
+                queueWaitingCount > 0) {
+              _pauseRequested = true;
+            }
           }
           queueCompleted++;
           await _persist();
@@ -1476,6 +1499,7 @@ class EditorController extends ChangeNotifier {
               .firstOrNull;
           isBatchMode = wasBatchMode;
           _normalizeBatchState();
+          if (queue.isNotEmpty && queue.every((q) => q.finished)) _feedback();
           notice = _pauseRequested && queueWaitingCount > 0
               ? 'Batch paused. Completed copies are ready.'
               : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
@@ -1712,6 +1736,8 @@ class EditorController extends ChangeNotifier {
     final beforeBrand = selectedBrand;
     final beforeProfileId = selectedProfileId;
     final beforeCameraId = selectedCameraId;
+    final priorPreferences = preferences;
+    preferences = preferences.changing('preset', null);
     presets = const [];
     selectedBrand = null;
     selectedProfileId = null;
@@ -1724,6 +1750,7 @@ class EditorController extends ChangeNotifier {
       selectedBrand = beforeBrand;
       selectedProfileId = beforeProfileId;
       selectedCameraId = beforeCameraId;
+      preferences = priorPreferences;
       rethrow;
     }
   });

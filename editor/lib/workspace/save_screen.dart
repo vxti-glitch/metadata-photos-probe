@@ -1,5 +1,5 @@
 // Dart · save_screen.dart · Flutter · explicit save destinations and lost handoffs
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoPageRoute;
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
@@ -101,15 +101,15 @@ class SaveScreen extends StatefulWidget {
     BuildContext context,
     EditorController c,
     List<MediaSession> copies, {
-    Destination start = Destination.files,
+    Destination? start,
     Set<String> accepted = const {},
   }) => Navigator.push<void>(
     context,
-    CupertinoPageRoute(
+    MaterialPageRoute(
       builder: (_) => SaveScreen(
         controller: c,
         copies: copies,
-        start: start,
+        start: start ?? c.preferences.destination,
         accepted: accepted,
       ),
     ),
@@ -237,15 +237,23 @@ class _SaveScreenState extends State<SaveScreen> {
     );
     final repeat = previous.isNotEmpty;
     final photos = destination == Destination.photos;
-    if (repeat || photos) {
+    if (repeat || photos || c.preferences.confirmSave) {
       setState(() => confirming = true);
       final decision = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(repeat ? 'Send another copy?' : 'Add to Photos?'),
+          title: Text(
+            repeat
+                ? 'Send another copy?'
+                : photos
+                ? 'Add to Photos?'
+                : 'Continue with ${destination.label}?',
+          ),
           scrollable: true,
           content: Text(
             [
+              if (!repeat && !photos)
+                'Send ${send.length} ${send.length == 1 ? 'copy' : 'copies'} to ${destination.label}? Your originals stay unchanged.',
               if (repeat)
                 'A previous handoff was confirmed. This can create duplicates.',
               if (photos)
@@ -311,7 +319,7 @@ class _SaveScreenState extends State<SaveScreen> {
                 : "Verified"}',
           ),
         ),
-        if (active && (needs || warning))
+        if (active && (needs || warning || c.preferences.expandChecks))
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Column(
@@ -322,7 +330,7 @@ class _SaveScreenState extends State<SaveScreen> {
                 for (final limitation in output.integrity.limitations)
                   Footnote(limitation),
                 for (final check in output.integrity.checks.where(
-                  (k) => k.status != 'passed',
+                  (k) => c.preferences.expandChecks || k.status != 'passed',
                 ))
                   Footnote('${check.consumerName} · ${check.detail}'),
                 if (needs)

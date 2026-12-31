@@ -319,6 +319,35 @@ class AppearanceSettingsPage extends StatelessWidget {
         context,
         'Your choice is remembered. Changing appearance keeps your current edit and prepared files.',
       ),
+      if (controller.ready)
+        SettingsGroup(
+          children: [
+            SettingsItem(
+              title: 'Haptics',
+              icon: Icons.vibration,
+              subtitle: 'Light feedback when processing finishes.',
+              trailing: Switch.adaptive(
+                key: const Key('haptics'),
+                value: controller.preferences.haptics,
+                onChanged: controller.busy
+                    ? null
+                    : (v) => controller.changePreference('haptics', v),
+              ),
+            ),
+            SettingsItem(
+              title: 'Reduce motion',
+              icon: Icons.motion_photos_paused_outlined,
+              subtitle: 'Reduce transitions. Your phone’s accessibility setting also applies.',
+              trailing: Switch.adaptive(
+                key: const Key('reduceMotion'),
+                value: controller.preferences.reduceMotion,
+                onChanged: controller.busy
+                    ? null
+                    : (v) => controller.changePreference('reduceMotion', v),
+              ),
+            ),
+          ],
+        ),
     ],
   );
 }
@@ -467,7 +496,7 @@ class PhotosGuideSettingsPage extends StatelessWidget {
       settingsHeading(context, 'Photos labels'),
       settingsParagraph(
         context,
-        'Embedded metadata and Photos app-origin labels are separate. Editing camera fields does not prove that a Photos attribution label is absent. Apple controls the resulting Photos presentation. This app does not directly write processed copies to Photos or change its database.',
+        'Embedded metadata and Photos app-origin labels are separate. Editing camera fields does not prove that a Photos attribution label is absent. Apple controls the resulting Photos presentation. Save to Photos adds a new asset if you allow it. Use Files if you prefer to choose when and how to import.',
       ),
       SettingsGroup(
         children: [

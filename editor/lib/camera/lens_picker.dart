@@ -15,12 +15,13 @@ class LensPicker extends StatefulWidget {
     super.key,
     required this.controller,
     required this.initial,
+    this.choosingDefault = false,
     required this.matched,
     required this.catalog,
   });
   final EditorController controller;
   final LensChoice initial;
-  final bool matched;
+  final bool matched, choosingDefault;
   final List<CameraProfile> catalog;
   @override
   State<LensPicker> createState() => _LensPickerState();
@@ -187,7 +188,9 @@ class _LensPickerState extends State<LensPicker> {
           padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
           child: MainAction(
             key: const Key('useCamera'),
-            label: 'Use ${lens.name}',
+            label: widget.choosingDefault
+                ? 'Set as default'
+                : 'Use ${lens.name}',
             icon: CupertinoIcons.check_mark,
             onPressed: busy
                 ? null
@@ -405,22 +408,23 @@ class _LensPickerState extends State<LensPicker> {
                 const Footnote(
                   'Changes camera tags only. The image and perspective stay the same. Lens positions are illustrative.',
                 ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: busy ? null : () => update(pin: true),
-                    icon: Icon(
-                      pinned
-                          ? CupertinoIcons.check_mark_circled
-                          : CupertinoIcons.pin,
-                    ),
-                    label: Text(
-                      pinned
-                          ? 'Restore automatic matching'
-                          : 'Use as default for future edits',
+                if (!widget.choosingDefault)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: busy ? null : () => update(pin: true),
+                      icon: Icon(
+                        pinned
+                            ? CupertinoIcons.check_mark_circled
+                            : CupertinoIcons.pin,
+                      ),
+                      label: Text(
+                        pinned
+                            ? 'Restore automatic matching'
+                            : 'Use as default for future edits',
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
