@@ -11,6 +11,10 @@ import '../support/diagnostics_screen.dart';
 import 'acquisition.dart';
 import 'batch_screen.dart';
 import 'save_screen.dart';
+import 'inspector_screen.dart';
+import 'documents.dart';
+
+enum _InspectionAction { report }
 
 class HomeHeader extends StatelessWidget {
   const HomeHeader({super.key, required this.onSettings});
@@ -76,7 +80,7 @@ class ImportHome extends StatelessWidget {
   final EditorController controller;
 
   Future<void> _chooseSource(BuildContext context) async {
-    final source = await showModalBottomSheet<ImportSource>(
+    final source = await showModalBottomSheet<Object>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -123,9 +127,22 @@ class ImportHome extends StatelessWidget {
                     ),
                 ],
               ),
-              const Footnote(
-                'JPEG, HEIC, PNG, MOV and MP4. We’ll check each file before editing.',
-              ),
+              const Footnote('Edit JPEG, HEIC, PNG, MOV and MP4.'),
+              if (controller.canInspectFiles) ...[
+                const SizedBox(height: 14),
+                InsetGroup(
+                  children: [
+                    ActionRow(
+                      key: const Key('inspectFiles'),
+                      icon: CupertinoIcons.doc_text_search,
+                      title: 'Inspect files',
+                      detail: 'Read or compare two files, including supported RAW, TIFF and M4V',
+                      onTap: () =>
+                          Navigator.pop(context, _InspectionAction.report),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 8),
               TextButton(
                 onPressed: () => Navigator.pop(context),
@@ -140,7 +157,23 @@ class ImportHome extends StatelessWidget {
         context.mounted &&
         controller.ready &&
         !controller.busy) {
-      await controller.importSelection(source);
+      if (source is ImportSource) {
+        await controller.importSelection(source);
+      } else if (source == _InspectionAction.report) {
+        final observations = await controller.inspectFiles();
+        if (!context.mounted || observations.isEmpty) return;
+        final bridge = controller.bridge;
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => InspectorScreen.observations(
+              files: observations,
+              documents: bridge is DocumentExchange
+                  ? bridge as DocumentExchange
+                  : null,
+            ),
+          ),
+        );
+      }
     }
   }
 

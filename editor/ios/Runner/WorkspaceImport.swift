@@ -55,7 +55,7 @@ enum ImportIssue: Error, Sendable {
         case .timeout: return "The download stopped responding. Download it in Photos or Files, then select it again."
         case .full: return "This device has 100 projects. Remove finished projects in Settings, then try again."
         case .noSpace: return "There isn’t enough space for a private copy. Free up space on your iPhone and retry."
-        case .format: return "Choose a JPEG, HEIC, supported HEIF, PNG, MOV or MP4. This file won’t be converted."
+        case .format: return "Choose a JPEG, HEIC, supported HEIF, PNG, MOV or MP4. For TIFF, DNG, RAW or M4V, choose Inspect files."
         case .unavailable: return "The provider could not open this file. Check its download and access, then select it again."
         }
     }

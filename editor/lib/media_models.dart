@@ -134,13 +134,15 @@ class MediaInspection {
     );
   }
 
-  String get sizeLabel {
-    if (byteCount < 1024) return '$byteCount bytes';
-    if (byteCount < 1024 * 1024) {
-      return '${(byteCount / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(byteCount / (1024 * 1024)).toStringAsFixed(2)} MB';
+  String get sizeLabel => sizeForBytes(byteCount);
+}
+
+String sizeForBytes(int byteCount) {
+  if (byteCount < 1024) return '$byteCount bytes';
+  if (byteCount < 1024 * 1024) {
+    return '${(byteCount / 1024).toStringAsFixed(1)} KB';
   }
+  return '${(byteCount / (1024 * 1024)).toStringAsFixed(2)} MB';
 }
 
 class IntegrityCheck {

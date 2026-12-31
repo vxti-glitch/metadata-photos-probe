@@ -87,3 +87,21 @@ The picker provides temporary permissions. Retry reopens it for a fresh
 selection and preserves available rows. An interrupted edit processor reuses
 the separately persisted frozen plan. File provider URLs, raw library identifiers
 and media payloads never enter progress reports.
+
+## File reports
+
+`workspace.inspectFiles` takes version 2 and a fresh request UUID. It shares the
+single-flight picker and progress stream. A canceled picker returns zero reports.
+Select one file to inspect or two to compare. Reports carry a fresh observation
+UUID, last filename, format observed from content, image flag, byte count and a
+bounded set of public field triples. An optional PNG is at most 512 pixels on
+either side and two MiB. The viewer does not receive a project ID, source URL,
+mutable data, or an export receipt. Its JSON and text reports are explicit
+actions and can include private metadata.
+
+The native reader coordinates a private copy, bounds import size and removes
+the staging directory on return or error. ImageIO may read the first image in a
+container even when its structure cannot be edited. The movie reader requires
+an unprotected local video track. A report is not a preservation certificate.
+A repeated name and a single string with line breaks compare as different
+evidence. Reordering identical repeated values alone is ignored.

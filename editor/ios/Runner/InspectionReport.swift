@@ -31,9 +31,11 @@ struct InspectionReport {
     private var limited = false
     private var bytes = 0
 
+    private var full: Bool { rows.count >= 300 || bytes >= 128 * 1024 }
+
     mutating func add(_ group: String, _ name: String, _ raw: Any?) {
         guard let raw else { return }
-        if rows.count >= 300 || bytes >= 128 * 1024 { limited = true; return }
+        if full { limited = true; return }
         let value: String
         switch raw {
         case let a as String:
@@ -43,7 +45,7 @@ struct InspectionReport {
         case let a as [NSNumber] where a.count <= 16:
             value = a.map(\.stringValue).joined(separator: ", ")
         case let a as [String] where a.count <= 16:
-            value = Self.capped(a.map { String($0.prefix(256)) }.joined(separator: ", "), count: 1024)
+            value = Self.capped(a.map { Self.capped($0, count: 256) }.joined(separator: ", "), count: 1024)
         case let a as [Any]: value = "\(a.count) entries (structured)"
         case let a as [String: Any]: value = "\(a.count) fields (structured)"
         default: return
@@ -76,6 +78,8 @@ struct InspectionReport {
         var report = InspectionReport()
         report.add("Image", "Images in container", CGImageSourceGetCount(source))
         for key in properties.keys.sorted() {
+            try Task.checkCancellation()
+            if report.full { report.limited = true; break }
             let group = key.trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
             if let values = properties[key] as? [String: Any] {
                 if group.lowercased().hasPrefix("maker") {
@@ -83,6 +87,7 @@ struct InspectionReport {
                     continue
                 }
                 for field in values.keys.sorted() {
+                    if report.full { report.limited = true; break }
                     report.add(group, field, values[field])
                 }
             } else {
@@ -91,7 +96,10 @@ struct InspectionReport {
         }
         if let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, options),
            let tags = CGImageMetadataCopyTags(metadata) as? [CGImageMetadataTag] {
-            for tag in tags.prefix(301) {
+            if tags.count > 300 { report.limited = true }
+            for tag in tags.prefix(300) {
+                if report.full { report.limited = true; break }
+                try Task.checkCancellation()
                 guard let name = CGImageMetadataTagCopyName(tag) as String? else { continue }
                 let prefix = (CGImageMetadataTagCopyPrefix(tag) as String?) ?? "Tag"
                 report.add("ImageIO tags", "\(prefix):\(name)", CGImageMetadataTagCopyValue(tag))
@@ -107,6 +115,7 @@ struct InspectionReport {
             report.add("Image", "Embedded preview", thumb.width > 0 ? "Present" : "Unknown")
         }
         for (kind, name) in [
+            (kCGImageAuxiliaryDataTypeHDRGainMap,"HDR gain map"),
             (kCGImageAuxiliaryDataTypeDepth,"Depth"),
             (kCGImageAuxiliaryDataTypeDisparity,"Disparity"),
             (kCGImageAuxiliaryDataTypePortraitEffectsMatte,"Portrait effects matte"),
@@ -119,7 +128,7 @@ struct InspectionReport {
     }
 
     static func moviePreview(_ url: URL, output: URL) async -> Bool {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        let generator = AVAssetImageGenerator(asset: localAsset(url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 512, height: 512)
         guard let frame = try? await generator.image(at: .zero).image, !Task.isCancelled,
@@ -129,16 +138,24 @@ struct InspectionReport {
         return CGImageDestinationFinalize(destination)
     }
 
+    static func localAsset(_ url: URL) -> AVURLAsset {
+        AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+        ])
+    }
+
     static func movie(_ url: URL) async throws -> [[String: String]] {
-        let asset = AVURLAsset(url: url)
+        let asset = localAsset(url)
         var report = InspectionReport()
         let duration = try await asset.load(.duration)
         if duration.seconds.isFinite {
             report.add("Video", "Duration", String(format:"%.3f seconds", duration.seconds))
         }
         let tracks = try await asset.load(.tracks)
-        for (index, track) in tracks.enumerated() {
+        if tracks.count > 64 { report.limited = true }
+        for (index, track) in tracks.prefix(64).enumerated() {
             try Task.checkCancellation()
+            if report.full { report.limited = true; break }
             let group = "Track \(index + 1) · \(track.mediaType.rawValue)"
             report.add(group, "Media type", track.mediaType.rawValue)
             if track.mediaType == .video {
@@ -161,6 +178,7 @@ struct InspectionReport {
                 }
             }
             let descriptions = (try? await track.load(.formatDescriptions)) ?? []
+            if descriptions.count > 8 { report.limited = true }
             if !descriptions.isEmpty {
                 for description in descriptions.prefix(8) {
                     let type = CMFormatDescriptionGetMediaSubType(description)
@@ -169,22 +187,31 @@ struct InspectionReport {
                     report.add(group, "Codec", tag ?? String(type))
                     if let properties = CMFormatDescriptionGetExtensions(description) as? [String: Any] {
                         for key in properties.keys.sorted() {
+            try Task.checkCancellation()
+            if report.full { report.limited = true; break }
                             report.add(group, key, properties[key])
                         }
                     }
                 }
             }
             let items = (try? await track.load(.metadata)) ?? []
+            if items.count > 48 { report.limited = true }
             for item in items.prefix(48) {
+                if report.full { report.limited = true; break }
+                try Task.checkCancellation()
                 let name = item.identifier?.rawValue ?? (item.key as? String) ?? "Tag"
                 let text = try? await item.load(.stringValue)
                 report.add(group, name, text)
             }
         }
         let formats = try await asset.load(.availableMetadataFormats)
-        for format in formats {
+        if formats.count > 32 { report.limited = true }
+        for format in formats.prefix(32) {
+            if report.full { report.limited = true; break }
             let items = (try? await asset.loadMetadata(for: format)) ?? []
+            if items.count > 100 { report.limited = true }
             for item in items.prefix(100) {
+                if report.full { report.limited = true; break }
                 try Task.checkCancellation()
                 let name = item.identifier?.rawValue ?? (item.key as? String) ?? "Tag"
                 let text = try? await item.load(.stringValue)

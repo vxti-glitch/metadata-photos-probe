@@ -3,6 +3,34 @@ part of '../editor_controller.dart';
 
 extension ImportActions on EditorController {
   bool get canImportEdits => bridge is MediaAcquisition;
+  bool get canInspectFiles => bridge is FileObserver;
+
+  Future<List<FileObservation>> inspectFiles() async {
+    final observer = bridge;
+    if (observer is! FileObserver) return const [];
+    List<FileObservation> results = const [];
+    await _run(EditorOperation.importing, (generation) async {
+      _importProgress = null;
+      _acquiringFrom = ImportSource.files;
+      _emit();
+      try {
+        final value = await (observer as FileObserver).inspectFiles((event) {
+          if (!_current(generation) ||
+              _acquiringFrom == null ||
+              !event.follows(_importProgress)) {
+            return;
+          }
+          _importProgress = event;
+          _emit();
+        });
+        if (_current(generation) && !cancellationRequested) results = value;
+      } finally {
+        _acquiringFrom = null;
+        _importProgress = null;
+      }
+    });
+    return results;
+  }
 
   Future<void> importSelection(
     ImportSource source, {
@@ -22,7 +50,9 @@ extension ImportActions on EditorController {
     try {
       final result = acquisition is MediaAcquisition
           ? await (acquisition as MediaAcquisition).acquire(source, (event) {
-              if (!_current(generation) || !event.follows(_importProgress)) {
+              if (!_current(generation) ||
+                  _acquiringFrom == null ||
+                  !event.follows(_importProgress)) {
                 return;
               }
               _importProgress = event;

@@ -18,6 +18,7 @@ import 'workspace/presets.dart';
 import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
 import 'workspace/acquisition.dart';
+import 'workspace/observation.dart';
 import 'workspace/job_executor.dart';
 export 'workspace/recovery.dart' show QueueItem, WorkStage;
 
@@ -403,7 +404,7 @@ class EditorController extends ChangeNotifier {
         'photo_save' ||
         'zip_limit' => 'ERR_EXPORT_UNREADY',
         'storage' => 'ERR_STORAGE_FULL',
-        'unsupported' || 'malformed' => 'ERR_UNSUPPORTED_MEDIA',
+        'unsupported' || 'inspection' || 'malformed' => 'ERR_UNSUPPORTED_MEDIA',
         'readback' || 'integrity' => 'ERR_MEDIA_INTEGRITY',
         'not_found' ||
         'processing' ||

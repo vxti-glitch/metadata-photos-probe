@@ -4,6 +4,7 @@ import 'dart:convert';
 import '../media_models.dart';
 import '../metadata_patch.dart';
 import 'documents.dart';
+import 'observation.dart';
 
 class TagEvidence {
   const TagEvidence(
@@ -31,8 +32,13 @@ class TagEvidence {
 }
 
 class Inspection {
-  Inspection(this.source, this.allowed, [this.extra = const []]);
-  final MediaSession source;
+  Inspection(MediaSession session, this.allowed, [this.extra = const []])
+    : source = InspectionSubject.project(session);
+  Inspection.observe(FileObservation file)
+    : source = InspectionSubject.file(file),
+      allowed = const {},
+      extra = file.tags;
+  final InspectionSubject source;
   final Set<String> allowed;
   final List<InspectedTag> extra;
 
@@ -155,7 +161,7 @@ class Inspection {
   late final Map<String, String> canonicalValues = _canonicalValues();
 
   Map<String, String> _canonicalValues() {
-    final data = source.inspection;
+    final data = source;
     final result = <String, String>{};
     for (final raw in {...source.details, ...data.metadata}.entries) {
       final key = canonical(raw.key);
@@ -176,7 +182,7 @@ class Inspection {
 
   late final List<TagEvidence> fields = _fields();
   List<TagEvidence> _fields() {
-    final i = source.inspection;
+    final i = source;
     final fields = <TagEvidence>[];
     void append(
       String category,
@@ -203,13 +209,13 @@ class Inspection {
 
     append('File', 'Filename', source.displayName);
     append('File', 'Imported from', source.origin);
-    append('File', 'Format', i.kind.label);
+    append('File', 'Format', i.format);
     append('File', 'Size', '${i.sizeLabel} · ${i.byteCount} bytes');
     final w = int.tryParse(i.structure['width'] ?? '');
     final h = int.tryParse(i.structure['height'] ?? '');
     if (w != null && h != null && w > 0 && h > 0) {
       append('File', 'Dimensions', '$w × $h');
-      if (i.kind.isImage) {
+      if (i.image) {
         append(
           'File',
           'Resolution',
@@ -231,7 +237,7 @@ class Inspection {
             canonicalValues[canonical(e.key)] == e.value) {
           continue;
         }
-        append(i.kind.isImage ? 'Container' : 'QuickTime', e.key, e.value);
+        append(i.image ? 'Container' : 'QuickTime', e.key, e.value);
       }
     }
     for (final e in i.structure.entries) {
@@ -240,7 +246,7 @@ class Inspection {
     for (final e in extra) {
       append(e.group, e.name, e.value);
     }
-    for (final line in {...i.notes, ...source.notes}) {
+    for (final line in source.notes) {
       append('Inspection', 'Note', line);
     }
     return List.unmodifiable(fields);
@@ -277,24 +283,29 @@ class Inspection {
   }
 
   bool get competing =>
-      source.inspection.structure['competingMetadata'] == 'true' ||
-      source.inspection.notes.any(
+      source.structure['competingMetadata'] == 'true' ||
+      source.notes.any(
         (n) => RegExp(
           'competing|additional xmp|additional png',
           caseSensitive: false,
         ).hasMatch(n),
       );
   bool get timedLocation =>
-      (source.inspection.structure['trackTypes'] ?? '')
+      extra.any(
+        (e) =>
+            e.group.startsWith('Track ') &&
+            e.name == 'Media type' &&
+            const {'meta', 'mdta'}.contains(e.value.trim()),
+      ) ||
+      (source.structure['trackTypes'] ?? '')
           .split(',')
           .any((x) => ['meta', 'mdta'].contains(x.trim())) ||
-      source.inspection.notes.any(
-        (n) => n.toLowerCase().contains('timed metadata'),
-      );
+      source.notes.any((n) => n.toLowerCase().contains('timed metadata'));
   bool get hasSensitive => fields.any((e) => e.category != null);
   Map<String, Object> get report => {
     'document': DocumentKind.reportJSON.name,
     'version': 1,
+    if (source.readOnly) 'readOnly': true,
     'fields': [
       for (final e in fields)
         {

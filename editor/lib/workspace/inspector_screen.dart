@@ -1,5 +1,6 @@
 // Dart · inspector_screen.dart · Flutter · inspect original, compare and copy
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,21 +10,35 @@ import '../media_models.dart';
 import '../media_preview.dart';
 import 'documents.dart';
 import 'inspection.dart';
+import 'observation.dart';
 
 enum _View { summary, tags, privacy, compare }
 
 class InspectorScreen extends StatefulWidget {
-  const InspectorScreen({
+  InspectorScreen({
     super.key,
-    required this.sources,
+    required List<MediaSession> sources,
     required this.capabilities,
     required this.allowed,
     this.documents,
     this.canApply = true,
     this.startPrivacy = false,
-  });
-  final List<MediaSession> sources;
-  final MediaCapabilities capabilities;
+  }) : assert(capabilities != null && sources.isNotEmpty),
+       sources = sources.map(InspectionSubject.project).toList(growable: false);
+
+  InspectorScreen.observations({
+    super.key,
+    required List<FileObservation> files,
+    this.documents,
+  }) : assert(files.isNotEmpty && files.length <= 2),
+       sources = files.map(InspectionSubject.file).toList(growable: false),
+       capabilities = null,
+       allowed = const {},
+       canApply = false,
+       startPrivacy = false;
+
+  final List<InspectionSubject> sources;
+  final MediaCapabilities? capabilities;
   final Set<String> allowed;
   final DocumentExchange? documents;
   final bool canApply, startPrivacy;
@@ -32,23 +47,65 @@ class InspectorScreen extends StatefulWidget {
 }
 
 class _InspectorScreenState extends State<InspectorScreen> {
-  late MediaSession current;
-  MediaSession? comparison;
+  late InspectionSubject current;
+  InspectionSubject? comparison;
   late _View view;
   bool pending = false;
   String query = '';
   String? issue;
   final picked = <String>{};
   final search = TextEditingController();
+  final scroll = ScrollController();
   final extra = <String, List<InspectedTag>>{};
   final failed = <String>{};
   int request = 0;
 
-  Inspection reportFor(MediaSession s) => Inspection(
-    s,
-    widget.capabilities.fieldsFor(s.inspection.kind),
-    extra[s.id] ?? const [],
-  );
+  Inspection reportFor(InspectionSubject s) {
+    if (s.readOnly) return Inspection.observe(s.observation!);
+    final project = s.session!;
+    return Inspection(
+      project,
+      widget.capabilities!.fieldsFor(project.inspection.kind),
+      extra[s.id] ?? const [],
+    );
+  }
+
+  Widget _preview(InspectionSubject s, {bool small = false}) {
+    final height = small ? 44.0 : 180.0;
+    final radius = BorderRadius.circular(small ? 10 : 20);
+    if (s.session != null) {
+      return MediaPreview(
+        session: s.session!,
+        height: height,
+        width: small ? 44 : null,
+        fit: small ? BoxFit.cover : BoxFit.contain,
+        borderRadius: radius,
+      );
+    }
+    final bytes = s.observation!.preview;
+    Widget fallback() => Center(
+      child: Icon(s.image ? CupertinoIcons.photo : CupertinoIcons.videocam),
+    );
+    return ClipRRect(
+      borderRadius: radius,
+      child: SizedBox(
+        width: small ? 44 : double.infinity,
+        height: height,
+        child: ColoredBox(
+          color: AppTheme.of(context).raised,
+          child: bytes == null
+              ? fallback()
+              : Image.memory(
+                  bytes,
+                  semanticLabel: 'Preview of ${s.displayName}',
+                  fit: small ? BoxFit.cover : BoxFit.contain,
+                  errorBuilder: (context, error, stack) => fallback(),
+                ),
+        ),
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -61,13 +118,14 @@ class _InspectorScreenState extends State<InspectorScreen> {
   @override
   void dispose() {
     request++;
+    scroll.dispose();
     search.dispose();
     super.dispose();
   }
 
   Future<void> _read() async {
     final api = widget.documents;
-    if (api == null) return;
+    if (api == null || current.readOnly) return;
     final id = ++request;
     final items = [
       current,
@@ -93,7 +151,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
   }
 
   Future<void> _choose(bool right) async {
-    final selected = await showModalBottomSheet<MediaSession>(
+    final selected = await showModalBottomSheet<InspectionSubject>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -104,17 +162,9 @@ class _InspectorScreenState extends State<InspectorScreen> {
             for (final s in widget.sources)
               if (!right || s.id != current.id)
                 ListTile(
-                  leading: MediaPreview(
-                    session: s,
-                    width: 44,
-                    height: 44,
-                    fit: BoxFit.cover,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+                  leading: _preview(s, small: true),
                   title: Text(s.displayName),
-                  subtitle: Text(
-                    '${s.inspection.kind.label} · ${s.inspection.sizeLabel}',
-                  ),
+                  subtitle: Text('${s.format} · ${s.sizeLabel}'),
                   trailing: s.id == (right ? comparison : current)?.id
                       ? const Icon(CupertinoIcons.check_mark)
                       : null,
@@ -170,20 +220,28 @@ class _InspectorScreenState extends State<InspectorScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Review report',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 22),
-                ),
-                const SizedBox(height: 8),
-                const Footnote(
-                  'This includes the original filename and any readable personal or location tags. Only share it with someone you trust.',
-                ),
-                const SizedBox(height: 8),
                 Expanded(
                   child: SingleChildScrollView(
-                    child: SelectableText(
-                      action == 'json' ? data.jsonText() : lines.join('\n'),
-                      style: const TextStyle(fontSize: 13.5, height: 1.45),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'Review report',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Footnote(
+                          'This report includes the original filename and any readable names or location tags. Review it before sharing.',
+                        ),
+                        const SizedBox(height: 14),
+                        SelectableText(
+                          action == 'json' ? data.jsonText() : lines.join('\n'),
+                          style: const TextStyle(fontSize: 13.5, height: 1.45),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -372,52 +430,270 @@ class _InspectorScreenState extends State<InspectorScreen> {
     );
   }
 
+  Widget _switchViews(bool multiple) {
+    final available = [
+      for (final part in _View.values)
+        if (part != _View.compare || multiple) part,
+    ];
+    final colors = AppTheme.of(context);
+    return LayoutBuilder(
+      builder: (context, limits) {
+        final scale = MediaQuery.textScalerOf(context).scale(13.5);
+        final columns = limits.maxWidth >= available.length * scale * 6.4
+            ? available.length
+            : limits.maxWidth >= 13 * scale
+            ? 2
+            : 1;
+        final width = (limits.maxWidth - 8 - (columns - 1) * 2) / columns;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.raised,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Wrap(
+              spacing: 2,
+              runSpacing: 2,
+              children: [
+                for (final part in available)
+                  SizedBox(
+                    width: width,
+                    child: Semantics(
+                      selected: view == part,
+                      button: true,
+                      child: Material(
+                        color: view == part
+                            ? colors.surface
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          key: ValueKey('inspect-${part.name}'),
+                          onTap: pending
+                              ? null
+                              : () {
+                                  if (view == part) return;
+                                  if (scroll.hasClients) scroll.jumpTo(0);
+                                  setState(() => view = part);
+                                  _read();
+                                },
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 44),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 6,
+                              ),
+                              child: Center(
+                                child: Text(
+                                  switch (part) {
+                                    _View.summary => 'Simple',
+                                    _View.tags => 'Advanced',
+                                    _View.privacy => 'Privacy',
+                                    _View.compare => 'Compare',
+                                  },
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    letterSpacing: -.25,
+                                    fontWeight: view == part
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: view == part
+                                        ? colors.text
+                                        : colors.muted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _detail(
+    (String, String) key,
+    List<String>? first,
+    List<String>? second,
+  ) async {
+    final id = Inspection.canonical(key.$2);
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${key.$1} · ${key.$2}',
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (Inspection.explanations[id]
+                  case final String description) ...[
+                const SizedBox(height: 8),
+                Footnote(description),
+              ],
+              for (final pair in [
+                ('A', current, first),
+                ('B', comparison!, second),
+              ]) ...[
+                SectionLabel('${pair.$1} · ${pair.$2.displayName}'),
+                if (pair.$3 == null) const Footnote('Not found'),
+                if (pair.$3 != null)
+                  for (final entry in pair.$3!)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: SelectableText(entry),
+                      trailing: IconButton(
+                        icon: const Icon(CupertinoIcons.doc_on_doc),
+                        tooltip: 'Copy ${pair.$1} value',
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _copy(entry);
+                        },
+                      ),
+                    ),
+              ],
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Done'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _comparison(Inspection a, Inspection b) {
-    Map<String, String> values(Inspection x) => {
-      for (final entry in x.fields)
-        if (entry.tag.group != 'Inspection')
-          '${entry.tag.group} · ${entry.tag.name}': entry.tag.value,
-    };
+    Map<(String, String), List<String>> values(Inspection x) {
+      final grouped = <(String, String), List<String>>{};
+      for (final e in x.fields) {
+        if (e.tag.group == 'Inspection') continue;
+        (grouped[(e.tag.group, e.tag.name)] ??= []).add(e.tag.value);
+      }
+      for (final entries in grouped.values) {
+        entries.sort();
+      }
+      return grouped;
+    }
+
+    String heading((String, String) key) {
+      final field = Inspection.fieldIndex[Inspection.canonical(key.$2)];
+      final name = field?.label ?? key.$2;
+      if (key.$1 == 'File') return name;
+      return '${key.$1} · $name';
+    }
+
+    String readable(List<String>? data) {
+      if (data == null) return 'Not found';
+      if (data.length == 1) return data.single;
+      return data.indexed.map((e) => '${e.$1 + 1}. ${e.$2}').join('\n');
+    }
+
     final first = values(a), second = values(b);
     final keys =
         {...first.keys, ...second.keys}
             .where(
               (k) =>
-                  first[k] != second[k] &&
-                  '$k ${first[k] ?? ''} ${second[k] ?? ''}'
+                  !listEquals(first[k], second[k]) &&
+                  '${heading(k)} ${k.$2} ${readable(first[k])} ${readable(second[k])}'
                       .toLowerCase()
                       .contains(query.toLowerCase()),
             )
             .toList()
-          ..sort();
+          ..sort((a, b) => heading(a).compareTo(heading(b)));
+    final pair = widget.sources.length == 2;
+    final colors = AppTheme.of(context);
+    void swap() => setState(() {
+      final old = current;
+      current = comparison!;
+      comparison = old;
+      picked.clear();
+      issue = null;
+    });
     return [
       InsetGroup(
         children: [
           ActionRow(
-            icon: CupertinoIcons.photo,
+            icon: a.source.image
+                ? CupertinoIcons.photo
+                : CupertinoIcons.videocam,
             title: 'A · ${a.source.displayName}',
-            onTap: pending ? null : () => _choose(false),
+            onTap: pending || pair ? null : () => _choose(false),
           ),
           ActionRow(
-            icon: CupertinoIcons.photo_on_rectangle,
+            icon: b.source.image
+                ? CupertinoIcons.photo_on_rectangle
+                : CupertinoIcons.videocam,
             title: 'B · ${b.source.displayName}',
-            onTap: pending ? null : () => _choose(true),
+            onTap: pending || pair ? null : () => _choose(true),
+            trailing: pair
+                ? IconButton(
+                    tooltip: 'Swap files',
+                    onPressed: pending ? null : swap,
+                    icon: Icon(
+                      CupertinoIcons.arrow_up_arrow_down,
+                      color: colors.accent,
+                      size: 19,
+                    ),
+                  )
+                : null,
           ),
         ],
       ),
-      const SectionLabel('Differences'),
+      SectionLabel(query.isEmpty ? 'Differences' : 'Matching differences'),
       if (keys.isEmpty && !pending)
-        const Footnote('No differences found in the displayed fields.'),
+        Footnote(
+          query.isEmpty
+              ? 'No differences found in the displayed fields.'
+              : 'No differences match this search.',
+        ),
       for (final key in keys)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: InsetGroup(
             children: [
               ListTile(
-                title: Text(key),
-                subtitle: Text(
-                  'A   ${first[key] ?? 'Not found'}\nB   ${second[key] ?? 'Not found'}',
+                title: Text(
+                  heading(key),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15,
+                  ),
                 ),
+                subtitle: Text(
+                  'A   ${readable(first[key])}\nB   ${readable(second[key])}',
+                  maxLines: 6,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    height: 1.4,
+                    color: colors.muted,
+                  ),
+                ),
+                trailing: Icon(
+                  CupertinoIcons.chevron_forward,
+                  size: 15,
+                  color: colors.subtle,
+                ),
+                onTap: () => _detail(key, first[key], second[key]),
               ),
             ],
           ),
@@ -434,6 +710,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
     for (final e in fields) {
       if (query.isEmpty &&
           view == _View.summary &&
+          !(current.readOnly && Inspection.fieldIndex.containsKey(e.key)) &&
           !{
             'File',
             'Camera',
@@ -487,11 +764,18 @@ class _InspectorScreenState extends State<InspectorScreen> {
               children: [
                 Expanded(
                   child: ListView(
+                    controller: scroll,
                     padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
                     children: [
                       if (view == _View.summary && query.isEmpty) ...[
-                        MediaPreview(session: current, height: 180),
+                        _preview(current),
                         const SizedBox(height: 10),
+                        if (current.readOnly) ...[
+                          const Footnote(
+                            'Read only · This selection stays out of your projects. You can save a report without changing the files.',
+                          ),
+                          const SizedBox(height: 10),
+                        ],
                       ],
                       if (multiple && view != _View.compare) ...[
                         InsetGroup(
@@ -509,35 +793,25 @@ class _InspectorScreenState extends State<InspectorScreen> {
                       CupertinoSearchTextField(
                         key: const Key('tagSearch'),
                         controller: search,
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: AppTheme.of(context).text,
+                          fontSize: 16,
+                        ),
+                        placeholderStyle: Theme.of(context).textTheme.bodyLarge
+                            ?.copyWith(
+                              color: AppTheme.of(context).muted,
+                              fontSize: 16,
+                            ),
+                        backgroundColor: AppTheme.of(context).raised,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 12,
+                        ),
                         placeholder: 'Search names or values',
                         onChanged: (v) => setState(() => query = v.trim()),
                       ),
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          for (final part in _View.values)
-                            if (part != _View.compare || multiple)
-                              ChoiceChip(
-                                key: ValueKey('inspect-${part.name}'),
-                                showCheckmark: false,
-                                label: Text(switch (part) {
-                                  _View.summary => 'Simple',
-                                  _View.tags => 'Advanced',
-                                  _View.privacy => 'Privacy',
-                                  _View.compare => 'Compare',
-                                }),
-                                selected: view == part,
-                                onSelected: pending
-                                    ? null
-                                    : (_) {
-                                        setState(() => view = part);
-                                        _read();
-                                      },
-                              ),
-                        ],
-                      ),
+                      _switchViews(multiple),
                       if (pending) const LinearProgressIndicator(minHeight: 2),
                       if (limitation) ...[
                         const Footnote(
@@ -548,7 +822,10 @@ class _InspectorScreenState extends State<InspectorScreen> {
                           child: const Text('Try again'),
                         ),
                       ],
-                      if (report.repeated.isNotEmpty || report.competing) ...[
+                      if (view != _View.compare &&
+                          view != _View.privacy &&
+                          query.isEmpty &&
+                          (report.repeated.isNotEmpty || report.competing)) ...[
                         const SizedBox(height: 10),
                         InsetGroup(
                           children: [
@@ -595,7 +872,9 @@ class _InspectorScreenState extends State<InspectorScreen> {
                         if (view == _View.privacy) ...[
                           const SizedBox(height: 12),
                           Footnote(
-                            report.timedLocation
+                            current.readOnly
+                                ? 'Reports may contain location, names and timestamps. Review them before sharing.'
+                                : report.timedLocation
                                 ? 'Timed metadata was found. Removing a location tag may leave a location track.'
                                 : 'These tags can reveal information. Technical or unreadable data may remain. Open Manual editing to choose what to remove.',
                           ),
@@ -633,8 +912,10 @@ class _InspectorScreenState extends State<InspectorScreen> {
                         ],
                       ],
                       const SizedBox(height: 16),
-                      const Footnote(
-                        'These values come from the original. Tap a field for its meaning. Tags describe the file and cannot prove its origin.',
+                      Footnote(
+                        view == _View.compare
+                            ? 'Tap a difference for the original tag and both values. Report options use file A.'
+                            : 'Tap a field for details. Tags describe a file and cannot prove its origin.',
                       ),
                     ],
                   ),

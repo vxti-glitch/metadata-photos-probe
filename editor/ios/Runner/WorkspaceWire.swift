@@ -100,6 +100,15 @@ enum WorkspaceWire {
         }
     }
 
+    struct InspectFiles {
+        static let method = "workspace.inspectFiles"
+        let requestId: UUID
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["requestId"])
+            requestId = try WorkspaceWire.uuid(data["requestId"])
+        }
+    }
+
     struct RunDiagnostics {
         static let method = "workspace.runDiagnostics"
         init(_ raw: Any?) throws {

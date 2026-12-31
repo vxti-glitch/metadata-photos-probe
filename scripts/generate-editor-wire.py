@@ -11,6 +11,7 @@ API = {
     "executePlan": "sessionId:uuid planId:uuid attempt:integer patch:patch expectedName:name sourceDigest:digest automaticSave:bool",
     "acquire": "requestId:uuid source:text",
     "inspectTags": "sessionId:uuid",
+    "inspectFiles": "requestId:uuid",
     "runDiagnostics": "",
     "checkUpdates": "",
     "openUpdate": "",

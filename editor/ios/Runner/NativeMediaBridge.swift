@@ -151,6 +151,9 @@ final class NativeMediaBridge: NSObject {
                     if let data = info["preview"] as? Data { info["preview"] = FlutterStandardTypedData(bytes: data) }
                     return WorkspaceWire.reply(info)
                 }
+            case WorkspaceWire.InspectFiles.method:
+                let request = try WorkspaceWire.InspectFiles(call.arguments)
+                try presentFiles(result: result, batch: true, request: request.requestId, inspection: true)
             case WorkspaceWire.InspectTags.method:
                 let request = try WorkspaceWire.InspectTags(call.arguments)
                 try perform(result: result) {
@@ -439,11 +442,12 @@ final class NativeMediaBridge: NSObject {
         return controller
     }
 
-    private func presentFiles(result: @escaping FlutterResult, batch: Bool = false, request: UUID? = nil) throws {
+    private func presentFiles(result: @escaping FlutterResult, batch: Bool = false, request: UUID? = nil, inspection: Bool = false) throws {
         let controller = try presenter()
         let token = try start(result)
         var types: [UTType] = [.jpeg, .heic, .png, .mpeg4Movie, .quickTimeMovie]
         if let heif = UTType(filenameExtension: "heif"), !types.contains(heif) { types.append(heif) }
+        if inspection { types = [.image, .movie, .rawImage] }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
         picker.allowsMultipleSelection = batch
         let delegate = NativePickerDelegate(token: token)
@@ -451,9 +455,13 @@ final class NativeMediaBridge: NSObject {
             guard let self, self.gate.isCurrent(token), !self.gate.canceled else { return }
             picker?.dismiss(animated: true)
             self.presentedPicker = nil
-            self.acquire(urls.map { Selection.file($0) }, token: token, request: request, batch: batch)
+            if inspection, let request { self.inspectFiles(urls, token: token, request: request) }
+            else { self.acquire(urls.map { Selection.file($0) }, token: token, request: request, batch: batch) }
         }
-        delegate.onCancel = { [weak self] token in self?.finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil) }
+        delegate.onCancel = { [weak self] token in
+            if inspection { self?.finish(token, value: WorkspaceWire.reply(["reports": []])) }
+            else { self?.finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil) }
+        }
         picker.delegate = delegate; pickerDelegate = delegate; presentedPicker = picker
         picker.presentationController?.delegate = delegate
         controller.present(picker, animated: true)
@@ -611,6 +619,33 @@ final class NativeMediaBridge: NSObject {
         guard Set(parsed.map { $0.id }).count == parsed.count,
               Set(parsed.map { $0.output }).count == parsed.count else { throw NativeMediaError.invalidArgument }
         return parsed
+    }
+
+    private func inspectFiles(_ urls: [URL], token: UUID, request: UUID) {
+        guard urls.count <= 2 else {
+            finish(token, value: Self.flutterError(ReadOnlyIssue.count))
+            return
+        }
+        importMeter = ImportMeter(id: request, total: urls.count)
+        task = Task {
+            do {
+                var reports = [[String: Any]]()
+                for (index, url) in urls.enumerated() {
+                    try Task.checkCancellation()
+                    let number = index + 1
+                    report(token, number, ImportStep(.preparing))
+                    let value = try await store.observeFile(url) { [weak self] phase, percent in
+                        let step = ImportStep(phase, percent)
+                        Task { @MainActor [weak self] in self?.report(token, number, step) }
+                    }
+                    try Task.checkCancellation()
+                    reports.append(value.bridgeMap())
+                }
+                finish(token, value: WorkspaceWire.reply(["reports": reports]))
+            } catch {
+                finish(token, value: Self.flutterError(error))
+            }
+        }
     }
 
     private enum Selection {
@@ -810,6 +845,8 @@ final class NativeMediaBridge: NSObject {
         let code: String, message: String
         if error is CancellationError { return FlutterError(code: "canceled", message: "Operation canceled.", details: nil) }
         switch error {
+        case let issue as ReadOnlyIssue:
+            code = "inspection"; message = issue.message
         case let issue as ImportIssue:
             code = "import"; message = issue.message
         case DeliveryFailure.addAccess: code = "photo_add_access"; message = "Allow adding to Photos in Settings, or export to Files."

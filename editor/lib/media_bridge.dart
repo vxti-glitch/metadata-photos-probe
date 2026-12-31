@@ -9,6 +9,7 @@ import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
 import 'workspace/workspace_wire.dart';
 import 'workspace/acquisition.dart';
+import 'workspace/observation.dart';
 import 'workspace/recovery.dart' show newPlanId;
 export 'workspace/acquisition.dart' show BatchImport;
 import 'workspace/storage.dart';
@@ -61,6 +62,7 @@ class NativeMediaBridge
         MediaBridge,
         JobExecutor,
         MediaAcquisition,
+        FileObserver,
         DocumentExchange,
         DocumentSharing,
         DeliveryService,
@@ -428,6 +430,25 @@ class NativeMediaBridge
   Future<BatchImport> acquire(
     ImportSource source,
     void Function(ImportProgress) progress,
+  ) => _withProgress(
+    progress,
+    (id) async => BatchImport.decode(
+      await _workspace.acquire(requestId: id, source: source.name),
+    ),
+  );
+
+  @override
+  Future<List<FileObservation>> inspectFiles(
+    void Function(ImportProgress) onProgress,
+  ) => _withProgress(
+    onProgress,
+    (id) async =>
+        FileObservation.decode(await _workspace.inspectFiles(requestId: id)),
+  );
+
+  Future<T> _withProgress<T>(
+    void Function(ImportProgress) progress,
+    Future<T> Function(String) action,
   ) async {
     if (_acquiring) throw PlatformException(code: 'busy');
     _acquiring = true;
@@ -445,9 +466,7 @@ class NativeMediaBridge
         }
         return null;
       });
-      return BatchImport.decode(
-        await _workspace.acquire(requestId: id, source: source.name),
-      );
+      return await action(id);
     } finally {
       _acquiring = false;
       _channel.setMethodCallHandler(null);

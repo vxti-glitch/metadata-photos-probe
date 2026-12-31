@@ -99,7 +99,7 @@ actor NativeSessionStore {
     let previewRoot: URL
     let autoExportRoot: URL?
     let authorize: @Sendable () async throws -> Void
-    private let mediaSizeLimit: Int64
+    let mediaSizeLimit: Int64
     private let processOperation: @Sendable (URL, URL, CameraPatch) async throws -> ProcessingResult
     private let metadataProcessOperation: @Sendable (URL, URL, MetadataPatch) async throws -> ProcessingResult
     private let previousRoot: URL?
