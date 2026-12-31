@@ -71,6 +71,11 @@ class WorkspaceWire {
     required Map<String, Object?> payload,
   }) => _request('writeDocument', {'kind': kind, 'payload': payload});
 
+  Future<Map<String, Object?>> shareDocument({
+    required String kind,
+    required Map<String, Object?> payload,
+  }) => _request('shareDocument', {'kind': kind, 'payload': payload});
+
   Future<Map<String, Object?>> readDocument({required String kind}) =>
       _request('readDocument', {'kind': kind});
 

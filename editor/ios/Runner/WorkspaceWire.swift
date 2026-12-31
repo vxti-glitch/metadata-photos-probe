@@ -134,6 +134,17 @@ enum WorkspaceWire {
         }
     }
 
+    struct ShareDocument {
+        static let method = "workspace.shareDocument"
+        let kind: String
+        let payload: [String: Any]
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["kind", "payload"])
+            kind = try WorkspaceWire.text(data["kind"])
+            payload = try WorkspaceWire.parameters(data["payload"])
+        }
+    }
+
     struct ReadDocument {
         static let method = "workspace.readDocument"
         let kind: String

@@ -64,7 +64,36 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
-    func testStorageRemovesOnlyTemporaryCopiesAndKeepsTheVerifiedResult() async throws {
+    func testCleanupRetainsConfirmedAutomaticCopyAndPrivateOutput() async throws {
+        // Seed an actual JPEG with the requested camera, then run the independent
+        // exact-byte comparison. This isolates auto-save and cleanup from rewriting.
+        let camera = CameraPatch(make: "Apple", model: "Fixture")
+        let input = folder.appendingPathComponent("with-camera.jpg")
+        _ = try await MetadataEngine.process(source: image, output: input, patch: camera)
+        let store = NativeSessionStore(authorize: {}, root: root, previousRoot: old,
+            autoExportRoot: published, processOperation: { source, target, requested in
+                try FileManager.default.copyItem(at: source, to: target)
+                let before = try await MetadataEngine.inspect(source)
+                let after = try await MetadataEngine.inspect(target)
+                let comparison = try await MediaIntegrity.compare(source: source, output: target, patch: requested)
+                return ProcessingResult(outputURL: target, sourceInspection: before,
+                    outputInspection: after, integrity: comparison)
+            })
+        let original = try await store.importFile(input)
+        let session = try await store.process(sessionID: original.id, patch: camera)
+        let result = try XCTUnwrap(session.processing)
+        XCTAssertNotNil(result.autoExportFolder)
+        XCTAssertEqual(result.integrity.status, .verified)
+        let visible = published.appendingPathComponent(try XCTUnwrap(result.outputDisplayName))
+        let staged = try await store.exportCopyURL(sessionID: original.id, processingID: result.id, acknowledgeIncomplete: false)
+        _ = try await store.clearTemporary()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertEqual(try WholeFileDigest.sha256(visible), result.outputSHA256)
+        let retained = try await store.exportURL(sessionID: original.id, processingID: result.id, acknowledgeIncomplete: false)
+        XCTAssertEqual(try WholeFileDigest.sha256(retained), result.outputSHA256)
+    }
+
+    func testEditedJPEGRemainsPrivateAndReviewableAfterCleanup() async throws {
         let store = workspace()
         let original = try await store.importFile(image)
         let patch = MetadataPatch(values: ["make":.string("Apple")], removals: [])
@@ -72,8 +101,15 @@ final class WorkspaceTests: XCTestCase {
         let output = try XCTUnwrap(edited.processing)
         let name = try XCTUnwrap(output.outputDisplayName)
         let publicURL = published.appendingPathComponent(name)
-        let publicBytes = try Data(contentsOf: publicURL)
-        let copy = try await store.exportCopyURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: false)
+        XCTAssertEqual(output.integrity.status, .incomplete)
+        XCTAssertNil(output.autoExportFolder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: publicURL.path))
+        do {
+            _ = try await store.exportCopyURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: false)
+            XCTFail("Opened the handoff without acknowledgment")
+        } catch NativeMediaError.unsupported { }
+        let copy = try await store.exportCopyURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: true)
+        let approved = try Data(contentsOf: copy)
         let info = try await store.storageSnapshot()
         XCTAssertEqual(info["count"] as? Int, 1)
         XCTAssertEqual(info["sources"] as? Int64, original.inspection.byteCount)
@@ -82,7 +118,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(clean["previews"] as? Int64, 0)
         XCTAssertEqual(clean["temporary"] as? Int64, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
-        XCTAssertEqual(try Data(contentsOf: publicURL), publicBytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: publicURL.path))
         let details = try await store.inspectOutput(sessionID: original.id, processingID: output.id)
         let tags = try XCTUnwrap(details["entries"] as? [[String: String]])
         XCTAssertTrue(tags.contains { $0["value"] == "Apple" })
@@ -91,8 +127,8 @@ final class WorkspaceTests: XCTestCase {
             _ = try await store.inspectOutput(sessionID: original.id, processingID: UUID())
             XCTFail("Accepted an unrelated output")
         } catch NativeMediaError.notFound { }
-        let available = try await store.exportURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: false)
-        XCTAssertEqual(try Data(contentsOf: available), publicBytes)
+        let available = try await store.exportURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: true)
+        XCTAssertEqual(try Data(contentsOf: available), approved)
     }
 
     func testReportsUseTheSelectedSourceWithoutEmbeddingPathOrBinaryData() async throws {

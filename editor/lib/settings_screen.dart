@@ -8,6 +8,7 @@ import 'legal_documents.dart';
 import 'license_gate.dart';
 import 'media_bridge.dart';
 import 'settings_destinations.dart';
+import 'workspace/preset_library.dart';
 
 /// Simple grouped Settings; every tool opens a focused destination.
 class SettingsScreen extends StatelessWidget {
@@ -200,7 +201,10 @@ class SettingsScreen extends StatelessWidget {
                         icon: Icons.bookmark_outline_rounded,
                         onTap: () => _open(
                           context,
-                          SavedPresetsSettingsPage(controller: controller),
+                          PresetLibrary(
+                            controller: controller,
+                            onOpenEditor: onOpenEditor,
+                          ),
                         ),
                       ),
                     ],

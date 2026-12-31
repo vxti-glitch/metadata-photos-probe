@@ -9,6 +9,10 @@ abstract interface class DocumentExchange {
   Future<Map<String, Object?>?> importDocument(DocumentKind kind);
 }
 
+abstract interface class DocumentSharing {
+  Future<bool> shareDocument(DocumentKind kind, Map<String, Object?> document);
+}
+
 class InspectedTag {
   const InspectedTag(this.group, this.name, this.value);
   final String group, name, value;

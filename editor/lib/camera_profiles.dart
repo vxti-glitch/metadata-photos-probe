@@ -355,12 +355,35 @@ class RandomizationSettings {
 }
 
 class SavedPreset {
-  SavedPreset(this.id, this.name, this.patch, {this.recipe});
+  SavedPreset(
+    this.id,
+    this.name,
+    this.patch, {
+    this.recipe,
+    this.folder = '',
+    this.favorite = false,
+  });
+  final String folder;
+  final bool favorite;
+  SavedPreset revised({
+    String? id,
+    String? name,
+    String? folder,
+    bool? favorite,
+  }) => SavedPreset.decode({
+    ...toMap(),
+    'id': id ?? this.id,
+    'name': (name ?? this.name).trim(),
+    'folder': (folder ?? this.folder).trim(),
+    'favorite': favorite ?? this.favorite,
+  });
   final String id, name;
   final MetadataPatch patch;
   final ProfileRecipe? recipe;
   Map<String, Object?> toMap() => {
     'schemaVersion': 1,
+    if (folder.isNotEmpty) 'folder': folder,
+    if (favorite) 'favorite': true,
     'id': id,
     'name': name,
     'patch': patch.toMap(),
@@ -374,11 +397,20 @@ class SavedPreset {
     final name = requiredString(m, 'name');
     final invalidName = validatePresetName(name);
     if (invalidName != null) throw FormatException(invalidName);
+    final folder = m['folder'] ?? '';
+    final favorite = m['favorite'] ?? false;
+    if (folder is! String ||
+        favorite is! bool ||
+        (folder.isNotEmpty && validatePresetName(folder) != null)) {
+      throw const FormatException('Check the preset folder or favorite.');
+    }
     return SavedPreset(
       identifier(m, 'id'),
       name,
       MetadataPatch.decode(m['patch']),
       recipe: m['recipe'] == null ? null : ProfileRecipe.decode(m['recipe']),
+      folder: folder.trim(),
+      favorite: favorite,
     );
   }
 }
@@ -386,6 +418,10 @@ class SavedPreset {
 String? validatePresetName(String name) {
   final trimmed = name.trim();
   if (trimmed.isEmpty) return 'Preset name must not be empty.';
+  if (RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]')
+      .hasMatch(name)) {
+    return 'Use a single line of readable text.';
+  }
   if (utf8.encode(name).length > 128) {
     return 'Preset name must be no more than 128 UTF-8 bytes.';
   }

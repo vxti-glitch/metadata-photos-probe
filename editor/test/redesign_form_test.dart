@@ -128,6 +128,11 @@ void main() {
         await tester.ensureVisible(preset);
         await tester.tap(preset);
         await tester.pumpAndSettle();
+        if (guarded) {
+          expect(find.textContaining('Includes a location'), findsWidgets);
+          expect(bridge.processes, 0);
+          await tap(tester, 'acceptPresetFile');
+        }
         await tap(tester, 'primaryeditAction');
         await tap(tester, 'primaryreviewAction');
         expect(bridge.patches[sourceId]!.single.equivalent(patch), isTrue);

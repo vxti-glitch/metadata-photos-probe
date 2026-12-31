@@ -122,6 +122,18 @@ final class NativeMediaBridge: NSObject {
                     let fields = try await self.store.reportFields(for: request.sessionId)
                     return WorkspaceWire.reply(["entries": fields])
                 }
+            case WorkspaceWire.ShareDocument.method:
+                let request = try WorkspaceWire.ShareDocument(call.arguments)
+                let document = try WorkspaceDocument(kind: request.kind)
+                let token = try start { response in
+                    if let reply = response as? [String: Any] { result(WorkspaceWire.reply(reply)) }
+                    else { result(response) }
+                }
+                do {
+                    let output = try document.stage(request.payload)
+                    documentToRelease = (document, output)
+                    try presentShare(urls: [output], token: token)
+                } catch { finish(token, value: Self.flutterError(error)) }
             case WorkspaceWire.WriteDocument.method:
                 let request = try WorkspaceWire.WriteDocument(call.arguments)
                 let document = try WorkspaceDocument(kind: request.kind)

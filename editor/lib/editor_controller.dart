@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,12 +9,16 @@ import 'camera/library.dart';
 import 'metadata_patch.dart';
 import 'workspace/recovery.dart';
 import 'workspace/places.dart';
+import 'workspace/presets.dart';
+import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
 import 'workspace/job_executor.dart';
 export 'workspace/recovery.dart' show QueueItem, WorkStage;
 
 import 'media_bridge.dart';
 import 'media_models.dart';
+
+part 'workspace/preset_actions.dart';
 
 enum EditorOperation {
   loading,
@@ -33,6 +36,18 @@ class EditorController extends ChangeNotifier {
   EditorController(this.bridge);
   final MediaBridge bridge;
   List<SavedPreset> presets = [];
+  Set<String> disabledWorkflows = {};
+  SavedPreset? pendingPreset;
+  Workflow? pendingWorkflow;
+  int presetRevision = 0;
+  void stagePreset({SavedPreset? preset, Workflow? workflow}) {
+    if (busy || !ready || (preset == null) == (workflow == null)) return;
+    pendingPreset = preset;
+    pendingWorkflow = workflow;
+    presetRevision++;
+    _emit();
+  }
+
   CameraLibrary cameras = const CameraLibrary();
   PlaceBook places = const PlaceBook();
   RandomizationSettings? lastGeneration;
@@ -106,6 +121,8 @@ class EditorController extends ChangeNotifier {
       if (_stateRestored) 'automaticSave': automaticSave,
       if (_stateRestored) 'cameras': cameras.toMap(),
       if (_stateRestored) 'places': places.toMap(),
+      if (_stateRestored)
+        'disabledWorkflows': disabledWorkflows.toList()..sort(),
       if (_stateRestored && lastGeneration != null)
         'generation': lastGeneration!.withoutLocation().toMap(),
       if (_unreadableGeneration != null)
@@ -413,6 +430,8 @@ class EditorController extends ChangeNotifier {
   void select(MediaSession? session) {
     if (busy || !ready) return;
     isBatchMode = false;
+    pendingPreset = null;
+    pendingWorkflow = null;
     selected = session;
     acknowledgedProcessingId = null;
     error = null;
@@ -474,6 +493,8 @@ class EditorController extends ChangeNotifier {
   void exitBatchEditing() {
     if (busy || !ready) return;
     isBatchMode = false;
+    pendingPreset = null;
+    pendingWorkflow = null;
     selected = null;
     acknowledgedProcessingId = null;
     _emit();
@@ -698,6 +719,13 @@ class EditorController extends ChangeNotifier {
     }
     final restored = RestoredWorkspace.read(state, sessions);
     presets = restored.presets;
+    final disabled = state['disabledWorkflows'];
+    disabledWorkflows = disabled is List
+        ? disabled
+              .whereType<String>()
+              .where((k) => Workflow.values.any((e) => e.name == k))
+              .toSet()
+        : {};
     places = PlaceBook.read(state['places']);
     queue = restored.jobs;
     _isolatedPresets = restored.rejectedPresets;
@@ -808,59 +836,43 @@ class EditorController extends ChangeNotifier {
     String name,
     MetadataPatch patch, {
     ProfileRecipe? recipe,
+    String folder = '',
   }) => _run(EditorOperation.deleting, (_) async {
-    final bytes = List<int>.generate(16, (_) => Random.secure().nextInt(256));
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    final h = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    final id =
-        '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
-    final preset = SavedPreset.decode({
-      'schemaVersion': 1,
-      'id': id,
-      'name': name.trim(),
-      'patch': patch.toMap(),
-      if (recipe != null) 'recipe': recipe.toMap(),
-    });
-    final before = List<SavedPreset>.of(presets);
-    presets = [...presets, preset];
-    try {
-      await _persist();
-    } catch (_) {
-      presets = before;
-      rethrow;
-    }
-    notice = 'Preset saved.';
+    final item = SavedPreset.decode(
+      SavedPreset(
+        newPlanId(),
+        name.trim(),
+        patch,
+        recipe: recipe,
+        folder: folder.trim(),
+      ).toMap(),
+    );
+    await _commitPresets(PresetBundle.append(presets, [item]), 'Preset saved.');
   });
+
   Future<void> deletePreset(SavedPreset preset) =>
       _run(EditorOperation.deleting, (_) async {
-        final before = List<SavedPreset>.of(presets);
-        presets = presets.where((p) => p.id != preset.id).toList();
-        try {
-          await _persist();
-        } catch (_) {
-          presets = before;
-          rethrow;
-        }
+        await _commitPresets(
+          presets.where((p) => p.id != preset.id).toList(),
+          'Preset deleted.',
+        );
       });
+
   Future<void> importPreset() => _run(EditorOperation.importing, (_) async {
     final raw = await bridge.importPreset();
     if (raw == null) return;
-    final preset = SavedPreset.decode(raw);
-    final before = List<SavedPreset>.of(presets);
-    presets = [...presets.where((p) => p.id != preset.id), preset];
-    try {
-      await _persist();
-    } catch (_) {
-      presets = before;
-      rethrow;
-    }
-    notice = 'Preset imported.';
+    await _commitPresets(
+      PresetBundle.append(presets, [PresetBundle.entry(raw)]),
+      'Preset imported.',
+    );
   });
+
   Future<void> exportPreset(SavedPreset preset) =>
       _run(EditorOperation.exporting, (_) async {
-        await bridge.exportPreset(preset.toMap());
+        final exported = await bridge.exportPreset(preset.toMap());
+        if (exported) notice = 'Preset exported.';
       });
+
   Future<void> verifyOriginal() => _run(EditorOperation.importing, (_) async {
     final source = selected;
     final output = source?.processing;

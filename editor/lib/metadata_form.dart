@@ -15,6 +15,9 @@ import 'workspace/override_editor.dart';
 import 'workspace/selection_editor.dart';
 import 'workspace/storage.dart';
 import 'workspace/places.dart';
+import 'workspace/presets.dart';
+import 'workspace/preset_library.dart';
+import 'settings_destinations.dart' show confirmSettingsAction;
 import 'workspace/location_editor.dart';
 import 'workspace/review.dart';
 import 'workspace/removal.dart';
@@ -37,6 +40,7 @@ import 'app_theme.dart';
 import 'media_preview.dart';
 
 part 'workspace/draft_history.dart';
+part 'workspace/preset_draft.dart';
 part 'workspace/review_stage.dart';
 
 enum _FormStage { edit, review, result }
@@ -95,6 +99,8 @@ class _MetadataFormState extends State<MetadataForm>
   NameOptions _nameOptions = const NameOptions();
   bool _preparingDraft = false;
   bool _startingCopy = false;
+  int _consumingRev = -1;
+  String? _presetId, _appliedSignature;
   DraftStatus? _lastStatus;
   bool _named = false;
   void _publishStatus() {
@@ -477,6 +483,7 @@ class _MetadataFormState extends State<MetadataForm>
     bool notify = true,
     bool fromProfile = false,
   }) {
+    _presetId = null;
     profileBaseline = fromProfile ? patch : null;
     _quickDateSelected = false;
     explicitOverrides.clear();
@@ -789,6 +796,7 @@ class _MetadataFormState extends State<MetadataForm>
       for (final key in (inputs.keys.toList()..sort())) key: inputs[key]!.text,
     },
     'settings': settings.toMap(),
+    'presetId': _presetId,
     'profile': profile?.id,
     'camera': camera?.id,
     'overrides': explicitOverrides.toList()..sort(),
@@ -1723,6 +1731,7 @@ class _MetadataFormState extends State<MetadataForm>
         !_preparingDraft) {
       _history.observe(_snapshot());
     }
+    if (widget.fillAvailableSpace) _consumePreset();
     _publishStatus();
     final content = _stageContent(context);
     if (!widget.fillAvailableSpace) return content;
@@ -2400,7 +2409,7 @@ class _MetadataFormState extends State<MetadataForm>
                       ? _editNames
                       : null,
                 ),
-              _presets(context),
+              _quickPresets(),
               const SizedBox(height: 12),
               _manual(context),
               if (widget.batch) _batchTimestampControl(),
@@ -2452,7 +2461,10 @@ class _MetadataFormState extends State<MetadataForm>
     );
   }
 
-  Future<void> _inspectSources(List<MediaSession> sources) async {
+  Future<void> _inspectSources(
+    List<MediaSession> sources, {
+    bool canApply = true,
+  }) async {
     final api = widget.controller.bridge;
     final ordered = [
       ...sources,
@@ -2463,6 +2475,7 @@ class _MetadataFormState extends State<MetadataForm>
       MaterialPageRoute(
         builder: (ctx) => InspectorScreen(
           sources: ordered,
+          canApply: canApply,
           capabilities: widget.controller.capabilities!,
           allowed: {
             for (final key in supported)
@@ -3349,8 +3362,15 @@ class _MetadataFormState extends State<MetadataForm>
                             widget.controller.presets[i],
                           );
                         } else {
-                          widget.controller.deletePreset(
-                            widget.controller.presets[i],
+                          final preset = widget.controller.presets[i];
+                          confirmSettingsAction(
+                            context,
+                            widget.controller,
+                            title: 'Delete Preset?',
+                            body: 'Remove this preset from this phone?',
+                            action: 'Delete preset',
+                            onConfirm: () =>
+                                widget.controller.deletePreset(preset),
                           );
                         }
                       },
@@ -3716,6 +3736,7 @@ class _MetadataFormState extends State<MetadataForm>
         brand = choice?.model.brand;
         settings = config;
         _apply(resolved, notify: false, fromProfile: choice != null);
+        _presetId = preset.id;
         profileBaseline = generated?.patch;
         if (recipe != null) {
           explicitOverrides.addAll(recipe.overrides?.values.keys ?? const []);
@@ -3729,6 +3750,7 @@ class _MetadataFormState extends State<MetadataForm>
             ...resolved.removals,
           });
         }
+        _appliedSignature = _draftSignature();
         formError = null;
       });
       if (choice != null) {
@@ -3790,6 +3812,7 @@ class _MetadataFormState extends State<MetadataForm>
         context: context,
         builder: (context) => StatefulBuilder(
           builder: (context, update) => AlertDialog(
+            scrollable: true,
             title: const Text('Save preset'),
             content: Column(
               mainAxisSize: MainAxisSize.min,

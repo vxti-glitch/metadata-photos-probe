@@ -80,9 +80,15 @@ enum WorkspaceDocument: String, CaseIterable {
                 defer { try? handle.close() }
                 guard let data = try handle.read(upToCount: Self.maximum + 1), data.count <= Self.maximum,
                       let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      payload["document"] as? String == self.rawValue else { return }
+                      (payload["document"] as? String == self.rawValue ||
+                       (self == .presets && payload["document"] == nil && payload["schemaVersion"] as? Int == 1)) else { return }
                 try NativeSessionStore.validateEditorState(payload)
-                result = payload
+                if self == .presets, payload["document"] == nil {
+                    try NativeSessionStore.validatePreset(payload)
+                    result = ["document": self.rawValue, "version": 1, "items": [payload]]
+                } else {
+                    result = payload
+                }
             } catch { result = nil }
         }
         guard failure == nil, let result else {

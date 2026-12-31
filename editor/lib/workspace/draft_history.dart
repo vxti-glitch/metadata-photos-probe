@@ -3,6 +3,7 @@ part of '../metadata_form.dart';
 
 typedef _Snapshot = ({
   String signature,
+  String? presetId,
   Map<String, String> text,
   Map<String, String> modes,
   CameraProfile? profile,
@@ -23,6 +24,7 @@ typedef _Snapshot = ({
 extension _History on _MetadataFormState {
   _Snapshot _snapshot() => (
     signature: _draftSignature(),
+    presetId: _presetId,
     text: {for (final e in inputs.entries) e.key: e.value.text},
     modes: Map.of(modes),
     profile: profile,
@@ -50,6 +52,7 @@ extension _History on _MetadataFormState {
       modes
         ..clear()
         ..addAll(s.modes);
+      _presetId = s.presetId;
       profile = s.profile;
       camera = s.lens;
       brand = profile?.brand;

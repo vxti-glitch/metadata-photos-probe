@@ -15,6 +15,7 @@ API = {
     "inspectOutput": "sessionId:uuid processingId:uuid",
     "reserveFilenames": "selection:parameters",
     "writeDocument": "kind:text payload:parameters",
+    "shareDocument": "kind:text payload:parameters",
     "readDocument": "kind:text",
     "verifyReceipt": "sessionId:uuid processingId:uuid",
     "reconnectOriginal": "sessionId:uuid sourceDigest:digest replacementId:uuid expectedName:name",

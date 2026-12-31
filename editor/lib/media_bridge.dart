@@ -56,6 +56,7 @@ class NativeMediaBridge
         MediaBridge,
         JobExecutor,
         DocumentExchange,
+        DocumentSharing,
         NamedCopies,
         WorkspaceStorage {
   NativeMediaBridge({MethodChannel? channel})
@@ -88,6 +89,21 @@ class NativeMediaBridge
       throw const FormatException('Unexpected file information.');
     }
     return fields.map(InspectedTag.from).toList(growable: false);
+  }
+
+  @override
+  Future<bool> shareDocument(
+    DocumentKind kind,
+    Map<String, Object?> document,
+  ) async {
+    final response = await _workspace.shareDocument(
+      kind: kind.name,
+      payload: {...document, 'document': kind.name},
+    );
+    if (response['completed'] is! bool) {
+      throw const FormatException('Sharing could not be confirmed.');
+    }
+    return response['completed'] == true;
   }
 
   @override
