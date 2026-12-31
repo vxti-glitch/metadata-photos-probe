@@ -1,7 +1,7 @@
 // Dart · generation_screen.dart · Flutter · inspect, lock and reroll supported edits
 import 'dart:math';
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoSwitch;
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
@@ -275,14 +275,14 @@ class _GenerationScreenState extends State<GenerationScreen> {
       decoration: InputDecoration(labelText: label, border: InputBorder.none),
     ),
   );
-  Widget toggle(String label, bool on, ValueChanged<bool> update) => ListTile(
-    title: Text(label),
-    trailing: CupertinoSwitch(
-      value: on,
-      onChanged: (b) => change(() => update(b)),
-      activeTrackColor: AppTheme.of(context).button,
-    ),
-  );
+  Widget toggle(String label, bool on, ValueChanged<bool> update) =>
+      SwitchListTile.adaptive(
+        title: Text(label),
+        value: on,
+        onChanged: (b) => change(() => update(b)),
+        activeTrackColor: AppTheme.of(context).button,
+        inactiveTrackColor: const Color(0xff686B74),
+      );
 
   Future<void> datesRange() async {
     final range = await showDateRangePicker(

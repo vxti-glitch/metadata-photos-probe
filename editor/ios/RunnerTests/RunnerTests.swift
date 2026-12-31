@@ -942,39 +942,80 @@ class RunnerTests: XCTestCase {
   }
 
   func syntheticMP4(_ url: URL, fileType: AVFileType = .mp4, side: Int = 32, frames: Int = 3) async throws {
+    // Keep fixture generation off the main actor. The simulator can block
+    // UI scheduling while the software encoder is applying back pressure.
+    try await Self.encodeFixture(url, fileType: fileType, side: side, frames: frames)
+  }
+
+  private nonisolated static func encodeFixture(_ url: URL, fileType: AVFileType, side: Int, frames: Int) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
-    var finished = false
-    defer { if !finished { writer.cancelWriting() } }
+    defer { if writer.status == .writing { writer.cancelWriting() } }
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
       AVVideoWidthKey: side, AVVideoHeightKey: side])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
       sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         kCVPixelBufferWidthKey as String: side, kCVPixelBufferHeightKey as String: side])
-    guard writer.canAdd(input) else { throw ProbeError.writeFailed("Synthetic MP4 input unavailable") }
+    guard writer.canAdd(input) else { throw ProbeError.writeFailed("Synthetic video input unavailable") }
     writer.add(input)
-    guard writer.startWriting() else { throw writer.error ?? ProbeError.writeFailed("Synthetic MP4 writer failed") }
+    guard writer.startWriting() else { throw writer.error ?? ProbeError.writeFailed("Synthetic video writer failed") }
     writer.startSession(atSourceTime: .zero)
+    guard let pool = adaptor.pixelBufferPool else { throw ProbeError.writeFailed("Synthetic video pool unavailable") }
+    let clock = ContinuousClock()
+    let stop = clock.now.advanced(by: .seconds(90))
     for frame in 0..<frames {
-      let deadline = Date().addingTimeInterval(10)
+      try Task.checkCancellation()
+      let deadline = min(stop, clock.now.advanced(by: .seconds(30)))
       while !input.isReadyForMoreMediaData {
-        guard Date() < deadline, writer.status == .writing else { throw ProbeError.writeFailed("Synthetic MP4 writer stalled") }
-        try await Task.sleep(nanoseconds: 10_000_000)
+        guard writer.status == .writing, clock.now < deadline else {
+          throw writer.error ?? ProbeError.writeFailed("Synthetic \(url.pathExtension) stalled at \(frame)/\(frames), status \(writer.status.rawValue)")
+        }
+        try await Task.sleep(nanoseconds: 5_000_000)
       }
-      var pixelBuffer: CVPixelBuffer?
-      guard CVPixelBufferCreate(kCFAllocatorDefault, side, side, kCVPixelFormatType_32BGRA, nil, &pixelBuffer) == kCVReturnSuccess,
-        let pixelBuffer else { throw ProbeError.writeFailed("Synthetic MP4 buffer unavailable") }
-      CVPixelBufferLockBaseAddress(pixelBuffer, [])
-      if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
-        memset(base, Int32((frame * 50) % 256), CVPixelBufferGetBytesPerRow(pixelBuffer) * side)
-      }
-      CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
-      guard adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 30)) else {
-        throw writer.error ?? ProbeError.writeFailed("Synthetic MP4 append failed")
+      try autoreleasepool {
+        var pixelBuffer: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBuffer) == kCVReturnSuccess,
+              let pixelBuffer, CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else {
+          throw ProbeError.writeFailed("Synthetic video buffer unavailable")
+        }
+        do {
+          defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+          guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+            throw ProbeError.writeFailed("Synthetic video buffer is empty")
+          }
+          memset(base, Int32((frame * 50) % 256), CVPixelBufferGetBytesPerRow(pixelBuffer) * side)
+        }
+        guard adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 30)) else {
+          throw writer.error ?? ProbeError.writeFailed("Synthetic video append failed at frame \(frame)")
+        }
       }
     }
-    input.markAsFinished(); await writer.finishWriting()
-    guard writer.status == .completed else { throw writer.error ?? ProbeError.writeFailed("Synthetic MP4 unfinished") }
-    finished = true
+    input.markAsFinished()
+    await writer.finishWriting()
+    guard writer.status == .completed else { throw writer.error ?? ProbeError.writeFailed("Synthetic video unfinished") }
+
+    // A short fixture invalidates the work measurement even if the same
+    // truncated stream appears in both original and copy.
+    let asset = AVURLAsset(url: url)
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    guard tracks.count == 1, let track = tracks.first else {
+      throw ProbeError.writeFailed("Unexpected synthetic video track count")
+    }
+    let size = try await track.load(.naturalSize)
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { throw ProbeError.writeFailed("Synthetic video readback unavailable") }
+    reader.add(output)
+    guard reader.startReading() else { throw reader.error ?? ProbeError.writeFailed("Synthetic video readback failed") }
+    var samples = 0
+    while let sample = output.copyNextSampleBuffer() {
+      samples += CMSampleBufferGetNumSamples(sample)
+    }
+    guard reader.status == .completed, samples == frames,
+          size == CGSize(width: CGFloat(side), height: CGFloat(side)) else {
+      throw reader.error ?? ProbeError.writeFailed("Synthetic \(url.pathExtension) has \(samples)/\(frames) samples at \(size)")
+    }
+    print("EDITOR_FIXTURE \(url.pathExtension) \(side)x\(side) \(samples) samples")
   }
 
   func testEditorStateAndPresetExportPersistWithoutChangingSource() async throws {
