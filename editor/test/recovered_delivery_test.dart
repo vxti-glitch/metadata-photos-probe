@@ -167,6 +167,47 @@ void main() {
     expect(b.requested, isEmpty);
   });
 
+  test('Cancel can refresh history without invalidating the same selected receipts', () async {
+    final b = RestoredDelivery(3)..hold = Completer<void>();
+    final c = await open(b);
+    final before = c.sessions;
+    final run = c.checkRecoveredCopies(before);
+    await Future<void>.delayed(Duration.zero);
+    await c.cancel();
+    b.sessions = List.generate(3, (index) => recovered(index + 1, cold: true));
+    b.hold!.complete();
+    await run;
+    expect(identical(c.sessions.first, before.first), isFalse);
+    await c.checkRecoveredCopies(before);
+    expect(c.error, isNull);
+    expect(b.checks, [idFor(1), idFor(1), idFor(2), idFor(3)]);
+    expect(c.sessions.every((s) => !s.processing!.needsRecheck), isTrue);
+    expect(b.requested, isEmpty);
+  });
+
+  test('A refreshed token cannot approve changed bytes or warnings after confirmation', () async {
+    final b = RestoredDelivery(1);
+    final c = await open(b);
+    await c.checkRecoveredCopies([recovered(1, cold: true, digest: 44)]);
+    expect(c.error, isNotNull);
+    expect(b.checks, isEmpty);
+    await c.checkRecoveredCopies(c.sessions);
+    expect(c.error, isNull);
+    for (final changed in [
+      recovered(1, digest: 44),
+      recovered(1, incomplete: true),
+      recovered(1, cold: true),
+    ]) {
+      await c.deliverCopies(
+        Destination.files,
+        [changed],
+        acknowledgedIds: {idFor(201)},
+      );
+      expect(c.error, isNotNull);
+      expect(b.requested, isEmpty);
+    }
+  });
+
   testWidgets(
     'Save first checks the selection, discards old consent, then requires fresh review',
     (t) async {

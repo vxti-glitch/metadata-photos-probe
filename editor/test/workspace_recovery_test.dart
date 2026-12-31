@@ -68,12 +68,12 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
     final row = (editorState['queue'] as List).cast<Map>().firstWhere(
       (r) => r['sessionId'] == sessionId,
     );
-    expect(row['status'], 'running');
-    expect(row['planId'], planId);
-    expect(row['reservedName'], expectedName);
-    expect(row['sourceDigest'], sourceDigest);
-    expect(row['attempt'], attempt);
-    expect(row['patch'], patch.toMap());
+    expectSync(row['status'], 'running');
+    expectSync(row['planId'], planId);
+    expectSync(row['reservedName'], expectedName);
+    expectSync(row['sourceDigest'], sourceDigest);
+    expectSync(row['attempt'], attempt);
+    expectSync(row['patch'], patch.toMap());
     calls.add(sessionId);
     if (reject.contains(sessionId)) {
       throw const FormatException('Fixture failure.');

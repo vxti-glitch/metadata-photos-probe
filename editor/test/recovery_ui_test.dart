@@ -54,6 +54,44 @@ void main() {
   }
 
   testWidgets(
+    'A long queue builds only visible rows and still opens the last saved edit',
+    (tester) async {
+      final b = lab.DurableLab(100);
+      b.editorState['schemaVersion'] = 1;
+      b.editorState['queue'] = [
+        for (var i = 1; i <= 100; i++)
+          QueueItem(
+            lab.idFor(i),
+            lab.patch,
+            sourceDigest: lab.hashFor(i),
+            planId: lab.idFor(100 + i),
+            reservedName: 'IMG_${4000 + i}.HEIC',
+            status: 'pending',
+          ).toMap(),
+      ];
+      final c = await mount(tester, b);
+      expect(
+        find.byType(BatchFileRow, skipOffstage: false).evaluate().length,
+        lessThan(25),
+      );
+      final last = find.byKey(ValueKey(lab.idFor(100)));
+      await tester.scrollUntilVisible(
+        last,
+        500,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 38,
+      );
+      await tester.pumpAndSettle();
+      expect(last, findsOneWidget);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      expect(find.text('Saved edits'), findsOneWidget);
+      expect(find.text('IMG_4100.HEIC'), findsOneWidget);
+      expect(c.queueWaitingCount, 100);
+    },
+  );
+
+  testWidgets(
     'Resume and retry are distinct, preserve successes and target one file at a time',
     (tester) async {
       final b = paused();

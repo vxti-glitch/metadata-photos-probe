@@ -93,6 +93,8 @@ class EditorController extends ChangeNotifier {
   bool _stateWriteBlocked = false;
   final _reviewedNames = <String, String>{};
   bool _batchRunning = false;
+  bool _multipleJobs = false;
+  String? _pauseMessage;
   bool _pauseRequested = false;
   bool get canPause =>
       _batchRunning && !_pauseRequested && !cancellationRequested;
@@ -995,7 +997,11 @@ class EditorController extends ChangeNotifier {
     MediaSession result,
   ) {
     if (result.id != source.id ||
+        result.sourceDigest != source.sourceDigest ||
+        result.inspection.kind != source.inspection.kind ||
         result.processing == null ||
+        result.processing!.inspection.kind != source.inspection.kind ||
+        result.processing!.needsRecheck ||
         result.processing!.metadataPatch == null ||
         !result.processing!.metadataPatch!.equivalent(patch)) {
       throw const FormatException(
@@ -1137,6 +1143,17 @@ class EditorController extends ChangeNotifier {
       queue.where((q) => q.stage == WorkStage.running).length;
   int get queueWaitingCount => queue.where((q) => q.canResume).length;
   int get queueAttentionCount => queue.where((q) => q.needsHelp).length;
+
+  /// Finish the current write and leave the remaining reviewed plans on disk.
+  /// A temporary interruption (such as Control Center) does not trigger this.
+  void pauseForResources({bool memoryPressure = false}) {
+    if (!canPause || !_multipleJobs) return;
+    _pauseMessage = memoryPressure
+        ? 'Batch paused to free memory. Resume when ready.'
+        : 'Batch paused in the background. Resume when ready.';
+    pauseAfterCurrent();
+  }
+
   void pauseAfterCurrent() {
     if (!canPause) return;
     _pauseRequested = true;
@@ -1171,7 +1188,7 @@ class EditorController extends ChangeNotifier {
           source.processing!.id,
         );
         if (!_current(generation)) return;
-        if (!row.matches(result) || !_sameVerifiedCopy(source, result)) {
+        if (!row.matches(result) || !sameVerifiedCopy(source, result)) {
           throw const FormatException('The previous copy did not match.');
         }
         _rememberInPlace(result);
@@ -1199,7 +1216,7 @@ class EditorController extends ChangeNotifier {
             )
           : source;
       if (!_current(generation)) return;
-      if (!row.matches(result) || !_sameVerifiedCopy(source, result)) {
+      if (!row.matches(result) || !sameVerifiedCopy(source, result)) {
         throw const FormatException('The saved copy did not match.');
       }
       _rememberInPlace(result);
@@ -1321,6 +1338,8 @@ class EditorController extends ChangeNotifier {
     await _run(EditorOperation.processing, (generation) async {
       _batchRunning = true;
       _pauseRequested = false;
+      _multipleJobs = ids.length > 1;
+      _pauseMessage = null;
       try {
         if (executor != null) {
           final nameless = ids
@@ -1463,7 +1482,7 @@ class EditorController extends ChangeNotifier {
                 );
                 if (_current(generation) &&
                     item.matches(checked) &&
-                    checked.processing!.id == current.processing!.id) {
+                    sameVerifiedCopy(current, checked)) {
                   _rememberInPlace(checked);
                   item.complete(checked.processing!);
                 }
@@ -1505,10 +1524,12 @@ class EditorController extends ChangeNotifier {
           _normalizeBatchState();
           if (queue.isNotEmpty && queue.every((q) => q.finished)) _feedback();
           notice = _pauseRequested && queueWaitingCount > 0
-              ? 'Batch paused. Completed copies are ready.'
+              ? _pauseMessage ?? 'Batch paused. Completed copies are ready.'
               : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
         }
       } finally {
+        _multipleJobs = false;
+        _pauseMessage = null;
         _pauseRequested = false;
         _batchRunning = false;
       }

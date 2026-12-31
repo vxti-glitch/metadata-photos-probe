@@ -26,17 +26,29 @@ class MetadataEditorApp extends StatefulWidget {
   State<MetadataEditorApp> createState() => _MetadataEditorAppState();
 }
 
-class _MetadataEditorAppState extends State<MetadataEditorApp> {
+class _MetadataEditorAppState extends State<MetadataEditorApp>
+    with WidgetsBindingObserver {
   late final EditorController controller;
 
   @override
   void initState() {
     super.initState();
     controller = widget.controller ?? EditorController(NativeMediaBridge());
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didHaveMemoryPressure() =>
+      controller.pauseForResources(memoryPressure: true);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) controller.pauseForResources();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (widget.controller == null) controller.dispose();
     super.dispose();
   }

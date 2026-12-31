@@ -59,13 +59,18 @@ extension DeliveryActions on EditorController {
             ? 'Marked as found by you.'
             : 'Marked as missing. Save again when ready.';
       });
-  bool _sameVerifiedCopy(MediaSession original, MediaSession current) {
+  bool sameVerifiedCopy(MediaSession original, MediaSession current) =>
+      current.processing?.needsRecheck == false && _sameCopy(original, current);
+
+  // Reopening history can decode the same receipt into a new Dart object.
+  bool _sameCopy(MediaSession original, MediaSession? current) {
+    if (current == null) return false;
     final before = original.processing;
     final after = current.processing;
     final patch = before?.metadataPatch;
     return before != null &&
         after != null &&
-        !after.needsRecheck &&
+        readyToSave(original) &&
         readyToSave(current) &&
         current.id == original.id &&
         current.sourceDigest == original.sourceDigest &&
@@ -80,6 +85,20 @@ extension DeliveryActions on EditorController {
                   mapEquals(before.patch.toMap(), after.patch.toMap())
             : after.metadataPatch?.equivalent(patch) == true);
   }
+
+  bool _sameReport(IntegrityReport before, IntegrityReport after) =>
+      before.status == after.status &&
+      listEquals(before.limitations, after.limitations) &&
+      listEquals(
+        [
+          for (final check in before.checks)
+            (check.name, check.status, check.detail),
+        ],
+        [
+          for (final check in after.checks)
+            (check.name, check.status, check.detail),
+        ],
+      );
 
   /// Refresh only selected results. This operation cannot deliver a file.
   /// Changes to warnings require a fresh review on the same screen.
@@ -96,7 +115,7 @@ extension DeliveryActions on EditorController {
           chosen.length > 100 ||
           chosen.map((e) => e.id).toSet().length != chosen.length ||
           chosen.map((e) => e.processing?.id).toSet().length != chosen.length ||
-          chosen.any((s) => !identical(s, byId[s.id]) || !readyToSave(s))) {
+          chosen.any((s) => !_sameCopy(s, byId[s.id]))) {
         throw const FormatException(
           'These results changed. Review your copies again.',
         );
@@ -120,9 +139,9 @@ extension DeliveryActions on EditorController {
               copy.id,
             );
             if (!_current(generation)) return;
-            final index = _sessions.indexOf(original);
+            final index = _sessions.indexWhere((s) => _sameCopy(original, s));
             if (index < 0 ||
-                !_sameVerifiedCopy(original, result) ||
+                !sameVerifiedCopy(original, result) ||
                 matching && !row.matches(result)) {
               throw const FormatException('Recovered copy changed.');
             }
@@ -163,18 +182,20 @@ extension DeliveryActions on EditorController {
     Set<String> acknowledgedIds = const {},
     bool permitRepeat = false,
   }) {
-    final pairs = chosen
-        .map((s) => (s.id, s.processing?.id))
-        .toList(growable: false);
+    final copies = List<MediaSession>.of(chosen);
     final accepted = Set<String>.of(acknowledgedIds);
     return _run(EditorOperation.exporting, (generation) async {
       final byId = {for (final s in sessions) s.id: s};
       final current = <MediaSession>[];
-      for (final pair in pairs) {
-        final source = byId[pair.$1];
+      for (final original in copies) {
+        final source = byId[original.id];
         if (source == null ||
-            pair.$2 == null ||
-            source.processing?.id != pair.$2) {
+            original.processing?.needsRecheck != false ||
+            !sameVerifiedCopy(original, source) ||
+            !_sameReport(
+              original.processing!.integrity,
+              source.processing!.integrity,
+            )) {
           throw const FormatException(
             'These results changed. Review your copies again.',
           );

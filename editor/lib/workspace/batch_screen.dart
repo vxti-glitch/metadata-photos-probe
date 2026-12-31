@@ -269,17 +269,17 @@ class BatchScreen extends StatelessWidget {
                         ],
                         if (regularRows.isNotEmpty) ...[
                           const SectionLabel('Files'),
-                          InsetGroup(
-                            inset: 70,
-                            children: [
-                              for (final item in regularRows)
-                                BatchFileRow(
-                                  item: item,
-                                  source: media[item.sessionId],
-                                  controller: c,
-                                ),
-                            ],
-                          ),
+                          for (final (index, item) in regularRows.indexed)
+                            _FileCell(
+                              key: ValueKey(item.sessionId),
+                              first: index == 0,
+                              last: index == regularRows.length - 1,
+                              child: BatchFileRow(
+                                item: item,
+                                source: media[item.sessionId],
+                                controller: c,
+                              ),
+                            ),
                         ],
                       ],
                     ),
@@ -376,39 +376,49 @@ Future<void> _readPlan(BuildContext context, List<QueueItem> rows) =>
       builder: (context) => FractionallySizedBox(
         heightFactor: .74,
         child: SafeArea(
-          child: ListView(
+          child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
-            children: [
-              Text(
-                rows.length == 1 ? 'Saved edits' : 'Batch settings',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const Footnote(
-                'These values stay the same when you resume or retry.',
-              ),
-              for (final (index, item) in rows.indexed)
-                ExpansionTile(
-                  initiallyExpanded: rows.length == 1,
-                  title: Text(item.reservedName ?? 'File ${index + 1}'),
-                  subtitle: Text(
-                    item.automaticSave
-                        ? 'Auto-save verified copies'
-                        : 'Save manually',
-                  ),
+            itemCount: rows.length + 1,
+            itemBuilder: (context, position) {
+              if (position == 0) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final entry in item.patch.values.entries)
-                      ListTile(
-                        title: Text(fieldTitle(entry.key)),
-                        subtitle: SelectableText(entry.value.toString()),
-                      ),
-                    for (final key in item.patch.removals)
-                      ListTile(
-                        title: Text(fieldTitle(key)),
-                        subtitle: const Text('Remove'),
-                      ),
+                    Text(
+                      rows.length == 1 ? 'Saved edits' : 'Batch settings',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const Footnote(
+                      'These values stay the same when you resume or retry.',
+                    ),
                   ],
+                );
+              }
+              final index = position - 1;
+              final item = rows[index];
+              return ExpansionTile(
+                key: PageStorageKey(item.sessionId),
+                initiallyExpanded: rows.length == 1,
+                title: Text(item.reservedName ?? 'File ${index + 1}'),
+                subtitle: Text(
+                  item.automaticSave
+                      ? 'Auto-save verified copies'
+                      : 'Save manually',
                 ),
-            ],
+                children: [
+                  for (final entry in item.patch.values.entries)
+                    ListTile(
+                      title: Text(fieldTitle(entry.key)),
+                      subtitle: SelectableText(entry.value.toString()),
+                    ),
+                  for (final key in item.patch.removals)
+                    ListTile(
+                      title: Text(fieldTitle(key)),
+                      subtitle: const Text('Remove'),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -417,6 +427,40 @@ Future<void> _readPlan(BuildContext context, List<QueueItem> rows) =>
 String fieldTitle(String key) =>
     metadataFields.where((e) => e.key == key).firstOrNull?.label ?? key;
 
+/// One independently mounted row still looks like part of an inset group.
+/// Large queues retain only the viewport and scroll cache of preview widgets.
+class _FileCell extends StatelessWidget {
+  const _FileCell({
+    super.key,
+    required this.first,
+    required this.last,
+    required this.child,
+  });
+  final bool first, last;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    const corner = Radius.circular(17);
+    return Material(
+      color: AppTheme.of(context).surface,
+      borderRadius: BorderRadius.vertical(
+        top: first ? corner : Radius.zero,
+        bottom: last ? corner : Radius.zero,
+      ),
+      clipBehavior: first || last ? Clip.antiAlias : Clip.none,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!first) const Divider(height: 1, thickness: .5, indent: 70),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
 class _BatchProgress extends StatelessWidget {
   const _BatchProgress({required this.items});
   final List<QueueItem> items;
@@ -424,33 +468,62 @@ class _BatchProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppTheme.of(context);
     if (items.isEmpty) return const SizedBox.shrink();
-    return Row(
-      children: [
-        for (final row in items)
-          Expanded(
-            child: Container(
-              margin: EdgeInsets.symmetric(
-                horizontal: items.length > 40
-                    ? 0.25
-                    : items.length > 20
-                    ? 0.75
-                    : 1.5,
-              ),
-              height: 7,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                color: row.stage == WorkStage.completed
-                    ? c.success
-                    : row.needsHelp
-                    ? c.warning
-                    : row.stage == WorkStage.running
-                    ? c.accent
-                    : c.border,
-              ),
-            ),
-          ),
-      ],
+    final colors = <Color>[
+      for (final row in items)
+        row.stage == WorkStage.completed
+            ? c.success
+            : row.needsHelp
+            ? c.warning
+            : row.stage == WorkStage.running
+            ? c.accent
+            : c.border,
+    ];
+    return SizedBox(
+      height: 7,
+      width: double.infinity,
+      child: CustomPaint(painter: _ProgressSegments(colors)),
     );
+  }
+}
+
+class _ProgressSegments extends CustomPainter {
+  const _ProgressSegments(this.colors);
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (colors.isEmpty || size.isEmpty) return;
+    final width = size.width / colors.length;
+    final inset =
+        (colors.length > 40
+                ? 0.25
+                : colors.length > 20
+                ? 0.75
+                : 1.5)
+            .clamp(0.0, width / 4);
+    final brush = Paint();
+    for (final (index, color) in colors.indexed) {
+      brush.color = color;
+      final rect = Rect.fromLTWH(
+        index * width + inset,
+        0,
+        width - 2 * inset,
+        size.height,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(size.height / 2)),
+        brush,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ProgressSegments oldDelegate) {
+    if (colors.length != oldDelegate.colors.length) return true;
+    for (var i = 0; i < colors.length; i++) {
+      if (colors[i] != oldDelegate.colors[i]) return true;
+    }
+    return false;
   }
 }
 

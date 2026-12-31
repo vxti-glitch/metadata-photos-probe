@@ -251,12 +251,7 @@ class _SaveScreenState extends State<SaveScreen> {
           if (send.contains(before) &&
               before.processing!.needsRecheck &&
               after != null &&
-              before.sourceDigest == after.sourceDigest &&
-              before.processing!.id == after.processing?.id &&
-              before.processing!.outputDigest ==
-                  after.processing?.outputDigest &&
-              after.processing?.needsRecheck == false &&
-              readyToSave(after)) {
+              c.sameVerifiedCopy(before, after)) {
             available[i] = after;
           }
         }

@@ -97,5 +97,22 @@ void main() {
     expect(provider.policy, ResizeImagePolicy.fit);
     expect((provider.imageProvider as FileImage).file.path, file.path);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MediaPreview(
+            session: withPreview(file.path),
+            height: 44,
+            width: 44,
+          ),
+        ),
+      ),
+    );
+    final compact =
+        tester.widget<Image>(find.byType(Image)).image as ResizeImage;
+    expect(compact.width, 168);
+    expect(compact.height, 168);
+    expect(compact.policy, ResizeImagePolicy.fit);
+    expect((compact.imageProvider as FileImage).file.path, file.path);
   });
 }

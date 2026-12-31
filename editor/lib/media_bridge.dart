@@ -233,7 +233,8 @@ class NativeMediaBridge
         automaticSave: automaticSave,
       ),
     );
-    if (result.id != sessionId ||
+    if (result.processing?.needsRecheck != false ||
+        result.id != sessionId ||
         result.sourceDigest != sourceDigest ||
         result.processing?.planId != planId ||
         result.processing?.outputDigest == null ||
@@ -257,7 +258,8 @@ class NativeMediaBridge
         processingId: processingId,
       ),
     );
-    if (result.id != sessionId ||
+    if (result.processing?.needsRecheck != false ||
+        result.id != sessionId ||
         result.processing?.id != processingId ||
         result.processing?.outputDigest == null ||
         result.sourceDigest == null) {

@@ -26,6 +26,10 @@ class MediaPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppTheme.of(context);
     final previewPath = session.previewPath;
+    // Bound small square rows even when hundreds of previews have been visited.
+    final decodeEdge = height <= 56 && width != null && width! <= 56
+        ? 168
+        : 512;
     Widget fallback() => ColoredBox(
       color: colors.raised,
       child: Center(
@@ -52,8 +56,8 @@ class MediaPreview extends StatelessWidget {
               : Image(
                   image: ResizeImage(
                     FileImage(File(previewPath)),
-                    width: 512,
-                    height: 512,
+                    width: decodeEdge,
+                    height: decodeEdge,
                     policy: ResizeImagePolicy.fit,
                   ),
                   fit: fit,
