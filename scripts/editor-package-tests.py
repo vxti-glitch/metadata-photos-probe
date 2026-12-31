@@ -356,6 +356,17 @@ class EditorPackagingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sim.choose(state, "26.3")
 
+    def test_simulator_ui_product_has_its_own_name_and_cannot_replace_the_app(self):
+        sync = (package.ROOT / "scripts/editor-sync-project.rb").read_text(encoding="utf-8")
+        settings = sync.split("ui.build_configurations.each do |configuration|", 1)[1].split("project.save", 1)[0]
+        self.assertIn("'PRODUCT_NAME' => 'RunnerUITests'", settings)
+        self.assertIn("'TEST_TARGET_NAME' => 'Runner'", settings)
+        self.assertIn("'SUPPORTED_PLATFORMS' => 'iphonesimulator'", settings)
+        self.assertIn("'SKIP_INSTALL' => 'YES'", settings)
+        self.assertIn("saved_ui.build_configurations", sync)
+        self.assertIn("scheme.add_test_target(ui)", sync)
+        self.assertIn("scheme.add_build_target(ui, false)", sync)
+
     def test_ui_tests_never_ship_and_os_floor_stays_compatible(self):
         bundle = self.app / "PlugIns/RunnerUITests.xctest"
         bundle.mkdir(parents=True)

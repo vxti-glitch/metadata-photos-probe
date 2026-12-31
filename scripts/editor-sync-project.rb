@@ -77,11 +77,22 @@ ui.build_configurations.each do |configuration|
     'SWIFT_VERSION' => '5.0',
     'TEST_TARGET_NAME' => 'Runner',
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.vxtiglitch.metadataeditor.RunnerUITests',
+    'PRODUCT_NAME' => 'RunnerUITests',
     'GENERATE_INFOPLIST_FILE' => 'YES',
     'SKIP_INSTALL' => 'YES'
   )
 end
 project.save
+# If the target is unnamed, Xcode gives the directory and the executable
+# the same path (-Runner.app/PlugIns/.xctest). Check the saved settings too.
+saved_ui = Xcodeproj::Project.open(ios.join('Runner.xcodeproj')).targets.find { |target| target.uuid == ui.uuid }
+abort 'Missing simulator launch target' unless saved_ui && !saved_ui.build_configurations.empty?
+saved_ui.build_configurations.each do |configuration|
+  settings = configuration.build_settings
+  abort 'Missing simulator launch product' unless settings['PRODUCT_NAME'] == 'RunnerUITests' &&
+                                                 settings['TEST_TARGET_NAME'] == runner.name &&
+                                                 settings['SUPPORTED_PLATFORMS'] == 'iphonesimulator'
+end
 scheme_path = ios.join('Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme').to_s
 unless File.read(scheme_path).include?(ui.uuid)
   scheme = Xcodeproj::XCScheme.new(scheme_path)
