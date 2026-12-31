@@ -244,8 +244,9 @@ final class PhotoImportTask: @unchecked Sendable {
         guard !data.isEmpty else { return }
         lock.lock()
         guard !ended else { lock.unlock(); return }
-        if lastHeartbeat.duration(to: .now) > .seconds(1) {
-            lastHeartbeat = .now()
+        let instant = ContinuousClock.now
+        if lastHeartbeat.duration(to: instant) > .seconds(1) {
+            lastHeartbeat = instant
             arm()
         }
         lock.unlock()
