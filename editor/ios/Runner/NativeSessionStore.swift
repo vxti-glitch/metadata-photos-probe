@@ -192,6 +192,16 @@ actor NativeSessionStore {
         let target = directory.appendingPathComponent("source.\(safeExtension)")
         var committed = false
         defer { if !committed { try? removeDirectory(id); try? removePreview(id) } }
+        try await copyPhotoResource(resource, to: target, progress: progress)
+        progress?(.inspecting, nil)
+        let session = try await finalizeImport(id: id, target: target,
+            displayName: resource.originalFilename, origin: source.origin, notes: source.notes)
+        committed = true
+        return session
+    }
+
+    func copyPhotoResource(_ resource: PHAssetResource, to target: URL, progress: ImportFeedback?) async throws {
+        try Task.checkCancellation()
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         let stream = try NativePhotoStream(target: target, maximumBytes: mediaSizeLimit)
@@ -208,11 +218,6 @@ actor NativeSessionStore {
             }
         }, onCancel: { transfer.end(CancellationError()) })
         try Task.checkCancellation()
-        progress?(.inspecting, nil)
-        let session = try await finalizeImport(id: id, target: target,
-            displayName: resource.originalFilename, origin: source.origin, notes: source.notes)
-        committed = true
-        return session
     }
 
     private func finalizeImport(id: UUID, target: URL, displayName: String, origin: String, notes: [String]) async throws -> NativeSession {
@@ -816,6 +821,7 @@ actor NativeSessionStore {
 
     func load() throws {
         guard !loaded else { return }
+        InspectionScratch.prepare()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         guard NativeFileSystem.samePath(root.resolvingSymlinksInPath(), root) else { throw NativeMediaError.storage }

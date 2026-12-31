@@ -9,7 +9,7 @@ enum ImportSource: String, Sendable {
     // Live Photo flattening or substituting a proxy for a requested master.
     func photoIndex(video: Bool, live: Bool, types: [PHAssetResourceType]) throws -> Int {
         guard self != .files else { throw NativeMediaError.invalidArgument }
-        guard !live else { throw ImportIssue.livePair }
+        guard !live, !types.contains(.pairedVideo), !types.contains(.fullSizePairedVideo) else { throw ImportIssue.livePair }
         let wanted: PHAssetResourceType
         if self == .edited {
             wanted = video ? .fullSizeVideo : .fullSizePhoto
@@ -49,7 +49,7 @@ enum ImportIssue: Error, Sendable {
         switch self {
         case .noRendition: return "Photos has no single full-size edit for this item. Choose Photos for the original, or export the edit to Files."
         case .noOriginal: return "Photos could not identify one original. Save the version you want to Files and select it there."
-        case .livePair: return "Live Photos include a paired video. Export a still image separately to keep the pair intact."
+        case .livePair: return "Choose Inspect in Photos to view both parts of a Live Photo. To edit only the still, export it separately to Files."
         case .changed: return "This file changed during copying. Wait for it to finish syncing and select it again."
         case .tooLarge: return "This file exceeds the size limit. Select a file up to 4 GB."
         case .timeout: return "The download stopped responding. Download it in Photos or Files, then select it again."

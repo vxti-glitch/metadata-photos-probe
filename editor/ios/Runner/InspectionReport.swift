@@ -69,13 +69,13 @@ struct InspectionReport {
         limited ? rows + [["group":"Inspection","name":"Limit","value":"Additional tags were omitted."]] : rows
     }
 
-    static func image(_ url: URL) throws -> [[String: String]] {
+    static func image(_ url: URL, initial: InspectionReport = InspectionReport()) throws -> [[String: String]] {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [String: Any] else {
             throw NativeMediaError.unsupported("The original image could not be read.")
         }
-        var report = InspectionReport()
+        var report = initial
         report.add("Image", "Images in container", CGImageSourceGetCount(source))
         for key in properties.keys.sorted() {
             try Task.checkCancellation()
@@ -144,9 +144,9 @@ struct InspectionReport {
         ])
     }
 
-    static func movie(_ url: URL) async throws -> [[String: String]] {
+    static func movie(_ url: URL, initial: InspectionReport = InspectionReport()) async throws -> [[String: String]] {
         let asset = localAsset(url)
-        var report = InspectionReport()
+        var report = initial
         let duration = try await asset.load(.duration)
         if duration.seconds.isFinite {
             report.add("Video", "Duration", String(format:"%.3f seconds", duration.seconds))

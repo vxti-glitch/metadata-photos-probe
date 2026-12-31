@@ -154,6 +154,9 @@ final class NativeMediaBridge: NSObject {
             case WorkspaceWire.InspectFiles.method:
                 let request = try WorkspaceWire.InspectFiles(call.arguments)
                 try presentFiles(result: result, batch: true, request: request.requestId, inspection: true)
+            case WorkspaceWire.InspectPhotos.method:
+                let request = try WorkspaceWire.InspectPhotos(call.arguments)
+                try presentPhotos(result: result, request: request.requestId, inspection: true)
             case WorkspaceWire.InspectTags.method:
                 let request = try WorkspaceWire.InspectTags(call.arguments)
                 try perform(result: result) {
@@ -469,7 +472,7 @@ final class NativeMediaBridge: NSObject {
     }
 
     private func presentPhotos(result: @escaping FlutterResult, batch: Bool = false,
-                               source: ImportSource = .original, request: UUID? = nil) throws {
+                               source: ImportSource = .original, request: UUID? = nil, inspection: Bool = false) throws {
         _ = try presenter()
         let token = try start(result)
         task = Task {
@@ -488,10 +491,17 @@ final class NativeMediaBridge: NSObject {
                 delegate.onPhotos = { [weak self, weak picker] token, results in
                     guard let self, self.gate.isCurrent(token), !self.gate.canceled else { return }
                     picker?.dismiss(animated: true); self.presentedPicker = nil
+                    if inspection, let request {
+                        self.inspectPhoto(results, token: token, request: request)
+                        return
+                    }
                     let selection = results.map { Selection.photo($0.assetIdentifier, source) }
                     self.acquire(selection, token: token, request: request, batch: batch)
                 }
-                delegate.onCancel = { [weak self] token in self?.finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil) }
+                delegate.onCancel = { [weak self] token in
+                    if inspection { self?.finish(token, value: WorkspaceWire.reply(["reports": []])) }
+                    else { self?.finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil) }
+                }
                 picker.delegate = delegate
                 pickerDelegate = delegate; presentedPicker = picker
                 try presenter().present(picker, animated: true)
@@ -619,6 +629,32 @@ final class NativeMediaBridge: NSObject {
         guard Set(parsed.map { $0.id }).count == parsed.count,
               Set(parsed.map { $0.output }).count == parsed.count else { throw NativeMediaError.invalidArgument }
         return parsed
+    }
+
+    private func inspectPhoto(_ results: [PHPickerResult], token: UUID, request: UUID) {
+        guard let selected = results.first else {
+            finish(token, value: WorkspaceWire.reply(["reports": []]))
+            return
+        }
+        guard results.count == 1 else {
+            finish(token, value: Self.flutterError(NativeMediaError.invalidArgument))
+            return
+        }
+        task = Task {
+            do {
+                let reports = try await store.observePhoto(selected.assetIdentifier) { [weak self] index, total, step in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.gate.isCurrent(token), !self.gate.canceled else { return }
+                        if self.importMeter == nil { self.importMeter = ImportMeter(id: request, total: total) }
+                        self.report(token, index, step)
+                    }
+                }
+                try Task.checkCancellation()
+                finish(token, value: WorkspaceWire.reply(["reports": reports.map { $0.bridgeMap() }]))
+            } catch {
+                finish(token, value: Self.flutterError(error))
+            }
+        }
     }
 
     private func inspectFiles(_ urls: [URL], token: UUID, request: UUID) {

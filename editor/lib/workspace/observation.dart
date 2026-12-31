@@ -5,6 +5,12 @@ import '../media_models.dart';
 import 'acquisition.dart';
 import 'documents.dart';
 
+abstract interface class PhotoObserver {
+  Future<List<FileObservation>> inspectPhotos(
+    void Function(ImportProgress) onProgress,
+  );
+}
+
 abstract interface class FileObserver {
   Future<List<FileObservation>> inspectFiles(
     void Function(ImportProgress) onProgress,
@@ -22,14 +28,20 @@ class FileObservation {
     this.bytes,
     this.tags,
     this.preview,
+    this.component,
   );
+  final String? component;
+  bool get fromPhotos => component != null;
   final String id, name, format;
   final bool image;
   final int bytes;
   final List<InspectedTag> tags;
   final Uint8List? preview;
 
-  static List<FileObservation> decode(Map<String, Object?> reply) {
+  static List<FileObservation> decode(
+    Map<String, Object?> reply, {
+    bool photos = false,
+  }) {
     const issue = FormatException(
       'Could not verify the file report. Select the file again.',
     );
@@ -74,6 +86,24 @@ class FileObservation {
             total + tag.name.length + tag.value.length + tag.group.length,
       );
       if (units > 139264) throw issue;
+      String? component;
+      if (photos) {
+        final parts = tags.where(
+          (t) => t.group == 'Photos library' && t.name == 'Component',
+        );
+        if (parts.length != 1) throw issue;
+        component = parts.single.value;
+        if (raw.length == 2) {
+          final still = list.isEmpty;
+          if (image != still ||
+              component !=
+                  (still ? 'Live Photo · Still' : 'Live Photo · Motion')) {
+            throw issue;
+          }
+        } else if (component != (image ? 'Original photo' : 'Original video')) {
+          throw issue;
+        }
+      }
       list.add(
         FileObservation._(
           id,
@@ -83,6 +113,7 @@ class FileObservation {
           size,
           List.unmodifiable(tags),
           preview as Uint8List?,
+          component,
         ),
       );
     }
@@ -132,7 +163,9 @@ class InspectionSubject {
   bool get readOnly => observation != null;
   String get id => session?.id ?? observation!.id;
   String get displayName => session?.displayName ?? observation!.name;
-  String get origin => session?.origin ?? 'Files';
+  String get origin =>
+      session?.origin ??
+      (observation!.fromPhotos ? 'Photos original' : 'Files');
   String get format => session?.inspection.kind.label ?? observation!.format;
   int get byteCount => session?.inspection.byteCount ?? observation!.bytes;
   String get sizeLabel => sizeForBytes(byteCount);

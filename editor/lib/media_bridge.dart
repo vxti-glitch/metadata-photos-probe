@@ -63,6 +63,7 @@ class NativeMediaBridge
         JobExecutor,
         MediaAcquisition,
         FileObserver,
+        PhotoObserver,
         DocumentExchange,
         DocumentSharing,
         DeliveryService,
@@ -444,6 +445,17 @@ class NativeMediaBridge
     onProgress,
     (id) async =>
         FileObservation.decode(await _workspace.inspectFiles(requestId: id)),
+  );
+
+  @override
+  Future<List<FileObservation>> inspectPhotos(
+    void Function(ImportProgress) onProgress,
+  ) => _withProgress(
+    onProgress,
+    (id) async => FileObservation.decode(
+      await _workspace.inspectPhotos(requestId: id),
+      photos: true,
+    ),
   );
 
   Future<T> _withProgress<T>(

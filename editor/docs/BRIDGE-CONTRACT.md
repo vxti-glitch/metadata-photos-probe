@@ -105,3 +105,25 @@ container even when its structure cannot be edited. The movie reader requires
 an unprotected local video track. A report is not a preservation certificate.
 A repeated name and a single string with line breaks compare as different
 evidence. Reordering identical repeated values alone is ignored.
+
+### Inspect in Photos
+
+`workspace.inspectPhotos` accepts the same version and request ID. A system
+picker selects one asset. A canceled picker returns no reports. For a single
+image or movie the original resource must be unique. A Live Photo needs
+one original still and one original paired motion resource, in that order.
+Neither current adjustments nor a third resource substitute for a missing part.
+Transfer and inspection run one part at a time, with the same byte and idle
+bounds used by imports. A failed second part returns no reports.
+
+The first field in each report identifies the component in the Photos library
+group. Public resource counts and subtype flags describe the library selection
+separately from embedded metadata. No local Photos identifier crosses the
+channel or enters the job journal. The viewer validates the reported component
+against its media type and the request route. A Files tag cannot promote a
+report into a Photos selection. The editor continues to decline live pairs.
+
+Report inputs and preview files have a separate temporary directory with a
+fresh random name for each read. Normal cleanup runs on exit or cancellation.
+At first use in a new process only recognized abandoned inspection files
+inside the app's private scratch area are eligible for removal.

@@ -14,7 +14,7 @@ import 'save_screen.dart';
 import 'inspector_screen.dart';
 import 'documents.dart';
 
-enum _InspectionAction { report }
+enum _InspectionAction { report, photos }
 
 class HomeHeader extends StatelessWidget {
   const HomeHeader({super.key, required this.onSettings});
@@ -128,18 +128,30 @@ class ImportHome extends StatelessWidget {
                 ],
               ),
               const Footnote('Edit JPEG, HEIC, PNG, MOV and MP4.'),
-              if (controller.canInspectFiles) ...[
+              if (controller.canInspectFiles ||
+                  controller.canInspectPhotos) ...[
                 const SizedBox(height: 14),
                 InsetGroup(
                   children: [
-                    ActionRow(
-                      key: const Key('inspectFiles'),
-                      icon: CupertinoIcons.doc_text_search,
-                      title: 'Inspect files',
-                      detail: 'Read or compare two files, including supported RAW, TIFF and M4V',
-                      onTap: () =>
-                          Navigator.pop(context, _InspectionAction.report),
-                    ),
+                    if (controller.canInspectPhotos)
+                      ActionRow(
+                        key: const Key('inspectPhotos'),
+                        icon: CupertinoIcons.photo,
+                        title: 'Inspect in Photos',
+                        detail:
+                            'Read one original or both parts of a Live Photo',
+                        onTap: () =>
+                            Navigator.pop(context, _InspectionAction.photos),
+                      ),
+                    if (controller.canInspectFiles)
+                      ActionRow(
+                        key: const Key('inspectFiles'),
+                        icon: CupertinoIcons.doc_text_search,
+                        title: 'Inspect files',
+                        detail: 'Read or compare two files, including supported RAW, TIFF and M4V',
+                        onTap: () =>
+                            Navigator.pop(context, _InspectionAction.report),
+                      ),
                   ],
                 ),
               ],
@@ -159,8 +171,10 @@ class ImportHome extends StatelessWidget {
         !controller.busy) {
       if (source is ImportSource) {
         await controller.importSelection(source);
-      } else if (source == _InspectionAction.report) {
-        final observations = await controller.inspectFiles();
+      } else if (source is _InspectionAction) {
+        final observations = await controller.inspectFiles(
+          photos: source == _InspectionAction.photos,
+        );
         if (!context.mounted || observations.isEmpty) return;
         final bridge = controller.bridge;
         await Navigator.of(context).push<void>(

@@ -12,6 +12,7 @@ API = {
     "acquire": "requestId:uuid source:text",
     "inspectTags": "sessionId:uuid",
     "inspectFiles": "requestId:uuid",
+    "inspectPhotos": "requestId:uuid",
     "runDiagnostics": "",
     "checkUpdates": "",
     "openUpdate": "",

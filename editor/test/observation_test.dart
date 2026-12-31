@@ -37,7 +37,32 @@ Map<String, Object?> entry(String id) => {
 List<FileObservation> decode(List<Object?> items) =>
     FileObservation.decode({'reports': items});
 
-class ObservationLab extends FakeMediaBridge implements FileObserver {
+Map<String, Object?> photo(String id, String role, {bool image = true}) => {
+  ...entry(id),
+  'image': image,
+  'name': image ? 'Pair.heic' : 'Pair.mov',
+  'format': image ? 'HEIC' : 'MOV',
+  'entries': [
+    {'group': 'Photos library', 'name': 'Component', 'value': role},
+    {'group': 'Photos library', 'name': 'Asset resources', 'value': '3'},
+  ],
+};
+List<Map<String, Object?>> livePair() => [
+  photo(idA, 'Live Photo · Still'),
+  photo(idB, 'Live Photo · Motion', image: false),
+];
+
+class ObservationLab extends FakeMediaBridge
+    implements FileObserver, PhotoObserver {
+  @override
+  Future<List<FileObservation>> inspectPhotos(
+    void Function(ImportProgress) progress,
+  ) async {
+    progress(const ImportProgress(1, 2, ImportPhase.inspecting, null));
+    progress(const ImportProgress(2, 2, ImportPhase.inspecting, null));
+    return FileObservation.decode({'reports': livePair()}, photos: true);
+  }
+
   List<FileObservation> values = const [];
   void Function(ImportProgress event)? push;
   Completer<void>? pause;
@@ -159,6 +184,91 @@ void main() {
     expect(() => decode([base, entry(idB), base]), throwsFormatException);
     expect(decode([]), isEmpty);
   });
+
+  test(
+    'Photos origin and both Live roles are validated by the selected route',
+    () {
+      final parts = livePair();
+      List<FileObservation> read(List<Object?> values) =>
+          FileObservation.decode({'reports': values}, photos: true);
+      final observations = read(parts);
+      expect(observations.first.component, 'Live Photo · Still');
+      expect(observations.last.component, 'Live Photo · Motion');
+      expect(
+        Inspection.observe(observations.first).source.origin,
+        'Photos original',
+      );
+      expect(Inspection.observe(decode(parts).first).source.origin, 'Files');
+      expect(read([]), isEmpty);
+      expect(read([photo(idA, 'Original photo')]).single.image, isTrue);
+      expect(
+        read([photo(idB, 'Original video', image: false)]).single.image,
+        isFalse,
+      );
+      for (final invalid in [
+        [parts.first],
+        [parts.last],
+        parts.reversed.toList(),
+        [entry(idA)],
+        [photo(idA, 'Original video')],
+        [photo(idA, 'Original photo'), parts.last],
+        [parts.first, photo(idB, 'Live Photo · Motion')],
+      ]) {
+        expect(() => read(invalid), throwsFormatException);
+      }
+    },
+  );
+  test(
+    'a Photos report uses the observation method and sends no library IDs',
+    () async {
+      const channel = MethodChannel('photo_report_tests');
+      final bridge = NativeMediaBridge(channel: channel);
+      final bus =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+      bus.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'workspace.inspectPhotos');
+        expect(
+          (call.arguments as Map).keys,
+          unorderedEquals(['version', 'requestId']),
+        );
+        return {
+          'version': 2,
+          'result': {'reports': livePair()},
+        };
+      });
+      expect((await bridge.inspectPhotos((_) {})).length, 2);
+    },
+  );
+  testWidgets(
+    'Home inspects a Live Photo and switches to its motion without adding a project',
+    (t) async {
+      await t.runAsync(loadCameraProfiles);
+      final controller = EditorController(ObservationLab());
+      addTearDown(controller.dispose);
+      await t.pumpWidget(MetadataEditorApp(controller: controller));
+      await t.pumpAndSettle();
+      Future<void> select(Finder found) async {
+        await t.ensureVisible(found.first);
+        await t.pumpAndSettle();
+        await t.tap(found.first);
+        await t.pumpAndSettle();
+      }
+
+      await select(find.byKey(const Key('selectMedia')));
+      await select(find.byKey(const Key('inspectPhotos')));
+      expect(
+        find.textContaining('Both parts of this Live Photo'),
+        findsOneWidget,
+      );
+      await select(find.text('Change'));
+      await select(find.text('Live Photo · Motion'));
+      expect(find.text('Live Photo · Motion'), findsWidgets);
+      expect(find.text('Pair.mov'), findsWidgets);
+      expect(controller.sessions, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   test('wire sends a separate request ID and releases the picker on cancel or malformed reply', () async {
     const channel = MethodChannel('file_report_tests');

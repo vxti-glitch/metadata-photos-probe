@@ -4,17 +4,18 @@ part of '../editor_controller.dart';
 extension ImportActions on EditorController {
   bool get canImportEdits => bridge is MediaAcquisition;
   bool get canInspectFiles => bridge is FileObserver;
+  bool get canInspectPhotos => bridge is PhotoObserver;
 
-  Future<List<FileObservation>> inspectFiles() async {
+  Future<List<FileObservation>> inspectFiles({bool photos = false}) async {
     final observer = bridge;
-    if (observer is! FileObserver) return const [];
+    if (photos ? !canInspectPhotos : !canInspectFiles) return const [];
     List<FileObservation> results = const [];
     await _run(EditorOperation.importing, (generation) async {
       _importProgress = null;
-      _acquiringFrom = ImportSource.files;
+      _acquiringFrom = photos ? ImportSource.original : ImportSource.files;
       _emit();
       try {
-        final value = await (observer as FileObserver).inspectFiles((event) {
+        void report(ImportProgress event) {
           if (!_current(generation) ||
               _acquiringFrom == null ||
               !event.follows(_importProgress)) {
@@ -22,7 +23,11 @@ extension ImportActions on EditorController {
           }
           _importProgress = event;
           _emit();
-        });
+        }
+
+        final value = photos
+            ? await (observer as PhotoObserver).inspectPhotos(report)
+            : await (observer as FileObserver).inspectFiles(report);
         if (_current(generation) && !cancellationRequested) results = value;
       } finally {
         _acquiringFrom = null;

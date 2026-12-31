@@ -1,4 +1,4 @@
-// Swift 5 · ReadOnlyInspection.swift · iOS 17 · Files reports without a project or mutable media
+// Swift 5 · ReadOnlyInspection.swift · iOS 17 · Files and Photos reports without a mutable project
 import AVFoundation
 import Foundation
 import ImageIO
@@ -25,12 +25,13 @@ struct FileObservation: Sendable {
 }
 
 enum ReadOnlyIssue: Error {
-    case count, unreadable, protected
+    case count, unreadable, protected, missingPair
     var message: String {
         switch self {
         case .count: return "Choose one file to inspect or two to compare."
         case .unreadable: return "iOS could not read this image or movie. Try the original from Files."
         case .protected: return "Protected movies cannot be inspected. Choose a local, unprotected file."
+        case .missingPair: return "Photos could not supply both original Live Photo components. Download the complete pair and try again."
         }
     }
 }
@@ -44,39 +45,31 @@ extension NativeSessionStore {
         guard provider.isFileURL else { throw NativeMediaError.invalidArgument }
         let scoped = provider.startAccessingSecurityScopedResource()
         defer { if scoped { provider.stopAccessingSecurityScopedResource() } }
-        let id = UUID()
-        let manager = FileManager.default
-        let temporary = manager.temporaryDirectory.resolvingSymlinksInPath()
-        let directory = temporary.appendingPathComponent("Inspect-" + id.uuidString, isDirectory: true)
-        guard !manager.fileExists(atPath: directory.path),
-              NativeFileSystem.samePath(directory.resolvingSymlinksInPath(), directory) else { throw NativeMediaError.storage }
-        try manager.createDirectory(at: directory, withIntermediateDirectories: false,
-                                    attributes: [.protectionKey: FileProtectionType.complete])
-        let ext = provider.pathExtension.lowercased()
-        let suffix = ext.range(of: "^[a-z0-9]{1,12}$", options: .regularExpression) == nil ? "media" : ext
-        let sample = directory.appendingPathComponent("source." + suffix)
-        let thumb = directory.appendingPathComponent("preview.png")
-        defer {
-            try? manager.removeItem(at: sample)
-            try? manager.removeItem(at: thumb)
-            try? manager.removeItem(at: directory)
-        }
-        try await ProviderLease().copy(provider, to: sample, limit: mediaSizeLimit, progress: progress)
+        let scratch = try InspectionScratch(suffix: provider.pathExtension)
+        defer { scratch.close() }
+        try await ProviderLease().copy(provider, to: scratch.sample, limit: mediaSizeLimit, progress: progress)
+        return try await observeStaged(scratch, filename: provider.lastPathComponent, progress: progress)
+    }
+
+    func observeStaged(_ scratch: InspectionScratch, filename: String,
+                       initial: InspectionReport = InspectionReport(), progress: ImportFeedback?) async throws -> FileObservation {
+        let id = scratch.id, sample = scratch.sample, thumb = scratch.thumb
         try Task.checkCancellation()
         progress?(.inspecting, nil)
         try Self.requireRegularFile(sample, maximumBytes: mediaSizeLimit)
         let bytes = try sample.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard bytes > 0 else { throw ReadOnlyIssue.unreadable }
-        let clean = provider.lastPathComponent.unicodeScalars.prefix(256).filter { !CharacterSet.controlCharacters.contains($0) }
+        let clean = filename.unicodeScalars.prefix(256).filter { !CharacterSet.controlCharacters.contains($0) }
         let name = String(String.UnicodeScalarView(clean)).replacingOccurrences(of: "\\", with: "_")
-        guard !name.isEmpty else { throw ReadOnlyIssue.unreadable }
+            .replacingOccurrences(of: "/", with: "_")
+        guard !name.isEmpty, name != ".", name != ".." else { throw ReadOnlyIssue.unreadable }
         let image: Bool, format: String, tags: [[String: String]], hasPreview: Bool
         if let source = CGImageSourceCreateWithURL(sample as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
            CGImageSourceGetCount(source) > 0, let identifier = CGImageSourceGetType(source) as String?,
            let type = UTType(identifier), type.conforms(to: .image) {
             image = true
             format = type.preferredFilenameExtension?.uppercased() ?? identifier
-            tags = try InspectionReport.image(sample)
+            tags = try InspectionReport.image(sample, initial: initial)
             try Task.checkCancellation()
             hasPreview = NativeReadableMetadata.createPreview(source: sample, output: thumb)
         } else {
@@ -99,7 +92,7 @@ extension NativeSessionStore {
             case "mp41", "mp42": format = "MP4"
             default: format = "ISO base media video"
             }
-            tags = try await InspectionReport.movie(sample)
+            tags = try await InspectionReport.movie(sample, initial: initial)
             try Task.checkCancellation()
             hasPreview = await InspectionReport.moviePreview(sample, output: thumb)
         }

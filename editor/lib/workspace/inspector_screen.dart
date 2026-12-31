@@ -163,8 +163,12 @@ class _InspectorScreenState extends State<InspectorScreen> {
               if (!right || s.id != current.id)
                 ListTile(
                   leading: _preview(s, small: true),
-                  title: Text(s.displayName),
-                  subtitle: Text('${s.format} · ${s.sizeLabel}'),
+                  title: Text(s.observation?.component ?? s.displayName),
+                  subtitle: Text(
+                    s.observation?.fromPhotos == true
+                        ? '${s.displayName} · ${s.sizeLabel}'
+                        : '${s.format} · ${s.sizeLabel}',
+                  ),
                   trailing: s.id == (right ? comparison : current)?.id
                       ? const Icon(CupertinoIcons.check_mark)
                       : null,
@@ -714,6 +718,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
           !{
             'File',
             'Camera',
+            'Photos library',
             'Dates',
             'Video dates',
             'Location',
@@ -771,8 +776,10 @@ class _InspectorScreenState extends State<InspectorScreen> {
                         _preview(current),
                         const SizedBox(height: 10),
                         if (current.readOnly) ...[
-                          const Footnote(
-                            'Read only · This selection stays out of your projects. You can save a report without changing the files.',
+                          Footnote(
+                            current.observation!.fromPhotos && multiple
+                                ? 'Read only · Both parts of this Live Photo are available. Switch between them or compare their details.'
+                                : 'Read only · This selection stays out of your projects. You can save a report without changing the files.',
                           ),
                           const SizedBox(height: 10),
                         ],
@@ -781,8 +788,15 @@ class _InspectorScreenState extends State<InspectorScreen> {
                         InsetGroup(
                           children: [
                             ActionRow(
-                              icon: CupertinoIcons.photo_on_rectangle,
-                              title: current.displayName,
+                              icon: current.image
+                                  ? CupertinoIcons.photo_on_rectangle
+                                  : CupertinoIcons.video_camera,
+                              title:
+                                  current.observation?.component ??
+                                  current.displayName,
+                              detail: current.observation?.fromPhotos == true
+                                  ? current.displayName
+                                  : null,
                               value: 'Change',
                               onTap: pending ? null : () => _choose(false),
                             ),
