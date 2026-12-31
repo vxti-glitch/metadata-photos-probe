@@ -464,6 +464,11 @@ final class ProbeCoreTests: XCTestCase {
         </rdf:RDF> </x:xmpmeta>          <?xpacket end="w"?>
         """
         XCTAssertTrue(HEICMetadataWriter.isDateOnlyXMP(Data(date.utf8)))
+        let terminated = Data(date.utf8) + Data([0])
+        XCTAssertTrue(HEICMetadataWriter.isDateOnlyItem(terminated))
+        XCTAssertFalse(HEICMetadataWriter.isDateOnlyItem(terminated + Data([0])))
+        XCTAssertFalse(HEICMetadataWriter.isDateOnlyItem(terminated + Data("second".utf8)))
+        XCTAssertFalse(HEICMetadataWriter.isDateOnlyItem(terminated + terminated))
         for packet in [
             date.replacingOccurrences(of: "/>", with: " dc:creator=\"Other\"/>"),
             date.replacingOccurrences(of: "</rdf:RDF>", with: "<rdf:Description><dc:creator>B</dc:creator></rdf:Description></rdf:RDF>"),
@@ -536,6 +541,14 @@ final class ProbeCoreTests: XCTestCase {
                 }
                 print("Generated \(name) source \(try properties(input))")
                 if kind == .heic {
+                    let bytes = try Data(contentsOf: input)
+                    if let start = bytes.range(of: Data("<?xpacket".utf8))?.lowerBound {
+                        let header = String(decoding: bytes[start...].prefix(640), as: UTF8.self)
+                        print("Synthetic packet header \(header)")
+                        if let end = bytes.range(of: Data("<?xpacket end".utf8))?.lowerBound {
+                            print("Synthetic packet end \(Array(bytes[end...].prefix(24)))")
+                        }
+                    }
                     print("Generated HEIC alternate item \(try HEICMetadataWriter.hasCompetingMetadata(input)), date-only or absent \(try HEICMetadataWriter.canResolveDescriptiveMirrors(input))")
                 }
                 for (index, fields) in ([Array(patch.values.keys)] + groups).enumerated() {

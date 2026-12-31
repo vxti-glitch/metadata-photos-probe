@@ -59,10 +59,19 @@ public enum HEICMetadataWriter {
             guard location.extents.count == 1, let extent = location.extents.first,
                   extent.length <= UInt64(budget) else { return false }
             let packet = try parsed.read(offset: extent.absolute, count: Int(extent.length))
-            guard isDateOnlyXMP(packet) else { return false }
+            guard isDateOnlyItem(packet) else { return false }
             budget -= packet.count
         }
         return true
+    }
+
+    static func isDateOnlyItem(_ bytes: Data) -> Bool {
+        // ImageIO counts one trailing NUL inside the MIME item length.
+        // Only remove that last byte. An embedded NUL or any suffix
+        // remains part of the candidate and fails the whole-packet test.
+        if bytes.last != 0 { return isDateOnlyXMP(bytes) }
+        guard bytes.count <= 64 * 1024, !bytes.dropLast().contains(0) else { return false }
+        return isDateOnlyXMP(Data(bytes.dropLast()))
     }
 
     static func isDateOnlyXMP(_ bytes: Data) -> Bool {
