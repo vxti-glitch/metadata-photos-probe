@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -152,6 +153,8 @@ class _AccessStatus extends InheritedWidget {
 class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     with WidgetsBindingObserver {
   static const _refreshInterval = Duration(hours: 6);
+  static const _replyLimit = Duration(seconds: 30);
+  static const _localLimit = Duration(seconds: 8);
   final _key = TextEditingController();
   LicenseAccess? _access;
   DateTime? _lastRefresh;
@@ -235,18 +238,25 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                 !(_access?.validAt(DateTime.now()) ?? false) ||
                 DateTime.now().difference(_lastRefresh!) >= _refreshInterval);
         result = refresh
-            ? await widget.bridge.refresh(key: key)
-            : await widget.bridge.status();
+            ? await widget.bridge.refresh(key: key).timeout(_replyLimit)
+            : await widget.bridge.status().timeout(_localLimit);
         if (refresh) {
           _lastRefresh = DateTime.now();
-        } else if (!result.validAt(DateTime.now()) &&
-            (result.retryAfterSeconds ?? 0) <= 0) {
-          // Native storage is authoritative. A cached grant can expire or be
-          // rejected independently of the last value held by this widget.
-          // Try the service once before presenting activation again.
-          result = await widget.bridge.refresh();
+        } else if ((result.retryAfterSeconds ?? 0) <= 0 &&
+            (!result.validAt(DateTime.now()) ||
+                result.reason == 'offline' ||
+                _access?.reason == 'offline')) {
+          // A suspended timer may have missed the server's retry deadline. Native
+          // storage still owns backoff and checks expiry on every foreground entry.
+          result = await widget.bridge.refresh().timeout(_replyLimit);
           _lastRefresh = DateTime.now();
         }
+      } on TimeoutException {
+        result = LicenseAccess(
+          allowed: false,
+          reason: 'timeout',
+          hasStoredKey: _access?.hasStoredKey ?? false,
+        );
       } catch (_) {
         result = const LicenseAccess(
           allowed: false,
@@ -295,7 +305,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
       return;
     }
     final expiry = _access!.expiresAt!;
-    final refresh = _lastRefresh!.add(_refreshInterval);
+    final refresh = (_lastRefresh ?? DateTime.now()).add(_refreshInterval);
     var next = expiry.isBefore(refresh) ? expiry : refresh;
     final retry = _access!.retryAfterSeconds;
     if (retry != null && retry > 0) {
@@ -310,8 +320,14 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     });
   }
 
-  Future<void> _changeKey() async {
-    if (_busy) return;
+  Future<void> _changeKey() {
+    if (_busy || _operation != null) return _operation ?? Future<void>.value();
+    final clearing = _clearKey();
+    _operation = clearing;
+    return clearing.whenComplete(() => _operation = null);
+  }
+
+  Future<void> _clearKey() async {
     _timer?.cancel();
     setState(() {
       _covered = true;
@@ -319,7 +335,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     });
     var cleared = false;
     try {
-      await widget.bridge.clear();
+      await widget.bridge.clear().timeout(_localLimit);
       cleared = true;
     } catch (_) {
       // A clear failure must never reveal the protected app.
@@ -343,6 +359,17 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     if (_busy || _remaining > 0 || _suspended || _operation != null) return;
     FocusScope.of(context).unfocus();
     final entered = _key.text.trim();
+    if (_newKey && utf8.encode(entered).length > 256) {
+      setState(() {
+        _access = LicenseAccess(
+          allowed: false,
+          reason: 'bad_request',
+          hasStoredKey: _access?.hasStoredKey ?? false,
+        );
+        _reveal = false;
+      });
+      return;
+    }
     unawaited(
       _check(
         forceRefresh: true,

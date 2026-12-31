@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 import CoreGraphics
@@ -59,6 +60,54 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertEqual(inventory.signatures, try JPEGInventory.read(second).signatures)
         try syntheticJPEG(exif: "edited", pixel: 4).write(to: second)
         XCTAssertNotEqual(inventory.signatures, try JPEGInventory.read(second).signatures)
+    }
+
+    func testJPEGScanStopsAtRealMarkersAcrossBufferBoundaries() throws {
+        let url = folder.appendingPathComponent("boundary.jpg")
+        let header = Data([0xff, 0xd8, 0xff, 0xda, 0, 2])
+        for boundary in [65_534, 65_535, 65_536, 131_071] {
+            for code: UInt8 in [0, 0xd0, 0xd7] {
+                var compressed = Data(repeating: 0x25, count: boundary - header.count)
+                compressed.append(contentsOf: [0xff, code, 7, 0xff, 0xff, code, 0x36])
+                compressed.append(Data(repeating: 0x37, count: 8192))
+                let expected = SHA256.hash(data: compressed).map { String(format: "%02x", $0) }.joined()
+                var bytes = header + compressed + Data([0xff, 0xff, 0xd9])
+                try bytes.write(to: url)
+                let inspected = try JPEGInventory.read(url)
+                XCTAssertEqual(inspected.signatures.last, "scan:" + expected)
+                XCTAssertTrue(inspected.limitations.isEmpty)
+                bytes[boundary - 1] ^= 1
+                try bytes.write(to: url)
+                XCTAssertNotEqual(try JPEGInventory.read(url).codingSignatures, inspected.codingSignatures)
+            }
+        }
+    }
+
+    func testJPEGScanLongFillsAndSplitApplicationSegmentDoNotHideTruncation() throws {
+        let url = folder.appendingPathComponent("split.jpg")
+        var file = Data([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff])
+        file.append(Data(repeating: 0x31, count: 65_533))
+        file.append(contentsOf: [0xff, 0xda, 0, 2])
+        var scan = Data(repeating: 0xff, count: 132_000)
+        scan.append(contentsOf: [0, 3, 4])
+        let prefix = file + scan
+        try (prefix + Data(repeating: 0xff, count: 131_072)).write(to: url)
+        XCTAssertThrowsError(try JPEGInventory.read(url))
+        try (prefix + Data(repeating: 0xff, count: 131_072) + Data([0xd9])).write(to: url)
+        let inventory = try JPEGInventory.read(url)
+        XCTAssertEqual(inventory.applicationSignatures.count, 1)
+        let expected = SHA256.hash(data: scan).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(inventory.signatures.last, "scan:" + expected)
+        for pad in [65_535, 131_071] {
+            var data = Data([0xff,0xd8,0xff,0xda,0,2])
+            let first = Data(repeating: 0x2a, count: pad - data.count)
+            data.append(first)
+            data.append(contentsOf: [0xff,0xda,0,2,0x31,0xff,0xd9])
+            try data.write(to: url)
+            let result = try JPEGInventory.read(url)
+            XCTAssertEqual(result.scanCount, 2)
+            XCTAssertEqual(result.signatures[1], "scan:" + SHA256.hash(data: first).map { String(format: "%02x", $0) }.joined())
+        }
     }
 
     func testJPEGWithNoPriorEXIFQualifiesOnlyWhenAllOriginalBytesSurvive() async throws {

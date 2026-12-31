@@ -74,6 +74,37 @@ final class ZlarpNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
                     completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+// Both the idle wait and the entire transfer are bounded. Do not collect a
+// response into unbounded Data before inspecting its size.
+enum LicenseNetwork {
+    static let responseLimit = 65_536
+    static func configuration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.waitsForConnectivity = false
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 25
+        return configuration
+    }
+
+    static func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let session = URLSession(configuration: configuration(), delegate: ZlarpNoRedirectDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == ZlarpLicenseConfiguration.endpoint,
+              http.expectedContentLength <= responseLimit else { throw LicenseFailure.invalidResponse }
+        var result = Data()
+        for try await byte in bytes {
+            guard result.count < responseLimit else { throw LicenseFailure.invalidResponse }
+            result.append(byte)
+        }
+        return (result, http)
+    }
+}
+
 /// No credential or token is exposed through the Flutter status dictionary.
 @MainActor
 final class ZlarpLicenseService {
@@ -104,13 +135,7 @@ final class ZlarpLicenseService {
     init(storage: ZlarpLicenseStorage = ZlarpKeychainStorage(),
          now: @escaping () -> Date = Date.init,
          publicKey: Data = ZlarpLicenseConfiguration.publicKey,
-         transport: @escaping Transport = { request in
-             let session = URLSession(configuration: .ephemeral, delegate: ZlarpNoRedirectDelegate(), delegateQueue: nil)
-             defer { session.invalidateAndCancel() }
-             let (data, response) = try await session.data(for: request)
-             guard let http = response as? HTTPURLResponse else { throw LicenseFailure.invalidResponse }
-             return (data, http)
-         }) {
+         transport: @escaping Transport = { request in try await LicenseNetwork.send(request) }) {
         self.storage = storage; self.now = now; self.publicKey = publicKey; self.transport = transport
         loadIdentity()
     }
@@ -215,11 +240,22 @@ final class ZlarpLicenseService {
         do {
             let (data, response) = try await transport(request)
             guard current == generation else { return status }
+            guard data.count <= LicenseNetwork.responseLimit, response.url == request.url else {
+                throw LicenseFailure.invalidResponse
+            }
             if response.statusCode == 429 || response.statusCode == 503 {
-                let error = data.count <= 65_536 ? (try? JSONSerialization.jsonObject(with: data)) as? [String:Any] : nil
-                let cause = response.statusCode == 429 ? "rate_limited" :
-                    (error?["reason"] as? String == "not_configured" ? "not_configured" : "temporarily_unavailable")
-                backoff(cause, seconds: Self.retryDelay(response.value(forHTTPHeaderField: "Retry-After"), now: now()))
+                let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                let reported = payload?["reason"] as? String
+                let delay = Self.retryDelay(response.value(forHTTPHeaderField: "Retry-After"), now: now())
+                if response.statusCode == 429 {
+                    backoff("rate_limited", seconds: delay)
+                } else if reported == "try_again" {
+                    backoff("temporarily_unavailable", seconds: delay)
+                } else {
+                    let cause = reported == "not_configured" ? "not_configured" : "temporarily_unavailable"
+                    try invalidate(reason: cause)
+                    backoff(cause, seconds: delay)
+                }
                 return status
             }
             guard response.statusCode == 200 else {
@@ -233,8 +269,7 @@ final class ZlarpLicenseService {
                 }
                 return status
             }
-            guard data.count <= 65536,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let ok = json["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
                   let token = json["token"] as? String else { throw LicenseFailure.invalidResponse }
             _ = try verify(token: token, device: device, nonce: nonce)
@@ -271,7 +306,7 @@ final class ZlarpLicenseService {
         date.locale = Locale(identifier: "en_US_POSIX")
         date.timeZone = TimeZone(secondsFromGMT: 0)
         date.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
-        if let retry = date.date(from: header) { return max(1, retry.timeIntervalSince(now)) }
+        if let retry = date.date(from: header) { return max(1, min(retry.timeIntervalSince(now), 86_400 * 365)) }
         return 60
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 public enum WholeFileDigest {
     public static func sha256(_ url: URL) throws -> String {
@@ -19,16 +20,22 @@ final class BufferedFile {
     private let handle: FileHandle
     private var buffer = Data()
     private var index = 0
-    private(set) var offset: UInt64 = 0
     init(_ url: URL) throws { handle = try FileHandle(forReadingFrom: url) }
     deinit { try? handle.close() }
-    func byte() throws -> UInt8? {
-        if index == buffer.count {
+
+    private func available() throws -> Bool {
+        if index == buffer.endIndex {
             try Task.checkCancellation()
-            buffer = try handle.read(upToCount: 65_536) ?? Data(); index = 0
-            if buffer.isEmpty { return nil }
+            buffer = try handle.read(upToCount: 65_536) ?? Data()
+            index = buffer.startIndex
         }
-        let value = buffer[index]; index += 1; offset += 1
+        return !buffer.isEmpty
+    }
+
+    func byte() throws -> UInt8? {
+        guard try available() else { return nil }
+        let value = buffer[index]
+        index += 1
         return value
     }
     func requiredByte() throws -> UInt8 {
@@ -38,8 +45,65 @@ final class BufferedFile {
     func bytes(_ count: Int) throws -> Data {
         guard count >= 0, count <= 65_535 else { throw ProbeError.malformed("Invalid segment length") }
         var result = Data(); result.reserveCapacity(count)
-        for _ in 0..<count { result.append(try requiredByte()) }
+        while result.count < count {
+            guard try available() else { throw ProbeError.malformed("Unexpected end of file") }
+            let end = min(buffer.endIndex, index + count - result.count)
+            result.append(contentsOf: buffer[index..<end])
+            index = end
+        }
         return result
+    }
+
+    // Hash contiguous compressed bytes in place. FF00 is escaped data and
+    // FFD0...FFD7 are restart codes, both part of the original scan. Stop
+    // before a real marker, fill run or split pair and inspect it below.
+    func readScan() throws -> (marker: UInt8, digest: SHA256.Digest) {
+        var digest = SHA256()
+        while try available() {
+            let start = index - buffer.startIndex
+            let boundary = buffer.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Int in
+                guard let base = bytes.baseAddress else { return bytes.count }
+                var cursor = start
+                while cursor < bytes.count {
+                    guard let hit = memchr(base.advanced(by: cursor), 0xff, bytes.count - cursor) else {
+                        return bytes.count
+                    }
+                    let marker = base.distance(to: UnsafeRawPointer(hit))
+                    guard marker + 1 < bytes.count else { return marker }
+                    let code = bytes[marker + 1]
+                    if code != 0 && !(0xd0...0xd7).contains(code) { return marker }
+                    cursor = marker + 2
+                }
+                return bytes.count
+            }
+            if boundary > start {
+                let end = buffer.startIndex + boundary
+                digest.update(data: buffer[index..<end])
+                index = end
+            }
+            if index == buffer.endIndex { continue }
+
+            // Resolve split markers without allocating for an arbitrarily
+            // long fill run. A marker's padding is not part of the scan.
+            index += 1
+            var prefixes = 1
+            var code = try requiredByte()
+            while code == 0xff {
+                prefixes += 1
+                code = try requiredByte()
+            }
+            if code != 0 && !(0xd0...0xd7).contains(code) {
+                return (code, digest.finalize())
+            }
+            while prefixes > 0 {
+                try Task.checkCancellation()
+                let size = min(prefixes, 65_536)
+                digest.update(data: Data(repeating: 0xff, count: size))
+                prefixes -= size
+            }
+            digest.update(data: Data([code]))
+        }
+        throw ProbeError.malformed("Unexpected end of file")
     }
 }
 
@@ -93,26 +157,9 @@ struct JPEGInventory: Equatable {
             if marker == 0xeb { limitations.append("JPEG APP11/JUMBF is not qualified by this probe.") }
             if marker == 0xda {
                 scanCount += 1
-                var digest = SHA256(), chunk = Data()
-                chunk.reserveCapacity(65_536)
-                while true {
-                    let value = try reader.requiredByte()
-                    if value == 0xff {
-                        var next = try reader.requiredByte()
-                        var fills = 0
-                        while next == 0xff { fills += 1; next = try reader.requiredByte() }
-                        if next != 0 && !(0xd0...0xd7).contains(next) {
-                            // Marker padding has no compressed-image semantics.
-                            pending = next; break
-                        }
-                        chunk.append(0xff)
-                        for _ in 0..<fills { chunk.append(0xff) }
-                        chunk.append(next)
-                    } else { chunk.append(value) }
-                    if chunk.count >= 65_536 { digest.update(data: chunk); chunk.removeAll(keepingCapacity: true) }
-                }
-                digest.update(data: chunk)
-                let fingerprint = "scan:" + digest.finalize().map { String(format: "%02x", $0) }.joined()
+                let scan = try reader.readScan()
+                pending = scan.marker
+                let fingerprint = "scan:" + scan.digest.map { String(format: "%02x", $0) }.joined()
                 signatures.append(fingerprint); codingSignatures.append(fingerprint)
             }
         }

@@ -367,6 +367,61 @@ final class ZlarpLicenseTests: XCTestCase {
         XCTAssertEqual(ZlarpLicenseService.retryDelay("7200", now: now),7200)
     }
 
+    func testVerificationHasATotalTransferLimitAndDoesNotRetainCookies() {
+        let config = LicenseNetwork.configuration()
+        XCTAssertFalse(config.httpShouldSetCookies)
+        XCTAssertNil(config.urlCredentialStorage)
+        XCTAssertNil(config.httpCookieStorage)
+        XCTAssertNil(config.urlCache)
+        XCTAssertFalse(config.waitsForConnectivity)
+        XCTAssertEqual(config.timeoutIntervalForRequest, 20)
+        XCTAssertEqual(config.timeoutIntervalForResource, 25)
+    }
+
+    func testServiceBackoffKeepsAuthenticGrantOnlyForDocumentedTemporaryReply() async throws {
+        let signing = Curve25519.Signing.PrivateKey()
+        for (cause, expected, allowed) in [("try_again", "offline", true), ("not_configured", "not_configured", false),
+                                           ("unexpected", "temporarily_unavailable", false)] {
+            let storage = MemoryLicenseStorage()
+            var fail = false
+            let service = ZlarpLicenseService(storage: storage, now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { request in
+                if fail {
+                    return (try JSONSerialization.data(withJSONObject: ["reason": cause]),
+                            self.response(503, headers: ["Retry-After": "17"]))
+                }
+                return (try self.lease(request, signing: signing), self.response())
+            }
+            _ = await service.refresh(key: "test-only")
+            XCTAssertTrue(service.allowsAccess)
+            fail = true
+            let response = await service.refresh()
+            XCTAssertEqual(response["reason"] as? String, expected)
+            XCTAssertEqual(response["retryAfterSeconds"] as? Double, 17)
+            XCTAssertEqual(service.allowsAccess, allowed)
+            let restarted = ZlarpLicenseService(storage: storage, now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { _ in
+                XCTFail("Must respect the saved backoff")
+                throw URLError(.cancelled)
+            }
+            _ = await restarted.refresh()
+            XCTAssertEqual(restarted.allowsAccess, allowed)
+        }
+    }
+
+    func testOversizedVerificationResponseCannotRenewAnOldGrant() async throws {
+        let signing = Curve25519.Signing.PrivateKey(), storage = MemoryLicenseStorage()
+        var large = false
+        let service = ZlarpLicenseService(storage: storage, now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { request in
+            var body = try self.lease(request, signing: signing)
+            if large { body.append(Data(repeating: 32, count: LicenseNetwork.responseLimit)) }
+            return (body, self.response())
+        }
+        _ = await service.refresh(key: "test-key")
+        large = true
+        let state = await service.refresh()
+        XCTAssertEqual(state["reason"] as? String,"verification_failed")
+        XCTAssertFalse(service.allowsAccess)
+    }
+
     func testTLSFailureIsNotTreatedAsOfflineGrace() async throws {
         let signing = Curve25519.Signing.PrivateKey(), storage = MemoryLicenseStorage()
         var fail = false

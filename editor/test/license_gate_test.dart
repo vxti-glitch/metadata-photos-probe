@@ -12,6 +12,8 @@ class FakeLicenseBridge implements LicenseBridge {
   );
   Completer<LicenseAccess>? pending;
   LicenseAccess? statusAccess;
+  Completer<void>? clearing;
+  Completer<LicenseAccess>? statusWait;
   bool throws = false;
   int refreshes = 0;
   int statuses = 0;
@@ -30,12 +32,14 @@ class FakeLicenseBridge implements LicenseBridge {
   Future<LicenseAccess> status() async {
     statuses++;
     if (throws) throw StateError('status unavailable');
+    if (statusWait != null) return statusWait!.future;
     return statusAccess ?? access;
   }
 
   @override
   Future<void> clear() async {
     clears++;
+    if (clearing != null) await clearing!.future;
     access = const LicenseAccess(allowed: false, reason: 'missing_key');
   }
 }
@@ -343,6 +347,121 @@ void main() {
     },
   );
 
+  testWidgets(
+    'A missed offline retry on return checks online once, after the native delay',
+    (tester) async {
+      final bridge = FakeLicenseBridge()
+        ..access = LicenseAccess(
+          allowed: true,
+          reason: 'offline',
+          expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          retryAfterSeconds: 30,
+        );
+      await showGate(tester, bridge);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(bridge.statuses, 1);
+      expect(bridge.refreshes, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 45));
+      bridge.statusAccess = LicenseAccess(
+        allowed: true,
+        reason: 'offline',
+        expiresAt: DateTime.now().add(const Duration(minutes: 50)),
+      );
+      bridge.access = active();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(bridge.statuses, 2);
+      expect(bridge.refreshes, 2);
+      expect(find.text('Protected editor'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'A lost activation reply ends loading and ignores a late grant until explicit retry',
+    (tester) async {
+      final held = Completer<LicenseAccess>();
+      final bridge = FakeLicenseBridge()..pending = held;
+      await showGate(tester, bridge);
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.text('Connection timed out'), findsOneWidget);
+      held.complete(active());
+      await tester.pump();
+      expect(find.text('Protected editor'), findsNothing);
+      bridge.pending = null;
+      bridge.access = active();
+      await tester.ensureVisible(find.text('Activate / retry'));
+      await tester.tap(find.text('Activate / retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Protected editor'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Overlong key is rejected locally without replacing a saved key or issuing a request',
+    (tester) async {
+      final bridge = FakeLicenseBridge();
+      await showGate(tester, bridge);
+      await tester.enterText(find.byType(TextField), 'ø' * 129);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('Request not accepted'), findsOneWidget);
+      expect(bridge.refreshes, 1);
+      expect(bridge.clears, 0);
+      expect(bridge.submittedKey, isNull);
+    },
+  );
+
+  testWidgets(
+    'Interrupted change of key stays covered until clear finishes even on return',
+    (tester) async {
+      final bridge = FakeLicenseBridge()
+        ..access = active()
+        ..clearing = Completer<void>();
+      await showGate(tester, bridge);
+      final ctx = tester.element(find.text('Protected editor'));
+      final done = ZlarpLicenseGate.changeKey(ctx);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(bridge.refreshes, 1);
+      expect(bridge.statuses, 0);
+      expect(bridge.clears, 1);
+      expect(find.text('Protected editor'), findsNothing);
+      bridge.clearing!.complete();
+      await tester.pumpAndSettle();
+      await done;
+      expect(bridge.refreshes, 2);
+      expect(find.text('Protected editor'), findsNothing);
+      expect(find.text('Activate Metadata Editor'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'A missing local status reply cannot leave a hidden editor stuck forever',
+    (tester) async {
+      final bridge = FakeLicenseBridge()..access = active();
+      await showGate(tester, bridge);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      bridge.statusWait = Completer<LicenseAccess>();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 9));
+      await tester.pumpAndSettle();
+      expect(find.text('Connection timed out'), findsOneWidget);
+      bridge.statusWait!.complete(active());
+      await tester.pump();
+      expect(find.text('Protected editor'), findsNothing);
+    },
+  );
   testWidgets('concurrent activation taps coalesce into one refresh', (
     tester,
   ) async {
