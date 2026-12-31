@@ -9,6 +9,8 @@ import 'camera/library.dart';
 import 'metadata_patch.dart';
 import 'workspace/recovery.dart';
 import 'workspace/delivery.dart';
+import 'workspace/history.dart';
+import 'workspace/storage.dart';
 import 'workspace/places.dart';
 import 'workspace/presets.dart';
 import 'workspace/documents.dart';
@@ -21,6 +23,7 @@ import 'media_models.dart';
 
 part 'workspace/preset_actions.dart';
 part 'workspace/delivery_actions.dart';
+part 'workspace/activity_actions.dart';
 
 enum EditorOperation {
   loading,
@@ -32,11 +35,17 @@ enum EditorOperation {
   openingBrowser,
   openingWebsite,
   openingEmail,
+  preferences,
+  storage,
+  cleaning,
+  restoring,
 }
 
 class EditorController extends ChangeNotifier {
   EditorController(this.bridge);
   final MediaBridge bridge;
+  ActivityLog activity = const ActivityLog();
+  StorageSnapshot? disk;
   List<SaveReceipt> receipts = const [];
   bool receiptIssue = false;
   List<SavedPreset> presets = [];
@@ -120,8 +129,10 @@ class EditorController extends ChangeNotifier {
           'Earlier work is protected until recovery finishes.';
       throw const FormatException('Earlier work could not be read.');
     }
+    if (_stateRestored) activity = activity.sync(queue, receipts);
     final state = <String, Object?>{
       ..._editorState,
+      if (_stateRestored) ...activity.toMap(),
       if (_stateRestored) 'automaticSave': automaticSave,
       if (_stateRestored) 'cameras': cameras.toMap(),
       if (_stateRestored) 'places': places.toMap(),
@@ -242,6 +253,10 @@ class EditorController extends ChangeNotifier {
       return 'Cancel requested · waiting for the current operation to finish';
     }
     return switch (operation) {
+      EditorOperation.preferences => 'Saving preferences…',
+      EditorOperation.storage => 'Checking storage…',
+      EditorOperation.cleaning => 'Clearing temporary files…',
+      EditorOperation.restoring => 'Checking the earlier copy…',
       EditorOperation.loading => 'Recovering your local projects…',
       EditorOperation.importing => 'Importing and inspecting the original…',
       EditorOperation.preparingCopies => 'Preparing names for your copies…',
@@ -616,6 +631,18 @@ class EditorController extends ChangeNotifier {
               EditorOperation.deleting,
             }.contains(next)) {
           await _readDeliveries();
+          if (!_disposed &&
+              ready &&
+              next == EditorOperation.exporting &&
+              activity.entries.isNotEmpty) {
+            try {
+              await _persist();
+            } catch (_) {
+              notice = 'Check the destination. Activity could not be saved.';
+            }
+          } else if (!_disposed) {
+            activity = activity.sync(queue, receipts);
+          }
         }
         if (!_disposed) {
           operation = null;
@@ -746,6 +773,7 @@ class EditorController extends ChangeNotifier {
         : {};
     places = PlaceBook.read(state['places']);
     queue = restored.jobs;
+    activity = ActivityLog.restore(state);
     _isolatedPresets = restored.rejectedPresets;
     _isolatedJobs = restored.rejectedJobs;
     automaticSave = state['automaticSave'] != false;
@@ -790,6 +818,7 @@ class EditorController extends ChangeNotifier {
     await _readDeliveries();
     if (!_current(generation)) return;
     _stateRestored = true;
+    activity = activity.sync(queue, receipts);
   }, needsReady: false);
 
   Future<void> importMedia({required bool photos}) =>
@@ -922,7 +951,7 @@ class EditorController extends ChangeNotifier {
     // Dart must not approximate rational/date values from formatted inspection strings.
   }
 
-  Future<void> processMetadata(MetadataPatch patch) async {
+  Future<void> processMetadata(MetadataPatch patch, {String? presetId}) async {
     final source = selected;
     if (source == null || busy || !ready) return;
     final invalid = patch.validate();
@@ -940,7 +969,7 @@ class EditorController extends ChangeNotifier {
     }
     acknowledgedProcessingId = null;
     if (bridge is JobExecutor) {
-      await processBatch({source.id: patch});
+      await processBatch({source.id: patch}, presetId: presetId);
       if (_disposed) return;
       final row = queue.where((e) => e.sessionId == source.id).firstOrNull;
       if (row?.stage == WorkStage.completed) {
@@ -1169,10 +1198,19 @@ class EditorController extends ChangeNotifier {
   Future<void> processBatch(
     Map<String, MetadataPatch> patches, {
     bool retry = false,
+    String? presetId,
   }) async {
     if (busy || !ready || patches.isEmpty) return;
     final sources = {for (final s in _sessions) s.id: s};
     final ids = patches.keys.toSet();
+    if (receiptIssue ||
+        unconfirmedSaves.any(
+          (r) => ids.any((id) => sources[id]?.processing?.id == r.output),
+        )) {
+      error = 'Check the previous save in Save options before editing this file again.';
+      recordError(error!, code: 'ERR_EXPORT_UNREADY');
+      return;
+    }
     if (ids.length > 100) {
       error = 'Choose up to 100 files at a time.';
       _emit();
@@ -1240,6 +1278,7 @@ class EditorController extends ChangeNotifier {
           }
         }
         final prior = queue;
+        final priorLog = activity;
         if (!retry) {
           queue = [
             for (final entry in patches.entries)
@@ -1253,10 +1292,17 @@ class EditorController extends ChangeNotifier {
               ),
           ];
         }
+        if (!retry || activity.active == null) {
+          activity = activity.starting(
+            queue,
+            presets.any((p) => p.id == presetId) ? presetId : null,
+          );
+        }
         queueCompleted = queueCompletedCount;
         try {
           await _persist();
         } catch (_) {
+          activity = priorLog;
           queue = prior;
           rethrow;
         }
@@ -1486,6 +1532,9 @@ class EditorController extends ChangeNotifier {
         await bridge.deleteSession(session.id);
         if (!_current(generation)) return;
         _sessions = _sessions.where((item) => item.id != session.id).toList();
+        if (queue.any((q) => q.sessionId == session.id && !q.finished)) {
+          activity = activity.detach();
+        }
         if (selected?.id == session.id) selected = null;
         batchSelection.remove(session.id);
         queue.removeWhere((q) => q.sessionId == session.id);
@@ -1499,6 +1548,7 @@ class EditorController extends ChangeNotifier {
     if (!_current(generation)) return;
     _sessions = const [];
     selected = null;
+    activity = activity.configure(clear: true);
     queue = [];
     batchSelection.clear();
     isBatchMode = false;
@@ -1546,8 +1596,6 @@ class EditorController extends ChangeNotifier {
       return null;
     }
   }
-
-  Future<void> clearCache() => clear();
 
   Future<bool> savePlaces(PlaceBook changed) async {
     if (busy || !_stateRestored) return false;

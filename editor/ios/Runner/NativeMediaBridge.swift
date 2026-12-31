@@ -171,6 +171,12 @@ final class NativeMediaBridge: NSObject {
                     let item = try await self.store.execute(plan)
                     return WorkspaceWire.reply(try await self.store.bridgeMap(item))
                 }
+            case WorkspaceWire.RestoreVersion.method:
+                let request = try WorkspaceWire.RestoreVersion(call.arguments)
+                try perform(result: result) {
+                    let item = try await self.store.restoreVersion(request.sessionId, request.processingId)
+                    return WorkspaceWire.reply(try await self.store.bridgeMap(item))
+                }
             case WorkspaceWire.VerifyReceipt.method:
                 let request = try WorkspaceWire.VerifyReceipt(call.arguments)
                 try perform(result: result) {

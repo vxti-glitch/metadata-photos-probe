@@ -30,14 +30,17 @@ extension NativeSessionStore {
         }
         var preview: Int64 = 0
         var sources: Int64 = 0
-        var history: Int64 = 0
+        var history: Int64 = 0, previous: Int64 = 0
+        let summaryBytes = try ledger?.entries(.history).reduce(0) { $0 + $1.bytes.count } ?? 0
         var staging = try archiveStaging(clean: false)
         for item in sessions {
             let dir = root.appendingPathComponent(item.id.uuidString, isDirectory: true)
             sources += try size(dir.appendingPathComponent(item.sourceName))
             if let name = item.previewName { preview += try size(previewRoot.appendingPathComponent(name)) }
             for copy in item.history + (item.processing.map { [$0] } ?? []) {
-                history += try size(dir.appendingPathComponent(copy.outputName))
+                let bytes = try size(dir.appendingPathComponent(copy.outputName))
+                history += bytes
+                if item.processing?.id != copy.id { previous += bytes }
             }
         }
         let exports = root.appendingPathComponent("Exports", isDirectory: true)
@@ -50,7 +53,7 @@ extension NativeSessionStore {
             for file in files { staging += try size(file) }
         }
         var response: [String: Any] = ["sources":sources, "history":history, "previews":preview,
-                                       "temporary":staging, "count":sessions.count]
+                                       "temporary":staging, "count":sessions.count, "previous":previous, "summaries":summaryBytes]
         if let capacity = availableBytes() { response["available"] = capacity }
         return response
     }

@@ -72,6 +72,14 @@ class WorkspaceWire {
   Future<Map<String, Object?>> clearTemporary() =>
       _request('clearTemporary', {});
 
+  Future<Map<String, Object?>> restoreVersion({
+    required String sessionId,
+    required String processingId,
+  }) => _request('restoreVersion', {
+    'sessionId': sessionId,
+    'processingId': processingId,
+  });
+
   Future<Map<String, Object?>> inspectOutput({
     required String sessionId,
     required String processingId,

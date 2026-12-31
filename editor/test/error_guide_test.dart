@@ -637,7 +637,7 @@ void main() {
     tester,
   ) async {
     bridge.clearAfterCommitError = StateError('Unable to clear local copies');
-    await tester.runAsync(controller.clearCache);
+    await tester.runAsync(controller.clear);
     await pumpScreen(tester, SettingsScreen(controller: controller));
     expect(find.byKey(const Key('settingsOperationError')), findsOneWidget);
     bridge.stateSaveError = StateError('Unable to save presets');

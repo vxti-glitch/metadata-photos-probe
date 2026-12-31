@@ -102,7 +102,7 @@ struct PhotosResource: Sendable {
 }
 
 extension NativeSessionStore {
-    private func previousDelivery(_ output: UUID, kind: DeliveryDestination) throws -> [String: String]? {
+    func previousDelivery(_ output: UUID, kind: DeliveryDestination) throws -> [String: String]? {
         guard let ledger else { throw NativeMediaError.storage }
         guard let data = try ledger.read(.deliveries, "\(output.uuidString)-\(kind.rawValue)") else { return nil }
         return try Self.deliveryRecord(data, output: output, kind: kind)
@@ -121,10 +121,20 @@ extension NativeSessionStore {
         return value
     }
 
+    func requireResolved(_ output: NativeProcessing) throws {
+        guard ledger != nil else { return }
+        for kind in DeliveryDestination.allCases {
+            if kind == .automatic, output.autoExportFolder != nil { continue }
+            if try previousDelivery(output.id, kind: kind)?["state"] == "pending" {
+                throw DeliveryFailure.previous
+            }
+        }
+    }
+
     func deliveryHistory() throws -> [String: Any] {
         try load()
         guard let ledger else { throw NativeMediaError.storage }
-        let records = Dictionary(uniqueKeysWithValues: try ledger.entries(.deliveries).map { ($0.key, $0.bytes) })
+        let records = Dictionary(uniqueKeysWithValues: try ledger.entries(.deliveries, limit: Self.maximumSessions * 11 * DeliveryDestination.allCases.count).map { ($0.key, $0.bytes) })
         var entries = [[String: String]]()
         for output in sessions.compactMap(\.processing) {
             for kind in DeliveryDestination.allCases {

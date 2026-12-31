@@ -144,6 +144,38 @@ final class WorkspaceTests: XCTestCase {
         return try XCTUnwrap(history["items"] as? [[String: String]])
     }
 
+    func testRetentionSwitchChecksRealImageAndRejectsCorruptPriorWithoutDisplacingCurrentEdit() async throws {
+        let store = workspace()
+        let original = try await store.importFile(image)
+        try await store.saveEditorState(["schemaVersion":1,"versionLimit":1,
+            "activity":[["id": UUID().uuidString]],"historyLimit":10])
+        let apple = MetadataPatch(values: ["make":.string("Apple")], removals: [])
+        let other = MetadataPatch(values: ["make":.string("Example")], removals: [])
+        let a = try await store.processMetadata(sessionID: original.id, patch: apple)
+        let b = try await store.processMetadata(sessionID: original.id, patch: other)
+        let first = try XCTUnwrap(a.processing), second = try XCTUnwrap(b.processing)
+        let switched = try await store.restoreVersion(original.id,first.id)
+        XCTAssertEqual(switched.processing?.id, first.id)
+        XCTAssertEqual(switched.history.map(\.id), [second.id])
+        let third = try await store.processMetadata(sessionID: original.id, patch: other)
+        XCTAssertEqual(third.history.map(\.id), [first.id])
+        let head = try XCTUnwrap(third.processing)
+        let priorURL = try await store.ownedFile(original.id, name:first.outputName)
+        try Data([1,2,3]).write(to: priorURL)
+        do {
+            _ = try await store.restoreVersion(original.id, first.id)
+            XCTFail("Unverified earlier data replaced a good output")
+        } catch NativeMediaError.processing { }
+        let active = try await store.list()
+        XCTAssertEqual(active.first?.processing?.id, head.id)
+        let info = try await store.storageSnapshot()
+        XCTAssertEqual(info["previous"] as? Int64, 3)
+        let size = try XCTUnwrap(info["summaries"] as? Int)
+        XCTAssertGreaterThan(size, 0)
+        let restored = try await store.loadEditorState()
+        XCTAssertEqual((restored["activity"] as? [[String:String]])?.count, 1)
+    }
+
     func testInterruptedDeliveryRequiresCheckingBeforeRetryAndOldCallbackCannotReplaceNewReceipt() async throws {
         let store = workspace()
         let item = try await deliveryItem(store)
@@ -158,6 +190,11 @@ final class WorkspaceTests: XCTestCase {
         do {
             _ = try await other.prepareDelivery(.files, items: [item])
             XCTFail("Repeated an unconfirmed Files handoff")
+        } catch DeliveryFailure.previous { }
+        do {
+            _ = try await other.processMetadata(sessionID: item.id,
+                patch: MetadataPatch(values:["make":.string("Replacement")],removals:[]))
+            XCTFail("Lost a previous destination by starting a new edit")
         } catch DeliveryFailure.previous { }
         let resolve = try WorkspaceWire.ResolveDelivery(["version":2, "processingId":item.output.uuidString,
                                                          "kind":"files", "decision":"missing"])

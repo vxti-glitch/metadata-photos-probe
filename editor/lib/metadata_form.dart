@@ -1275,12 +1275,14 @@ class _MetadataFormState extends State<MetadataForm>
               entry.key: entry.value,
         };
         _attemptedBatchIds = changed.keys.toSet();
-        if (changed.isNotEmpty) await widget.controller.processBatch(changed);
+        if (changed.isNotEmpty) {
+          await widget.controller.processBatch(changed, presetId: _presetId);
+        }
       } else {
         final patch = patches[widget.session.id];
         if (patch == null) return;
         _attemptedBatchIds = {widget.session.id};
-        await widget.controller.processMetadata(patch);
+        await widget.controller.processMetadata(patch, presetId: _presetId);
       }
       if (mounted) setState(() => _stage = _FormStage.result);
     } on FormatException catch (e) {
@@ -1293,9 +1295,12 @@ class _MetadataFormState extends State<MetadataForm>
     try {
       final patches = await _resolvePatches();
       if (widget.batch) {
-        await widget.controller.processBatch(patches);
+        await widget.controller.processBatch(patches, presetId: _presetId);
       } else {
-        await widget.controller.processMetadata(patches[widget.session.id]!);
+        await widget.controller.processMetadata(
+          patches[widget.session.id]!,
+          presetId: _presetId,
+        );
       }
       if (mounted) setState(() => formError = null);
     } on FormatException catch (e) {

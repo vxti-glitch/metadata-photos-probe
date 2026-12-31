@@ -76,16 +76,20 @@ extension NativeSessionStore {
         _ = try await exportURL(sessionID: sessionID, processingID: processingID, acknowledgeIncomplete: true)
         guard let item = sessions.first(where: { $0.id == sessionID }),
               let output = item.processing, output.id == processingID else { throw NativeMediaError.notFound }
+        try validatePlan(item, output: output)
+        return item
+    }
+
+    func validatePlan(_ item: NativeSession, output: NativeProcessing) throws {
         if let planID = output.planID {
             guard let ledger, let data = try ledger.read(.plans, planID.uuidString),
                   let bytes = try ledger.read(.prepared, planID.uuidString),
                   let proof = try JSONSerialization.jsonObject(with: bytes) as? [String: String],
-                  proof["id"] == processingID.uuidString, proof["digest"] == output.outputSHA256 else { throw NativeMediaError.storage }
+                  proof["id"] == output.id.uuidString, proof["digest"] == output.outputSHA256 else { throw NativeMediaError.storage }
             let plan = try JSONDecoder().decode(FrozenPlan.self, from: data)
             guard plan.session == item.id, plan.name == output.outputDisplayName, plan.source == item.sourceSHA256,
                   plan.patch == output.metadataPatch, plan.schema == 2 else { throw NativeMediaError.storage }
         }
-        return item
     }
 
     func reconnect(_ request: WorkspaceWire.ReconnectOriginal) async throws -> NativeSession {

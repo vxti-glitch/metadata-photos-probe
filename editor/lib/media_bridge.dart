@@ -60,6 +60,7 @@ class NativeMediaBridge
         DocumentSharing,
         DeliveryService,
         NamedCopies,
+        VersionStore,
         WorkspaceStorage {
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
@@ -98,6 +99,26 @@ class NativeMediaBridge
       );
     }
     return done;
+  }
+
+  @override
+  Future<MediaSession> restoreVersion(
+    String sessionId,
+    String processingId,
+  ) async {
+    final result = MediaSession.decode(
+      await _workspace.restoreVersion(
+        sessionId: sessionId,
+        processingId: processingId,
+      ),
+    );
+    if (result.id != sessionId ||
+        result.processing?.id != processingId ||
+        result.processing?.outputDigest == null ||
+        result.sourceDigest == null) {
+      throw const FormatException('The previous copy could not be validated.');
+    }
+    return result;
   }
 
   @override

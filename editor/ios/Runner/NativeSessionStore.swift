@@ -56,6 +56,9 @@ struct NativeSession: Codable, Sendable {
             if let folder = processing.autoExportFolder { processed["autoExportFolder"] = folder }
             map["processing"] = processed
         }
+        if !history.isEmpty {
+            map["previous"] = history.reversed().map { ["id": $0.id.uuidString, "date": NativeJSON.timestamp($0.createdAt)] }
+        }
         if let previewPath { map["previewPath"] = previewPath }
         return map
     }
@@ -352,11 +355,13 @@ actor NativeSessionStore {
         // Persist the loss of active output before starting. If processing fails
         // or the app terminates, an earlier successful result cannot be exported
         // under the new request. Prior successful files remain native history.
+        if let active = original.processing { try requireResolved(active) }
+        let versionLimit = try ledger?.versionLimit() ?? 10
         var pending = original
         if let prior = pending.processing { pending.history.append(prior) }
         pending.processing = nil
-        let discardedHistory = Array(pending.history.dropLast(10))
-        pending.history = Array(pending.history.suffix(10))
+        let discardedHistory = Array(pending.history.dropLast(versionLimit))
+        pending.history = Array(pending.history.suffix(versionLimit))
         var replacement = sessions
         replacement[index] = pending
         try persist(replacement)
@@ -407,8 +412,8 @@ actor NativeSessionStore {
         var finishedSession = sessions[finalIndex]
         finishedSession.processing = processing
         finishedSession.reservedOutputDisplayName = nil
-        let discarded = Array(finishedSession.history.dropLast(10))
-        finishedSession.history = Array(finishedSession.history.suffix(10))
+        let discarded = Array(finishedSession.history.dropLast(versionLimit))
+        finishedSession.history = Array(finishedSession.history.suffix(versionLimit))
         replacement = sessions; replacement[finalIndex] = finishedSession
         try persist(replacement)
         committed = true
@@ -464,27 +469,11 @@ actor NativeSessionStore {
         let source = try ownedFile(sessionID, name: session.sourceName)
         guard try WholeFileDigest.sha256(source) == session.sourceSHA256 else { throw NativeMediaError.processing }
         if qualifiedComparisons[qualificationKey] == nil {
-            // A recovered JSON report is not proof. Reinspect the real immutable
-            // media and recompute the canonical comparison once per launch.
-            let inspection = try await MetadataEngine.inspect(url)
-            guard inspection.kind == session.inspection.kind else { throw NativeMediaError.processing }
-            if let patch = output.metadataPatch {
-                try patch.validateReadback(inspection)
-                comparison = try await MediaIntegrity.compareMetadata(source: source, output: url, patch: patch, integrityPolicy: .allowAdditionalMetadataChanges)
-            } else if let patch = output.patch {
-                guard inspection.metadata["make"] == patch.make,
-                      inspection.metadata["model"] == patch.model,
-                      patch.lens == nil || inspection.metadata["lens"] == patch.lens else { throw NativeMediaError.processing }
-                comparison = try await MediaIntegrity.compare(source: source, output: url, patch: patch)
-            } else { throw NativeMediaError.processing }
-            try Task.checkCancellation()
+            let checked = try await verifyContents(session: session, output: output, source: source, url: url)
+            comparison = checked.integrity
             if let index = sessions.firstIndex(where: { $0.id == sessionID && $0.processing?.id == processingID }) {
                 var replacement = sessions
-                replacement[index].processing = NativeProcessing(id: output.id, createdAt: output.createdAt,
-                    patch: output.patch, metadataPatch: output.metadataPatch, outputDisplayName: output.outputDisplayName,
-                    autoExportFolder: output.autoExportFolder,
-                    outputName: output.outputName, outputInspection: inspection,
-                    integrity: comparison, outputSHA256: output.outputSHA256, planID: output.planID)
+                replacement[index].processing = checked
                 try persist(replacement)
             }
             guard sessions.contains(where: { $0.id == sessionID && $0.processing?.id == processingID }) else { throw NativeMediaError.processing }
@@ -500,6 +489,63 @@ actor NativeSessionStore {
         }
         try await authorize()
         return url
+    }
+
+    private func verifyContents(session: NativeSession, output: NativeProcessing, source: URL, url: URL) async throws -> NativeProcessing {
+        // A recovered JSON report is not proof. Reinspect the real immutable
+        // media and recompute the canonical comparison once per launch.
+        let inspection = try await MetadataEngine.inspect(url)
+        guard inspection.kind == session.inspection.kind else { throw NativeMediaError.processing }
+        let comparison: IntegrityComparison
+        if let patch = output.metadataPatch {
+            try patch.validateReadback(inspection)
+            comparison = try await MediaIntegrity.compareMetadata(source: source, output: url, patch: patch, integrityPolicy: .allowAdditionalMetadataChanges)
+        } else if let patch = output.patch {
+            guard inspection.metadata["make"] == patch.make,
+                  inspection.metadata["model"] == patch.model,
+                  patch.lens == nil || inspection.metadata["lens"] == patch.lens else { throw NativeMediaError.processing }
+            comparison = try await MediaIntegrity.compare(source: source, output: url, patch: patch)
+        } else { throw NativeMediaError.processing }
+        try Task.checkCancellation()
+        guard comparison.status != .mismatch, !comparison.checks.isEmpty,
+              !comparison.checks.contains(where: { $0.status == .failed }),
+              Self.isConsistentReport(comparison, allowMetadataWarnings: output.metadataPatch != nil)
+        else { throw NativeMediaError.processing }
+        return NativeProcessing(id: output.id, createdAt: output.createdAt,
+            patch: output.patch, metadataPatch: output.metadataPatch, outputDisplayName: output.outputDisplayName,
+            autoExportFolder: output.autoExportFolder,
+            outputName: output.outputName, outputInspection: inspection,
+            integrity: comparison, outputSHA256: output.outputSHA256, planID: output.planID)
+    }
+
+    func restoreVersion(_ id: UUID, _ outputID: UUID) async throws -> NativeSession {
+        try await authorize()
+        try load()
+        guard activePlan == nil, let item = sessions.first(where: { $0.id == id }),
+              let prior = item.history.first(where: { $0.id == outputID }) else { throw NativeMediaError.notFound }
+        if let active = item.processing { try requireResolved(active) }
+        try requireResolved(prior)
+        try validatePlan(item, output: prior)
+        let source = try ownedFile(id, name: item.sourceName)
+        let url = try ownedFile(id, name: prior.outputName)
+        guard try WholeFileDigest.sha256(url) == prior.outputSHA256,
+              try WholeFileDigest.sha256(source) == item.sourceSHA256 else { throw NativeMediaError.processing }
+        let verified = try await verifyContents(session: item, output: prior, source: source, url: url)
+        try await authorize()
+        try Task.checkCancellation()
+        guard activePlan == nil, let index = sessions.firstIndex(where: { $0.id == id }),
+              sessions[index].processing?.id == item.processing?.id,
+              sessions[index].history.contains(where: { $0.id == outputID }) else { throw NativeMediaError.busy }
+        if let current = sessions[index].processing { try requireResolved(current) }
+        var next = sessions
+        next[index].history.removeAll { $0.id == outputID }
+        if let current = item.processing { next[index].history.append(current) }
+        next[index].processing = verified
+        next[index].reservedOutputDisplayName = nil
+        // Commit only the verified switch. Keep the current edit as a recoverable version.
+        try persist(next)
+        qualifiedComparisons[QualificationKey(session: id, processing: outputID)] = verified.integrity
+        return next[index]
     }
 
     /// Internal names remain UUID-bound; only qualified exports get consumer names.

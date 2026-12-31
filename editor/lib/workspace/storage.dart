@@ -5,6 +5,10 @@ import 'dart:typed_data';
 import '../media_models.dart';
 import 'documents.dart';
 
+abstract interface class VersionStore {
+  Future<MediaSession> restoreVersion(String sessionId, String processingId);
+}
+
 abstract interface class WorkspaceStorage {
   Future<StorageSnapshot> storageSnapshot();
   Future<StorageSnapshot> clearTemporary();
@@ -14,6 +18,8 @@ abstract interface class WorkspaceStorage {
 class StorageSnapshot {
   const StorageSnapshot({
     this.available,
+    this.previous = 0,
+    this.summaries = 0,
     required this.sources,
     required this.history,
     required this.temporary,
@@ -21,6 +27,7 @@ class StorageSnapshot {
     required this.count,
   });
   final int? available;
+  final int previous, summaries;
   final int sources, history, temporary, previews, count;
   factory StorageSnapshot.decode(Map<String, Object?> values) {
     int bytes(String key) {
@@ -32,11 +39,16 @@ class StorageSnapshot {
     }
 
     final n = bytes('count');
-    if (n > 100) throw const FormatException('Check the local workspace.');
+    if (n > 100 ||
+        (values['previous'] != null && bytes('previous') > bytes('history'))) {
+      throw const FormatException('Check the local workspace.');
+    }
     return StorageSnapshot(
       available: values['available'] == null ? null : bytes('available'),
       sources: bytes('sources'),
       history: bytes('history'),
+      previous: values['previous'] == null ? 0 : bytes('previous'),
+      summaries: values['summaries'] == null ? 0 : bytes('summaries'),
       temporary: bytes('temporary'),
       previews: bytes('previews'),
       count: n,

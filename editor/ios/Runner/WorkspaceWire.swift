@@ -134,6 +134,17 @@ enum WorkspaceWire {
         }
     }
 
+    struct RestoreVersion {
+        static let method = "workspace.restoreVersion"
+        let sessionId: UUID
+        let processingId: UUID
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["sessionId", "processingId"])
+            sessionId = try WorkspaceWire.uuid(data["sessionId"])
+            processingId = try WorkspaceWire.uuid(data["processingId"])
+        }
+    }
+
     struct InspectOutput {
         static let method = "workspace.inspectOutput"
         let sessionId: UUID

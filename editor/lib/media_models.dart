@@ -294,6 +294,26 @@ class Processing {
   }
 }
 
+class StoredVersion {
+  const StoredVersion(this.id, this.date);
+  final String id;
+  final DateTime date;
+  static List<StoredVersion> decode(Object? raw) {
+    if (raw == null) return const [];
+    if (raw is! List || raw.length > 10) {
+      throw const FormatException('Check the earlier versions.');
+    }
+    final out = raw.map((item) {
+      final value = objectMap(item);
+      return StoredVersion(identifier(value, 'id'), timestamp(value, 'date'));
+    }).toList();
+    if (out.map((e) => e.id.toLowerCase()).toSet().length != out.length) {
+      throw const FormatException('Repeated earlier version.');
+    }
+    return List.unmodifiable(out);
+  }
+}
+
 class MediaSession {
   const MediaSession({
     required this.id,
@@ -303,6 +323,7 @@ class MediaSession {
     required this.inspection,
     required this.notes,
     this.details = const {},
+    this.previous = const [],
     this.previewPath,
     this.sourceDigest,
     this.processing,
@@ -314,6 +335,7 @@ class MediaSession {
   final MediaInspection inspection;
   final List<String> notes;
   final Map<String, String> details;
+  final List<StoredVersion> previous;
   final String? previewPath;
   final String? sourceDigest;
   final Processing? processing;
@@ -326,6 +348,7 @@ class MediaSession {
     notes: notes,
     details: details,
     previewPath: previewPath,
+    previous: previous,
     sourceDigest: sourceDigest,
   );
   factory MediaSession.decode(Object? data) {
@@ -345,6 +368,7 @@ class MediaSession {
           ? const {}
           : stringMap(value['details']),
       previewPath: preview as String?,
+      previous: StoredVersion.decode(value['previous']),
       sourceDigest: optionalDigest(value, 'sourceDigest'),
       processing: value['processing'] == null
           ? null

@@ -15,6 +15,7 @@ API = {
     "deliveryHistory": "",
     "resolveDelivery": "processingId:uuid kind:text decision:text",
     "clearTemporary": "",
+    "restoreVersion": "sessionId:uuid processingId:uuid",
     "inspectOutput": "sessionId:uuid processingId:uuid",
     "reserveFilenames": "selection:parameters",
     "writeDocument": "kind:text payload:parameters",

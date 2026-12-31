@@ -9,6 +9,7 @@ import 'license_gate.dart';
 import 'media_bridge.dart';
 import 'settings_destinations.dart';
 import 'workspace/preset_library.dart';
+import 'workspace/history_screen.dart';
 
 /// Simple grouped Settings; every tool opens a focused destination.
 class SettingsScreen extends StatelessWidget {
@@ -195,6 +196,19 @@ class SettingsScreen extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (controller.ready)
+                        SettingsItem(
+                          key: const Key('activityRow'),
+                          title: 'History & storage',
+                          icon: Icons.history_rounded,
+                          onTap: () => _open(
+                            context,
+                            HistoryScreen(
+                              controller: controller,
+                              onOpenEditor: onOpenEditor,
+                            ),
+                          ),
+                        ),
                       SettingsItem(
                         key: const Key('savedPresetsRow'),
                         title: 'Saved presets',

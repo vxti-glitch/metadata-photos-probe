@@ -206,12 +206,21 @@ final class WorkspaceLedger {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
     }
 
+    func versionLimit() throws -> Int {
+        guard let data = try read(.settings, "editor") else { return 10 }
+        guard let settings = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NativeMediaError.storage
+        }
+        guard let count = settings["versionLimit"] as? Int, [1,3,5,10].contains(count) else { return 10 }
+        return count
+    }
+
     func writeEditor(_ state: [String: Any]) throws {
         try NativeSessionStore.validateEditorState(state)
         guard state["schemaVersion"] as? Int == 1,
               try Self.encode(state).count <= Self.maxRow else { throw NativeMediaError.invalidArgument }
         var settings = state
-        for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs)] {
+        for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs),("activity",Bucket.history)] {
             let raw = settings.removeValue(forKey: name)
             let records: [Any]
             if let items = raw as? [Any] { records = items }
@@ -229,7 +238,7 @@ final class WorkspaceLedger {
         guard let value = try read(.settings, "editor") else { return [:] }
         guard var state = try JSONSerialization.jsonObject(with: value) as? [String:Any],
               state["schemaVersion"] as? Int == 1 else { throw NativeMediaError.storage }
-        for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs)] {
+        for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs),("activity",Bucket.history)] {
             var records: [Any] = []
             for row in try entries(bucket) {
                 do {
