@@ -8,6 +8,9 @@ import 'workspace/job_executor.dart';
 import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
 import 'workspace/workspace_wire.dart';
+import 'workspace/acquisition.dart';
+import 'workspace/recovery.dart' show newPlanId;
+export 'workspace/acquisition.dart' show BatchImport;
 import 'workspace/storage.dart';
 import 'workspace/delivery.dart';
 
@@ -57,6 +60,7 @@ class NativeMediaBridge
     implements
         MediaBridge,
         JobExecutor,
+        MediaAcquisition,
         DocumentExchange,
         DocumentSharing,
         DeliveryService,
@@ -418,13 +422,41 @@ class NativeMediaBridge
   @override
   Future<void> saveEditorState(Map<String, Object?> state) =>
       _channel.invokeMethod<void>('saveEditorState', {'state': state});
+  bool _acquiring = false;
+
   @override
-  Future<BatchImport> importBatch({required bool photos}) async =>
-      BatchImport.decode(
-        await _channel.invokeMethod<Object?>(
-          photos ? 'importPhotosBatch' : 'importFilesBatch',
-        ),
+  Future<BatchImport> acquire(
+    ImportSource source,
+    void Function(ImportProgress) progress,
+  ) async {
+    if (_acquiring) throw PlatformException(code: 'busy');
+    _acquiring = true;
+    final id = newPlanId().toLowerCase();
+    ImportProgress? previous;
+    try {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method != 'workspace.importProgress') {
+          throw MissingPluginException();
+        }
+        final event = ImportProgress.read(call.arguments, id);
+        if (_acquiring && event != null && event.follows(previous)) {
+          previous = event;
+          progress(event);
+        }
+        return null;
+      });
+      return BatchImport.decode(
+        await _workspace.acquire(requestId: id, source: source.name),
       );
+    } finally {
+      _acquiring = false;
+      _channel.setMethodCallHandler(null);
+    }
+  }
+
+  @override
+  Future<BatchImport> importBatch({required bool photos}) =>
+      acquire(photos ? ImportSource.original : ImportSource.files, (_) {});
   @override
   Future<MediaSession> processMetadata(
     String sessionId,
@@ -784,31 +816,4 @@ String simplifyUserError(String message) {
   }
 
   return trimmed;
-}
-
-class BatchImport {
-  const BatchImport(this.sessions, this.errors, this.canceled);
-  final List<MediaSession> sessions;
-  final List<String> errors;
-  final bool canceled;
-  factory BatchImport.decode(Object? raw) {
-    final map = objectMap(raw);
-    if (map['sessions'] is! List ||
-        map['errors'] is! List ||
-        map['canceled'] is! bool) {
-      throw const FormatException('Invalid batch import.');
-    }
-    final sessions = (map['sessions'] as List)
-        .map(MediaSession.decode)
-        .toList();
-    if (sessions.length > 100 ||
-        sessions.map((s) => s.id).toSet().length != sessions.length) {
-      throw const FormatException('Invalid batch selection.');
-    }
-    final errors = (map['errors'] as List).map((error) {
-      final value = objectMap(error);
-      return '${requiredString(value, 'name')}: ${requiredString(value, 'message')}';
-    }).toList();
-    return BatchImport(sessions, errors, map['canceled'] as bool);
-  }
 }

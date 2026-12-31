@@ -80,6 +80,17 @@ enum WorkspaceWire {
         }
     }
 
+    struct Acquire {
+        static let method = "workspace.acquire"
+        let requestId: UUID
+        let source: String
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["requestId", "source"])
+            requestId = try WorkspaceWire.uuid(data["requestId"])
+            source = try WorkspaceWire.text(data["source"])
+        }
+    }
+
     struct InspectTags {
         static let method = "workspace.inspectTags"
         let sessionId: UUID

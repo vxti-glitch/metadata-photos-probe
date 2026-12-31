@@ -45,6 +45,11 @@ class WorkspaceWire {
     'automaticSave': automaticSave,
   });
 
+  Future<Map<String, Object?>> acquire({
+    required String requestId,
+    required String source,
+  }) => _request('acquire', {'requestId': requestId, 'source': source});
+
   Future<Map<String, Object?>> inspectTags({required String sessionId}) =>
       _request('inspectTags', {'sessionId': sessionId});
 

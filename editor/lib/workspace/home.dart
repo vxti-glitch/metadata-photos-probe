@@ -8,6 +8,7 @@ import '../components/controls.dart';
 import '../components/metadata_mark.dart';
 import '../editor_controller.dart';
 import '../support/diagnostics_screen.dart';
+import 'acquisition.dart';
 import 'batch_screen.dart';
 import 'save_screen.dart';
 
@@ -75,7 +76,7 @@ class ImportHome extends StatelessWidget {
   final EditorController controller;
 
   Future<void> _chooseSource(BuildContext context) async {
-    final photos = await showModalBottomSheet<bool>(
+    final source = await showModalBottomSheet<ImportSource>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -101,17 +102,25 @@ class ImportHome extends StatelessWidget {
                   ActionRow(
                     key: const Key('importPhotos'),
                     title: 'Photos',
-                    detail: 'Choose one or more photos or videos',
+                    detail: 'Original photos and videos',
                     icon: CupertinoIcons.photo_on_rectangle,
-                    onTap: () => Navigator.pop(context, true),
+                    onTap: () => Navigator.pop(context, ImportSource.original),
                   ),
                   ActionRow(
                     key: const Key('importFiles'),
                     title: 'Files',
                     detail: 'Choose from your device or iCloud Drive',
                     icon: CupertinoIcons.folder,
-                    onTap: () => Navigator.pop(context, false),
+                    onTap: () => Navigator.pop(context, ImportSource.files),
                   ),
+                  if (controller.canImportEdits)
+                    ActionRow(
+                      key: const Key('importEdited'),
+                      title: 'Edits from Photos',
+                      detail: 'Use a full-size edited version when available',
+                      icon: CupertinoIcons.slider_horizontal_3,
+                      onTap: () => Navigator.pop(context, ImportSource.edited),
+                    ),
                 ],
               ),
               const Footnote(
@@ -127,11 +136,11 @@ class ImportHome extends StatelessWidget {
         ),
       ),
     );
-    if (photos != null &&
+    if (source != null &&
         context.mounted &&
         controller.ready &&
         !controller.busy) {
-      await controller.importBatch(photos: photos);
+      await controller.importSelection(source);
     }
   }
 

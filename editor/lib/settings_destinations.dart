@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'editor_controller.dart';
+import 'workspace/import_feedback.dart';
 import 'media_models.dart';
 
 /// A normal grouped Settings destination that keeps the editor mounted beneath it.
@@ -49,7 +50,9 @@ class SettingsDestination extends StatelessWidget {
                   ),
                 if (controller.error != null)
                   SettingsMessage(message: controller.error!, isError: true),
-                if (controller.busy)
+                if (controller.operation == EditorOperation.importing)
+                  TransferProgress(controller: controller)
+                else if (controller.busy)
                   SettingsMessage(message: controller.progressLabel)
                 else if (controller.notice != null)
                   SettingsMessage(message: controller.notice!),

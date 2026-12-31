@@ -25,7 +25,12 @@ class SelectionCard extends StatelessWidget {
         MediaQuery.textScalerOf(context).scale(15) > 19 ||
         MediaQuery.sizeOf(context).width < 350;
     final title = multiple ? '$count files selected' : first.displayName;
-    final detail = multiple
+    final edited = sources.where((s) => s.origin == 'Photos edit').length;
+    final detail = edited > 0
+        ? (multiple
+              ? '$edited from Photos edits'
+              : 'Photos edit · ${first.inspection.kind.label}')
+        : multiple
         ? 'One shared metadata plan'
         : '${first.inspection.kind.label} · ${first.inspection.sizeLabel}';
     return ClipRRect(

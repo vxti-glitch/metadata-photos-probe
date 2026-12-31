@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'app_brand.dart';
 import 'workspace/home.dart';
+import 'workspace/import_feedback.dart';
 import 'app_theme.dart';
 import 'editor_controller.dart';
 import 'media_bridge.dart';
@@ -280,6 +281,8 @@ class _EditorHomeState extends State<EditorHome> {
                               onViewFix: _openErrorCodes,
                               onDismiss: controller.dismissMessage,
                             ),
+                          if (controller.pendingImport != null)
+                            ImportFeedback(controller: controller),
                           if (controller.notice != null)
                             _Message(
                               text: controller.notice!,
@@ -599,33 +602,6 @@ class _Progress extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
-    child: _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const LinearProgressIndicator(minHeight: 2),
-          const SizedBox(height: 14),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              controller.progressLabel,
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
-          if ([
-            EditorOperation.importing,
-            EditorOperation.processing,
-            EditorOperation.exporting,
-          ].contains(controller.operation))
-            TextButton(
-              key: const Key('cancel'),
-              onPressed: controller.cancellationRequested
-                  ? null
-                  : controller.cancel,
-              child: const Text('Cancel operation'),
-            ),
-        ],
-      ),
-    ),
+    child: _Panel(child: TransferProgress(controller: controller)),
   );
 }

@@ -9,6 +9,7 @@ import sys
 BASE = Path(__file__).resolve().parents[1] / "editor"
 API = {
     "executePlan": "sessionId:uuid planId:uuid attempt:integer patch:patch expectedName:name sourceDigest:digest automaticSave:bool",
+    "acquire": "requestId:uuid source:text",
     "inspectTags": "sessionId:uuid",
     "runDiagnostics": "",
     "checkUpdates": "",

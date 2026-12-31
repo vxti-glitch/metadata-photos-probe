@@ -158,42 +158,36 @@ actor NativeSessionStore {
         return try session.bridgeMap(previewPath: previewPath)
     }
 
-    func importFile(_ providerURL: URL) async throws -> NativeSession {
+    func importFile(_ providerURL: URL, progress: ImportFeedback? = nil) async throws -> NativeSession {
+        try Task.checkCancellation()
         try load()
-        guard sessions.count < Self.maximumSessions else { throw NativeMediaError.storage }
+        guard sessions.count < Self.maximumSessions else { throw ImportIssue.full }
         let id = UUID()
-        let ext = try allowedExtension(providerURL.pathExtension)
+        guard let ext = try? allowedExtension(providerURL.pathExtension) else { throw ImportIssue.format }
         let directory = try createDirectory(id)
         let target = directory.appendingPathComponent("source.\(ext)")
         var committed = false
         defer { if !committed { try? removeDirectory(id); try? removePreview(id) } }
         let scoped = providerURL.startAccessingSecurityScopedResource()
         defer { if scoped { providerURL.stopAccessingSecurityScopedResource() } }
-        var coordinationError: NSError?
-        var copyError: Error?
-        let importLimit = mediaSizeLimit
-        NSFileCoordinator().coordinate(readingItemAt: providerURL, options: [], error: &coordinationError) { coordinated in
-            do {
-                try Self.requireRegularFile(coordinated, maximumBytes: importLimit)
-                try FileManager.default.copyItem(at: coordinated, to: target)
-            } catch { copyError = error }
-        }
-        if let coordinationError { throw coordinationError }
-        if let copyError { throw copyError }
+        progress?(.preparing, nil)
+        try await ProviderLease().copy(providerURL, to: target, limit: mediaSizeLimit, progress: progress)
         try Task.checkCancellation()
+        progress?(.inspecting, nil)
         let session = try await finalizeImport(id: id, target: target,
-            displayName: providerURL.lastPathComponent, origin: "Files",
-            notes: ["An immutable copy of the selected Files resource is used. Provider originals are never modified."])
+            displayName: providerURL.lastPathComponent, origin: ImportSource.files.origin,
+            notes: ImportSource.files.notes)
         committed = true
         return session
     }
 
-    func importPhotoResource(_ resource: PHAssetResource) async throws -> NativeSession {
+    func importPhotoResource(_ resource: PHAssetResource, source: ImportSource = .original,
+                             progress: ImportFeedback? = nil) async throws -> NativeSession {
+        try Task.checkCancellation()
         try load()
-        guard sessions.count < Self.maximumSessions else { throw NativeMediaError.storage }
-        let type = UTType(resource.uniformTypeIdentifier)
-        guard let ext = type?.preferredFilenameExtension else { throw NativeMediaError.unsupported("Unsupported Photos resource type.") }
-        let safeExtension = try allowedExtension(ext)
+        guard sessions.count < Self.maximumSessions else { throw ImportIssue.full }
+        guard let ext = UTType(resource.uniformTypeIdentifier)?.preferredFilenameExtension,
+              let safeExtension = try? allowedExtension(ext) else { throw ImportIssue.format }
         let id = UUID(), directory = try createDirectory(id)
         let target = directory.appendingPathComponent("source.\(safeExtension)")
         var committed = false
@@ -201,21 +195,22 @@ actor NativeSessionStore {
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         let stream = try NativePhotoStream(target: target, maximumBytes: mediaSizeLimit)
+        let transfer = PhotoImportTask(stream: stream, progress: progress)
+        options.progressHandler = { transfer.note($0) }
+        progress?(.preparing, nil)
         try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard transfer.begin(continuation) else { return }
                 let requestID = PHAssetResourceManager.default().requestData(for: resource, options: options,
-                    dataReceivedHandler: { stream.accept($0) }, completionHandler: { error in
-                        if let failure = stream.finish(error) { continuation.resume(throwing: failure) }
-                        else { continuation.resume() }
-                    })
+                    dataReceivedHandler: { transfer.receive($0) },
+                    completionHandler: { transfer.end($0) })
                 stream.install(requestID)
             }
-        }, onCancel: { stream.cancel() })
+        }, onCancel: { transfer.end(CancellationError()) })
         try Task.checkCancellation()
+        progress?(.inspecting, nil)
         let session = try await finalizeImport(id: id, target: target,
-            displayName: resource.originalFilename, origin: "Photos original",
-            notes: ["Authorized original Photos resource; current Photos adjustments are not applied.",
-                    "Photos library location and importing-app attribution are separate from embedded metadata."])
+            displayName: resource.originalFilename, origin: source.origin, notes: source.notes)
         committed = true
         return session
     }
@@ -246,6 +241,7 @@ actor NativeSessionStore {
                 session.notes.append("The display preview is a separate image capped at 512 pixels; it is never processed or exported as media.")
             }
         }
+        try Task.checkCancellation()
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: target.path)
         try persist(sessions + [session])
         return session
@@ -1079,13 +1075,13 @@ final class NativePhotoStream: @unchecked Sendable {
     }
     deinit { try? handle.close() }
     func install(_ id: PHAssetResourceDataRequestID) {
-        lock.lock(); requestID = id; let shouldCancel = failure != nil && !finished; lock.unlock()
+        lock.lock(); requestID = id; let shouldCancel = failure != nil; lock.unlock()
         if shouldCancel { PHAssetResourceManager.default().cancelDataRequest(id) }
     }
     func accept(_ data: Data) {
         lock.lock()
         guard !finished, failure == nil else { lock.unlock(); return }
-        if Int64(data.count) > maximumBytes - count { failure = NativeMediaError.storage }
+        if Int64(data.count) > maximumBytes - count { failure = ImportIssue.tooLarge }
         else {
             do { try handle.write(contentsOf: data); count += Int64(data.count) }
             catch { failure = NativeMediaError.storage }

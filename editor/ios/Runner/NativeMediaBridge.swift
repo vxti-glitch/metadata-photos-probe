@@ -40,6 +40,7 @@ final class NativeMediaBridge: NSObject {
     private var currentDelivery: DeliveryRequest?
     private var finishingDelivery: UUID?
     private var documentToRelease: (WorkspaceDocument, URL)?
+    private var importMeter: ImportMeter?
     private var pendingResult: FlutterResult?
     private var task: Task<Void, Never>?
     private var pickerDelegate: NativePickerDelegate?
@@ -85,6 +86,18 @@ final class NativeMediaBridge: NSObject {
             case "importPhotos": try presentPhotos(result: result)
             case "importFilesBatch": try presentFiles(result: result, batch: true)
             case "importPhotosBatch": try presentPhotos(result: result, batch: true)
+            case WorkspaceWire.Acquire.method:
+                let request = try WorkspaceWire.Acquire(call.arguments)
+                guard let source = ImportSource(rawValue: request.source) else { throw NativeMediaError.invalidArgument }
+                let completed: FlutterResult = { value in
+                    if let record = value as? [String: Any] { result(WorkspaceWire.reply(record)) }
+                    else { result(value) }
+                }
+                if source == .files {
+                    try presentFiles(result: completed, batch: true, request: request.requestId)
+                } else {
+                    try presentPhotos(result: completed, batch: true, source: source, request: request.requestId)
+                }
             case "loadEditorState":
                 Task { do { result(try await store.loadEditorState()) } catch { result(Self.flutterError(error)) } }
             case "saveEditorState":
@@ -405,6 +418,7 @@ final class NativeMediaBridge: NSObject {
 
     private func releaseGate(_ token: UUID, value: Any?) {
         guard gate.finish(token) else { return }
+        importMeter = nil
         currentDelivery = nil
         finishingDelivery = nil
         if let (document, file) = documentToRelease {
@@ -425,38 +439,19 @@ final class NativeMediaBridge: NSObject {
         return controller
     }
 
-    private func presentFiles(result: @escaping FlutterResult, batch: Bool = false) throws {
+    private func presentFiles(result: @escaping FlutterResult, batch: Bool = false, request: UUID? = nil) throws {
         let controller = try presenter()
         let token = try start(result)
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.jpeg, .heic, .png, .mpeg4Movie, .quickTimeMovie], asCopy: false)
+        var types: [UTType] = [.jpeg, .heic, .png, .mpeg4Movie, .quickTimeMovie]
+        if let heif = UTType(filenameExtension: "heif"), !types.contains(heif) { types.append(heif) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
         picker.allowsMultipleSelection = batch
         let delegate = NativePickerDelegate(token: token)
         delegate.onFiles = { [weak self, weak picker] token, urls in
             guard let self, self.gate.isCurrent(token), !self.gate.canceled else { return }
-            guard !urls.isEmpty, urls.count <= (batch ? NativeSessionStore.maximumSessions : 1) else { self.finish(token, value: Self.flutterError(NativeMediaError.unsupported("Select up to 100 files per import."))); return }
             picker?.dismiss(animated: true)
             self.presentedPicker = nil
-            self.task = Task {
-                do {
-                    if batch {
-                        var sessions: [[String: Any]] = [], errors: [[String: String]] = []
-                        for url in urls {
-                            if Task.isCancelled || self.gate.canceled { break }
-                            do {
-                                let session = try await self.store.importFile(url)
-                                sessions.append(try await self.store.bridgeMap(session))
-                            } catch {
-                                if error is CancellationError { break }
-                                errors.append(["name": String(url.lastPathComponent.prefix(256)), "message": Self.flutterError(error).message ?? "Import failed."])
-                            }
-                        }
-                        self.finish(token, value: ["sessions": sessions, "errors": errors, "canceled": Task.isCancelled || self.gate.canceled])
-                        return
-                    }
-                    let session = try await self.store.importFile(urls[0])
-                    self.finish(token, value: try await self.store.bridgeMap(session))
-                } catch { self.finish(token, value: Self.flutterError(error)) }
-            }
+            self.acquire(urls.map { Selection.file($0) }, token: token, request: request, batch: batch)
         }
         delegate.onCancel = { [weak self] token in self?.finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil) }
         picker.delegate = delegate; pickerDelegate = delegate; presentedPicker = picker
@@ -465,7 +460,8 @@ final class NativeMediaBridge: NSObject {
         picker.presentationController?.delegate = delegate
     }
 
-    private func presentPhotos(result: @escaping FlutterResult, batch: Bool = false) throws {
+    private func presentPhotos(result: @escaping FlutterResult, batch: Bool = false,
+                               source: ImportSource = .original, request: UUID? = nil) throws {
         _ = try presenter()
         let token = try start(result)
         task = Task {
@@ -484,43 +480,8 @@ final class NativeMediaBridge: NSObject {
                 delegate.onPhotos = { [weak self, weak picker] token, results in
                     guard let self, self.gate.isCurrent(token), !self.gate.canceled else { return }
                     picker?.dismiss(animated: true); self.presentedPicker = nil
-                    if batch {
-                        self.task = Task {
-                            var sessions: [[String: Any]] = [], errors: [[String: String]] = []
-                            for selected in results {
-                                if Task.isCancelled || self.gate.canceled { break }
-                                do {
-                                    let resource = try Self.originalResource(selected)
-                                    let session = try await self.store.importPhotoResource(resource)
-                                    sessions.append(try await self.store.bridgeMap(session))
-                                } catch {
-                                    if error is CancellationError { break }
-                                    errors.append(["name": "Selected Photos item", "message": Self.flutterError(error).message ?? "Import failed."])
-                                }
-                            }
-                            self.finish(token, value: ["sessions": sessions, "errors": errors, "canceled": results.isEmpty || Task.isCancelled || self.gate.canceled])
-                        }
-                        return
-                    }
-                    guard !results.isEmpty else { self.finish(token, value: nil); return }
-                    guard results.count == 1, let identifier = results[0].assetIdentifier,
-                          let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else {
-                        self.finish(token, value: Self.flutterError(NativeMediaError.permission)); return
-                    }
-                    guard !asset.mediaSubtypes.contains(.photoLive) else {
-                        self.finish(token, value: Self.flutterError(NativeMediaError.unsupported("Live Photos are outside this editor's scope."))); return
-                    }
-                    let resourceType: PHAssetResourceType = asset.mediaType == .video ? .video : .photo
-                    let originals = PHAssetResource.assetResources(for: asset).filter { $0.type == resourceType }
-                    guard originals.count == 1, let original = originals.first else {
-                        self.finish(token, value: Self.flutterError(NativeMediaError.unsupported("A unique original Photos resource is required."))); return
-                    }
-                    self.task = Task {
-                        do {
-                            let session = try await self.store.importPhotoResource(original)
-                            self.finish(token, value: try await self.store.bridgeMap(session))
-                        } catch { self.finish(token, value: Self.flutterError(error)) }
-                    }
+                    let selection = results.map { Selection.photo($0.assetIdentifier, source) }
+                    self.acquire(selection, token: token, request: request, batch: batch)
                 }
                 delegate.onCancel = { [weak self] token in self?.finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil) }
                 picker.delegate = delegate
@@ -652,15 +613,78 @@ final class NativeMediaBridge: NSObject {
         return parsed
     }
 
-    private static func originalResource(_ selected: PHPickerResult) throws -> PHAssetResource {
-        guard let identifier = selected.assetIdentifier,
-              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else { throw NativeMediaError.permission }
-        guard !asset.mediaSubtypes.contains(.photoLive) else { throw NativeMediaError.unsupported("Live Photos are outside this editor's scope. Choose a still image with Live turned off.") }
-        guard asset.mediaType == .image || asset.mediaType == .video else { throw NativeMediaError.unsupported("Choose a photo or video.") }
-        let type: PHAssetResourceType = asset.mediaType == .video ? .video : .photo
-        let resources = PHAssetResource.assetResources(for: asset).filter { $0.type == type }
-        guard resources.count == 1, let resource = resources.first else { throw NativeMediaError.unsupported("A unique original Photos resource is required.") }
-        return resource
+    private enum Selection {
+        case file(URL)
+        case photo(String?, ImportSource)
+    }
+
+    private func acquire(_ items: [Selection], token: UUID, request: UUID?, batch: Bool) {
+        guard !items.isEmpty else {
+            finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil)
+            return
+        }
+        guard items.count <= (batch ? NativeSessionStore.maximumSessions : 1) else {
+            finish(token, value: FlutterError(code: "unsupported", message: "Select up to 100 items at a time.", details: nil))
+            return
+        }
+        if let request { importMeter = ImportMeter(id: request, total: items.count) }
+        task = Task {
+            var sessions = [[String: Any]](), errors = [[String: String]]()
+            for (offset, item) in items.enumerated() {
+                if Task.isCancelled || gate.canceled { break }
+                let number = offset + 1
+                let feedback: ImportFeedback = { [weak self] phase, value in
+                    let step = ImportStep(phase, value)
+                    Task { @MainActor [weak self] in self?.report(token, number, step) }
+                }
+                report(token, number, ImportStep(.preparing))
+                do {
+                    guard ZlarpLicenseService.shared.allowsAccess else {
+                        finish(token, value: FlutterError(code: "license_required",
+                            message: "Activate your license to continue.", details: nil))
+                        return
+                    }
+                    let session: NativeSession
+                    switch item {
+                    case .file(let url):
+                        session = try await store.importFile(url, progress: feedback)
+                    case .photo(let identifier, let source):
+                        let resource = try await Self.photoResource(identifier, source: source)
+                        try Task.checkCancellation()
+                        session = try await store.importPhotoResource(resource, source: source, progress: feedback)
+                    }
+                    let value = try await store.bridgeMap(session)
+                    if !batch { finish(token, value: value); return }
+                    sessions.append(value)
+                } catch {
+                    if error is CancellationError || Task.isCancelled { break }
+                    let failure = Self.flutterError(error)
+                    if !batch { finish(token, value: failure); return }
+                    errors.append(["name": "Item \(number)", "message": failure.message ?? "Select this item again."])
+                }
+            }
+            let canceled = Task.isCancelled || gate.canceled
+            if batch { finish(token, value: ["sessions": sessions, "errors": errors, "canceled": canceled]) }
+            else { finish(token, value: Self.flutterError(NativeMediaError.canceled)) }
+        }
+    }
+
+    private func report(_ token: UUID, _ item: Int, _ step: ImportStep) {
+        guard gate.isCurrent(token), !gate.canceled,
+              let value = importMeter?.advance(item, step) else { return }
+        channel.invokeMethod("workspace.importProgress", arguments: value)
+    }
+
+    private nonisolated static func photoResource(_ identifier: String?, source: ImportSource) async throws -> PHAssetResource {
+        guard let identifier,
+              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else {
+            throw NativeMediaError.permission
+        }
+        guard asset.mediaType == .image || asset.mediaType == .video else { throw ImportIssue.format }
+        let resources = PHAssetResource.assetResources(for: asset)
+        let index = try source.photoIndex(video: asset.mediaType == .video,
+            live: asset.mediaSubtypes.contains(.photoLive), types: resources.map(\.type))
+        return resources[index]
     }
 
     private func presentPresetImport(result: @escaping FlutterResult) throws {
@@ -786,6 +810,8 @@ final class NativeMediaBridge: NSObject {
         let code: String, message: String
         if error is CancellationError { return FlutterError(code: "canceled", message: "Operation canceled.", details: nil) }
         switch error {
+        case let issue as ImportIssue:
+            code = "import"; message = issue.message
         case DeliveryFailure.addAccess: code = "photo_add_access"; message = "Allow adding to Photos in Settings, or export to Files."
         case DeliveryFailure.photos: code = "photo_save"; message = "Photos could not add the selected copies. Check storage and access or use Files."
         case DeliveryFailure.destination: code = "handoff"; message = "Sharing could not finish. Try another destination."
@@ -793,7 +819,7 @@ final class NativeMediaBridge: NSObject {
         case DeliveryFailure.limit: code = "zip_limit"; message = "This ZIP needs to be under 4 GB. Choose fewer copies or export files separately."
         case NativeMediaError.busy: code = "busy"; message = "Wait for the current native operation to finish."
         case NativeMediaError.canceled: code = "canceled"; message = "Operation canceled."
-        case NativeMediaError.permission: code = "permission"; message = "Allow Photos access to retrieve the selected original resource."
+            case NativeMediaError.permission: code = "permission"; message = "Allow access to the selected item in Settings → Photos, or browse Files."
         case NativeMediaError.invalidArgument, ProbeError.invalidPatch: code = "invalid_argument"; message = "Check the selected metadata values and current file."
         case NativeMediaError.notFound: code = "not_found"; message = "The selected session or current processed output is unavailable."
         case NativeMediaError.storage: code = "storage"; message = "The local media copy or session journal could not be accessed safely."
@@ -810,7 +836,7 @@ final class NativeMediaBridge: NSObject {
             if native.domain == NSCocoaErrorDomain {
                 code = "storage"; message = "The local file could not be read or written. Check available storage and try again."
             } else if native.domain == "PHPhotosErrorDomain" {
-                code = "storage"; message = "The selected Photos original could not be retrieved. Check Photos access and its iCloud download."
+                code = "storage"; message = "Photos could not retrieve this item. Check access and its iCloud download."
             } else {
                 code = "processing"; message = "Native media processing failed. Retry with the original file. No new output is available."
             }

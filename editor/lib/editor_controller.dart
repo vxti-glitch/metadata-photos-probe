@@ -17,6 +17,7 @@ import 'workspace/places.dart';
 import 'workspace/presets.dart';
 import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
+import 'workspace/acquisition.dart';
 import 'workspace/job_executor.dart';
 export 'workspace/recovery.dart' show QueueItem, WorkStage;
 
@@ -28,6 +29,7 @@ part 'workspace/delivery_actions.dart';
 part 'workspace/activity_actions.dart';
 part 'support/support_actions.dart';
 part 'workspace/preferences_actions.dart';
+part 'workspace/import_actions.dart';
 
 enum EditorOperation {
   loading,
@@ -262,6 +264,17 @@ class EditorController extends ChangeNotifier {
       error != null && _lastFailure == EditorOperation.openingEmail;
   String? notice;
   String? acknowledgedProcessingId;
+  ImportProgress? _importProgress;
+  ImportSource? _acquiringFrom;
+  PendingImport? pendingImport;
+  double? get progressFraction {
+    final event = _importProgress;
+    if (cancellationRequested || event == null || event.percent == null) {
+      return null;
+    }
+    return event.percent! / 100;
+  }
+
   bool cancellationRequested = false;
   bool _disposed = false;
   int _generation = 0;
@@ -289,7 +302,14 @@ class EditorController extends ChangeNotifier {
       EditorOperation.cleaning => 'Clearing temporary files…',
       EditorOperation.restoring => 'Checking the earlier copy…',
       EditorOperation.loading => 'Recovering your local projects…',
-      EditorOperation.importing => 'Importing and inspecting the original…',
+      EditorOperation.importing =>
+        _importProgress?.label ??
+            switch (_acquiringFrom) {
+              ImportSource.original => 'Choose originals in Photos…',
+              ImportSource.edited => 'Choose full-size edits in Photos…',
+              ImportSource.files => 'Choose files…',
+              null => 'Importing and inspecting the original…',
+            },
       EditorOperation.preparingCopies => 'Preparing names for your copies…',
       EditorOperation.processing =>
         'Writing metadata and checking media integrity…',
@@ -497,6 +517,7 @@ class EditorController extends ChangeNotifier {
 
   void _normalizeBatchState() {
     final validIds = sessions.map((session) => session.id).toSet();
+    _refreshPending();
     batchSelection.removeWhere((id) => !validIds.contains(id));
     if (operation == EditorOperation.deleting) {
       queue.removeWhere(
@@ -644,7 +665,11 @@ class EditorController extends ChangeNotifier {
               selected = matches.isEmpty ? null : matches.first;
               _normalizeBatchState();
               acknowledgedProcessingId = null;
-              notice = 'Operation finished after cancellation was requested. Review any recovered copy before exporting.';
+              notice = next == EditorOperation.importing
+                  ? (pendingImport == null
+                        ? 'Import canceled. Your originals are unchanged.'
+                        : null)
+                  : 'Operation finished after cancellation was requested. Review any recovered copy before exporting.';
             }
           } catch (failure) {
             if (!_disposed) {
@@ -901,44 +926,7 @@ class EditorController extends ChangeNotifier {
   }
 
   Future<void> importBatch({required bool photos}) =>
-      _run(EditorOperation.importing, (generation) async {
-        final result = await bridge.importBatch(photos: photos);
-        if (!_current(generation) ||
-            (result.canceled && result.sessions.isEmpty)) {
-          return;
-        }
-        if (result.sessions.isEmpty) {
-          if (result.errors.isNotEmpty) {
-            notice = 'No files could be imported. ${result.errors.join('\n')}';
-          }
-          return;
-        }
-        batchSelection.clear();
-        final incomingIds = result.sessions.map((s) => s.id).toSet();
-        _sessions = [
-          ...result.sessions,
-          ..._sessions.where((item) => !incomingIds.contains(item.id)),
-        ];
-        for (final session in result.sessions) {
-          batchSelection.add(session.id);
-        }
-        if (result.sessions.length > 1) {
-          isBatchMode = true;
-          selected = result.sessions.first;
-        } else if (result.sessions.length == 1) {
-          isBatchMode = false;
-          selected = result.sessions.first;
-        } else {
-          isBatchMode = false;
-          selected = null;
-        }
-        _normalizeBatchState();
-        if (result.errors.isNotEmpty) {
-          notice =
-              '${result.sessions.length} imported. ${result.errors.join('\n')}';
-        }
-        await _persist();
-      }, reconcileOnFailure: true);
+      importSelection(photos ? ImportSource.original : ImportSource.files);
   Future<void> savePreset(
     String name,
     MetadataPatch patch, {

@@ -11,6 +11,7 @@ import '../settings_destinations.dart';
 import 'batch_screen.dart';
 import 'delivery.dart';
 import 'history.dart';
+import 'import_feedback.dart';
 import 'post_review.dart';
 import 'save_screen.dart';
 import 'storage.dart';
@@ -296,6 +297,19 @@ class RunDetails extends StatelessWidget {
             if (labels.contains(s.id)) s.id: s,
         };
         return [
+          if (c.pendingImport != null &&
+              c.selected == null &&
+              entry.reusable != null)
+            ImportFeedback(
+              controller: c,
+              onOpened: () async {
+                final rev = c.presetRevision;
+                await c.useRun(entry);
+                if (context.mounted && c.presetRevision != rev) {
+                  Navigator.pop(context, true);
+                }
+              },
+            ),
           SectionLabel(_title(context, entry)),
           InsetGroup(
             children: [

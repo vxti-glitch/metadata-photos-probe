@@ -62,3 +62,28 @@ the nonfatal automatic-save catch. Export qualification and Files/share presenta
 check authorization again. Integrity and acknowledgment rules remain in force.
 Diagnostic tests use explicit injected authorizers; production has no bypass flag.
 License verification never signs the IPA or proves physical-device installation.
+
+## Workspace v2 acquisition
+
+The channel name remains stable. Generate the versioned commands with
+`scripts/generate-editor-wire.py` and check both languages into source control.
+`workspace.acquire` accepts exactly `version = 2`, a fresh `requestId` UUID and
+`source` equal to `files`, `original` or `edited`. Each reply wraps the original
+batch envelope in `{version: 2, result: …}`. Up to 100 selected items share that
+request. Messages for rejected items refer to their 1-based selection position.
+
+The only reverse media call is `workspace.importProgress`. Fields are
+`version = 2`, `requestId`, `index`, `total`, `phase` and the optional integer
+`percent` from 0 through 100. Preparing and inspecting are indeterminate. Copy
+percentages count coordinated file bytes. PhotoKit provides iCloud download
+progress when applicable. A 100 percent download still requires inspection.
+Dart drops malformed, stale, regressing and duplicate updates. Completion uses
+the original call, never a progress event. A canceled request can still return
+earlier committed IDs for explicit review after reloading the journal.
+
+Choose a unique original resource or explicitly select an available full-size
+edit. Never fall back to another version. Live pairs remain unsupported.
+The picker provides temporary permissions. Retry reopens it for a fresh
+selection and preserves available rows. An interrupted edit processor reuses
+the separately persisted frozen plan. File provider URLs, raw library identifiers
+and media payloads never enter progress reports.

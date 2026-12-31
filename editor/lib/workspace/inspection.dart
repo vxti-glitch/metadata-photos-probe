@@ -187,6 +187,7 @@ class Inspection {
     }
 
     append('File', 'Filename', source.displayName);
+    append('File', 'Imported from', source.origin);
     append('File', 'Format', i.kind.label);
     append('File', 'Size', '${i.sizeLabel} · ${i.byteCount} bytes');
     final w = int.tryParse(i.structure['width'] ?? '');

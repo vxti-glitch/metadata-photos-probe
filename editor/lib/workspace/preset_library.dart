@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import 'filenames.dart';
+import 'import_feedback.dart';
 import '../camera_profiles.dart';
 import '../components/controls.dart';
 import '../editor_controller.dart';
@@ -215,6 +216,7 @@ class _PresetLibraryState extends State<PresetLibrary> {
   String query = '';
   String? folder;
   bool favorites = false;
+  PresetChoice? awaiting;
 
   Future<void> apply(PresetChoice choice) async {
     if (!enabled) return;
@@ -248,8 +250,15 @@ class _PresetLibraryState extends State<PresetLibrary> {
         ),
       );
       if (!mounted || photos == null || !enabled) return;
+      awaiting = choice;
       await c.importBatch(photos: photos);
-      if (!mounted || c.selected == null || !enabled) return;
+      if (!mounted ||
+          c.selected == null ||
+          !enabled ||
+          c.pendingImport != null) {
+        return;
+      }
+      awaiting = null;
     }
     if (c.selected?.processing != null || c.hasWorkToResume) {
       c.recordError(
@@ -553,6 +562,15 @@ class _PresetLibraryState extends State<PresetLibrary> {
           )
           .toList();
       return [
+        if (awaiting != null && c.pendingImport != null)
+          ImportFeedback(
+            controller: c,
+            onOpened: () {
+              final p = awaiting;
+              awaiting = null;
+              if (p != null) apply(p);
+            },
+          ),
         if (c.damagedPresets > 0)
           for (var i = 0; i < c.damagedPresets; i++) damaged(i),
         TextField(

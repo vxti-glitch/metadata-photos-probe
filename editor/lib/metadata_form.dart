@@ -2662,6 +2662,33 @@ class _MetadataFormState extends State<MetadataForm>
     });
   }
 
+  Future<void> _replaceSource(bool photos) async {
+    if (widget.controller.busy || _preparingDraft || _startingCopy) return;
+    if (_history.canUndo || _named) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Choose different files?'),
+          content: const Text(
+            'Opening a new selection will replace your unsaved edits. Canceling the picker keeps this draft.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep editing'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Choose files'),
+            ),
+          ],
+        ),
+      );
+      if (replace != true || !mounted || widget.controller.busy) return;
+    }
+    await widget.controller.importBatch(photos: photos);
+  }
+
   void _showSelectionInfo(BuildContext context, List<MediaSession> sources) {
     if (widget.batch) {
       unawaited(_editSelection());
@@ -2686,7 +2713,7 @@ class _MetadataFormState extends State<MetadataForm>
               title: const Text('Choose from Photos'),
               onTap: () {
                 Navigator.of(context).pop();
-                widget.controller.importBatch(photos: true);
+                _replaceSource(true);
               },
             ),
             ListTile(
@@ -2694,7 +2721,7 @@ class _MetadataFormState extends State<MetadataForm>
               title: const Text('Choose from Files'),
               onTap: () {
                 Navigator.of(context).pop();
-                widget.controller.importBatch(photos: false);
+                _replaceSource(false);
               },
             ),
           ],
