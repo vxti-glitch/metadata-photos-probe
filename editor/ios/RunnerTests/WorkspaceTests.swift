@@ -1,5 +1,6 @@
 // Swift 5 · WorkspaceTests.swift · iOS 17 · real journal, file and engine boundaries
 import XCTest
+import Flutter
 import Photos
 import UIKit
 import ProbeCore
@@ -490,5 +491,113 @@ final class WorkspaceTests: XCTestCase {
         do { _ = try await restarted.execute(request); XCTFail("Reused modified output") }
         catch NativeMediaError.processing {}
         XCTAssertEqual(try WholeFileDigest.sha256(image),source.sourceSHA256)
+    }
+
+    // Mirrors a resolved Flutter iPhone 15 Pro Max main-camera PNG plan.
+    // These inputs come from the catalog with seed 13 at 2026-10-04T00:00Z.
+    private func coastRequest(_ item: NativeSession, name: String) -> [String: Any] {
+        let stamp = "2026:05:20 11:14:39"
+        let values: [String: Any] = [
+            "make": "Apple", "model": "iPhone 15 Pro Max", "lensMake": "Apple",
+            "fNumber": 1.78, "lensModel": "iPhone 15 Pro Max back triple camera 6.765mm f/1.78",
+            "focalLength35mm": 24, "focalLength": 6.765, "hostComputer": "iPhone",
+            "iso": 244, "exposureTime": 1.0 / 120, "exposureCompensation": 0,
+            "meteringMode": 5, "flash": 16, "dateTimeOriginal": stamp, "createDate": stamp,
+            "modifyDate": stamp, "offsetTime": "+00:00", "offsetTimeOriginal": "+00:00",
+            "offsetTimeDigitized": "+00:00", "software": "17.4.1"
+        ]
+        return [
+            "version": 2, "sessionId": item.id.uuidString, "planId": UUID().uuidString,
+            "sourceDigest": item.sourceSHA256, "attempt": 1, "expectedName": name,
+            "automaticSave": true, "patch": ["values": values, "removals": [String]()] as [String: Any]
+        ]
+    }
+
+    func testSharedEditPersistsThreeDistinctCopiesThroughConflictAndRestart() async throws {
+        let files = FileManager.default
+        let store = workspace()
+        var inputs = [NativeSession]()
+        var sources = [URL]()
+        for index in 0..<3 {
+            let source = folder.appendingPathComponent("IMG_\(4116 + index).PNG")
+            try CoastFixtures.png(index).write(to: source, options: .withoutOverwriting)
+            sources.append(source)
+            inputs.append(try await store.importFile(source))
+        }
+        XCTAssertEqual(Set(inputs.map(\.sourceSHA256)).count, 3)
+        let names = try await store.reserveOutputNames(sessionIDs: inputs.map(\.id))
+        XCTAssertEqual(Set(names.values).count, 3)
+        var plans = try inputs.map { coastRequest($0, name: try XCTUnwrap(names[$0.id.uuidString])) }
+        let first = try await store.execute(WorkspaceWire.ExecutePlan(plans[0]))
+        let originalID = try XCTUnwrap(first.processing?.id)
+        let occupied = published.appendingPathComponent(try XCTUnwrap(names[inputs[1].id.uuidString]))
+        let otherFile = Data([0x50, 0x43, 0x21])
+        try files.createDirectory(at: published, withIntermediateDirectories: true)
+        try otherFile.write(to: occupied, options: .withoutOverwriting)
+        var failure = [String: String]()
+        do {
+            _ = try await store.execute(WorkspaceWire.ExecutePlan(plans[1]))
+            XCTFail("A filename claimed outside the app was overwritten")
+        } catch NativeMediaError.storage {
+            let error = NativeMediaBridge.flutterError(NativeMediaError.storage)
+            failure = ["code": error.code, "message": error.message ?? ""]
+        }
+        XCTAssertEqual(failure["code"], "storage")
+        XCTAssertEqual(try Data(contentsOf: occupied), otherFile)
+        let pending = try await store.list()
+        XCTAssertEqual(pending.compactMap(\.processing).map(\.id), [originalID])
+        let checkpoint = try await store.deliveryHistory()
+        try files.moveItem(at: occupied, to: folder.appendingPathComponent("other-file"))
+        let reopened = workspace()
+        let replay = try await reopened.execute(WorkspaceWire.ExecutePlan(plans[0]))
+        XCTAssertEqual(replay.processing?.id, originalID)
+        plans[1]["attempt"] = 2
+        let retry = try await reopened.execute(WorkspaceWire.ExecutePlan(plans[1]))
+        let final = try await reopened.execute(WorkspaceWire.ExecutePlan(plans[2]))
+        let results = [replay, retry, final]
+        let deliveries = try await reopened.deliveryHistory()
+        let rows = try XCTUnwrap(deliveries["items"] as? [[String: String]])
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows.allSatisfy { $0["kind"] == "automatic" && $0["state"] == "saved" })
+        XCTAssertEqual(Set(rows.compactMap { $0["id"] }), Set(results.compactMap { $0.processing?.id.uuidString }))
+        XCTAssertEqual(Set(try files.contentsOfDirectory(atPath: published.path)), Set(names.values))
+        var samples = [[String: Any]]()
+        for i in results.indices {
+            let output = try XCTUnwrap(results[i].processing)
+            let patch = try XCTUnwrap(output.metadataPatch)
+            XCTAssertEqual(patch, first.processing?.metadataPatch)
+            XCTAssertTrue(NativeSessionStore.isFullyVerified(output.integrity), "\(output.integrity)")
+            try patch.validateReadback(output.outputInspection)
+            XCTAssertEqual(output.autoExportFolder, "On My iPhone/Metadata Editor/Processed Media")
+            let name = try XCTUnwrap(output.outputDisplayName)
+            XCTAssertEqual(name, names[inputs[i].id.uuidString])
+            let copy = published.appendingPathComponent(name)
+            XCTAssertEqual(try WholeFileDigest.sha256(copy), output.outputSHA256)
+            XCTAssertEqual(try WholeFileDigest.sha256(sources[i]), inputs[i].sourceSHA256)
+            XCTAssertNotEqual(output.outputSHA256, inputs[i].sourceSHA256)
+            samples.append([
+                "original": try inputs[i].bridgeMap(), "result": try results[i].bridgeMap(),
+                "request": plans[i], "sourceBytes": try Data(contentsOf: sources[i]).base64EncodedString(),
+                "outputBytes": try Data(contentsOf: copy).base64EncodedString()
+            ])
+        }
+        let fields = Dictionary(uniqueKeysWithValues: MediaKind.allCases.map {
+            ($0.rawValue, MetadataPatch.supportedKeys(for: $0).sorted())
+        })
+        let capabilities: [String: Any] = [
+            "protocolVersion": 1, "formats": MediaKind.allCases.map(\.rawValue),
+            "editableFields": Array(Set(fields.values.flatMap { $0 })).sorted(),
+            "editableFieldsByFormat": fields, "videoStatus": "device-validation-required"
+        ]
+        let package: [String: Any] = [
+            "journeySchema": 1, "files": samples, "receipts": deliveries, "checkpoint": checkpoint,
+            "failure": failure, "host": NativeMediaBridge.hostDevice(identifier: "iPhone16,2"),
+            "capabilities": capabilities
+        ]
+        let data = try JSONSerialization.data(withJSONObject: package, options: [.sortedKeys])
+        let item = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        item.name = "Editor-journey.json"
+        item.lifetime = .keepAlways
+        add(item)
     }
 }

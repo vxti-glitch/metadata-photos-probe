@@ -4,6 +4,42 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import tempfile
+
+
+def export_journey(result, evidence, errors):
+    """Copy only the generated test's typed attachment, never a dump of simulator files."""
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory) / "attachments"
+        run = subprocess.run(["xcrun", "xcresulttool", "export", "attachments",
+                              "--path", str(result), "--output-path", str(folder)],
+                             capture_output=True, text=True)
+        errors.write(f"Attachment export returned {run.returncode}\n{run.stderr}\n")
+        if run.returncode:
+            return
+        packages = []
+        for entry in folder.rglob("*"):
+            if not entry.is_file() or entry.is_symlink() or entry.stat().st_size > 8 * 1024 * 1024:
+                continue
+            data = entry.read_bytes()
+            if data[:1] != b"{":
+                continue
+            try:
+                item = json.loads(data)
+            except (json.JSONDecodeError, UnicodeError):
+                continue
+            if not isinstance(item, dict) or item.get("journeySchema") != 1:
+                continue
+            expected = {"journeySchema", "files", "receipts", "checkpoint", "failure", "host", "capabilities"}
+            if (set(item) != expected or len(item["files"]) != 3 or
+                    any(token in data for token in [b'"previewPath"', b"/Users/", b"/private/var/", b"/Containers/"])):
+                raise ValueError("Unexpected content in simulator evidence")
+            packages.append(data)
+        if len(packages) != 1:
+            errors.write(f"Expected a single edit sequence, found {len(packages)}\n")
+            return
+        (evidence / "native-journey.json").write_bytes(packages[0])
+        print("Captured generated originals, exported copies and retry receipts.")
 
 
 def walk(value):
@@ -81,6 +117,7 @@ def main():
                      evidence / "native-build-results.json", errors)
         command_json(["get", "content-availability", "--path", str(result)],
                      evidence / "native-result-content.json", errors)
+        export_journey(result, evidence, errors)
         if summary:
             print("Native XCTest summary:")
             for key in ["result", "totalTestCount", "passedTests", "failedTests", "skippedTests"]:

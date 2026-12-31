@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Portable tests of release architecture, identity and version validation."""
 import importlib.util
+import io
 import json
 from pathlib import Path
 import plistlib
@@ -15,6 +16,45 @@ package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 ARM64 = 0x0100000C
 X64 = 0x01000007
+
+
+class SimulatorExportTests(unittest.TestCase):
+    def setUp(self):
+        tests = importlib.util.spec_from_file_location(
+            "test_results", Path(__file__).with_name("editor-test-results.py"))
+        self.collector = importlib.util.module_from_spec(tests)
+        tests.loader.exec_module(self.collector)
+        self.package = {"journeySchema": 1, "files": [{}, {}, {}], "receipts": {}, "checkpoint": {},
+                        "failure": {}, "host": {}, "capabilities": {}}
+
+    def capture(self, payloads):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def tool(args, **options):
+                self.assertEqual(args[0:4], ["xcrun", "xcresulttool", "export", "attachments"])
+                output = Path(args[-1])
+                output.mkdir()
+                (output / "manifest.json").write_text("[]")
+                (output / "other.png").write_bytes(b"\x89PNG")
+                for i, payload in enumerate(payloads):
+                    (output / f"data-{i}").write_text(json.dumps(payload))
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            with patch.object(subprocess, "run", side_effect=tool):
+                self.collector.export_journey(root / "tests.xcresult", root, io.StringIO())
+            return {p.name: json.loads(p.read_bytes()) for p in root.iterdir()}
+
+    def test_export_only_known_single_attachment(self):
+        self.assertEqual(self.capture([self.package]), {"native-journey.json": self.package})
+        self.assertEqual(self.capture([self.package, self.package]), {})
+        self.assertEqual(self.capture([{"journeySchema": 2}]), {})
+
+    def test_reject_wrong_shape_and_local_paths(self):
+        for bad in [dict(self.package, extra=""), dict(self.package, files=[]),
+                    dict(self.package, files=[{}, {"previewPath": "/tmp/file.jpg"}, {}])]:
+            with self.assertRaises(ValueError):
+                self.capture([bad])
 
 
 class EditorPackagingTests(unittest.TestCase):
