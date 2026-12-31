@@ -704,12 +704,16 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertNotEqual(editor.status, .mismatch)
         XCTAssertNotEqual(editor.status, .verified)
         XCTAssertEqual(editor.checks.first { $0.name == "retained embedded metadata" }?.status, .warning)
+        XCTAssertEqual(editor.checks.filter { $0.name == "retained metadata field trackModifyDate" }.map(\.status), [.warning])
+        XCTAssertTrue(editor.checks.contains { $0.name == "movie playback tables" && $0.status == .passed })
+        XCTAssertTrue(editor.checks.contains { $0.name == "requested movie dates" && $0.status == .passed })
         XCTAssertTrue(editor.checks.contains { $0.name.contains("compressed data / timing / format") && $0.status == .passed })
         let wrongTarget = try await MediaIntegrity.compareMetadata(source: source, output: output,
             patch: MetadataPatch(values: ["movieCreateDate": .string("2002-01-01T00:00:00Z")]),
             integrityPolicy: .allowAdditionalMetadataChanges)
         XCTAssertEqual(wrongTarget.status, .mismatch)
         XCTAssertEqual(wrongTarget.checks.first { $0.name == "requested metadata" }?.status, .failed)
+        XCTAssertEqual(wrongTarget.checks.first { $0.name == "requested movie dates" }?.status, .failed)
     }
 
     func testMapCoordinateEditDoesNotExemptUnselectedAltitude() async throws {

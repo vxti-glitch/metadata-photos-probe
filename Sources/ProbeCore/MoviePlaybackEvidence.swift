@@ -9,20 +9,62 @@ struct MoviePlaybackEvidence: Equatable {
     let dataRanges: [Range<UInt64>]
     let dataHashes: [String]
     let presentation: Data
+    let dates: [String: [UInt64]]
 
-    static func checks(source: URL, copy: URL, targets: Set<String>) throws -> [IntegrityCheck] {
-        let before = try read(source, targets: targets)
-        let after = try read(copy, targets: targets)
+    static func checks(source: URL, copy: URL, patch: MetadataPatch) throws -> [IntegrityCheck] {
+        let before = try read(source)
+        let after = try read(copy)
         let intact = before.dataRanges == after.dataRanges && before.dataHashes == after.dataHashes
-        return [
+        var result = [
             IntegrityCheck(name: "movie media bytes", status: intact ? .passed : .failed,
                            detail: "Compare every media payload, including bytes outside exposed samples, at its original position."),
             IntegrityCheck(name: "movie playback tables", status: before.presentation == after.presentation ? .passed : .failed,
-                           detail: "Compare format, track order, edit lists, transforms, sample descriptions and timing tables outside the chosen date fields.")
+                           detail: "Compare format, track order, edit lists, transforms, sample descriptions and timing tables separately from date metadata.")
         ]
+        // Preserve order and zero values. The public inspection dictionary
+        // collapses repeated dates and omits zero, so it cannot detect a
+        // missing stamp or a swap between two tracks by itself.
+        let selected = patch.targetedKeys
+        var requestedMatch = true
+        for key in Set(before.dates.keys).union(after.dates.keys).sorted() {
+            var names = [key]
+            if key == "movieCreateDate" { names.append("createDate") }
+            if key == "movieModifyDate" { names.append("modifyDate") }
+            let fields = names.filter { selected.contains($0) }
+            if fields.isEmpty {
+                if before.dates[key] != after.dates[key] {
+                    result.append(IntegrityCheck(name: "retained metadata field " + key, status: .failed,
+                        detail: "An unselected movie header date changed."))
+                }
+                continue
+            }
+            for field in fields {
+                let expected: UInt64
+                if let value = patch.values[field] {
+                    let seconds = try MetadataPatch.date(value.text).timeIntervalSince1970 + 2_082_844_800
+                    guard seconds >= 1, seconds < Double(UInt64.max) else {
+                        requestedMatch = false
+                        continue
+                    }
+                    expected = UInt64(seconds.rounded(.down))
+                } else {
+                    expected = 0
+                }
+                guard let output = after.dates[key], !output.isEmpty,
+                      output.count == before.dates[key]?.count, output.allSatisfy({ $0 == expected }) else {
+                    requestedMatch = false
+                    continue
+                }
+            }
+        }
+        if !selected.isDisjoint(with: VideoMetadataFields.dateKeys) {
+            result.append(IntegrityCheck(name: "requested movie dates", status: requestedMatch ? .passed : .failed,
+                detail: "Check the requested date or removal in every applicable movie, track and media header."))
+        }
+        return result
     }
 
-    private static func read(_ file: URL, targets: Set<String>) throws -> Self {
+    private static func read(_ file: URL) throws -> Self {
         let inventory = try BoxInventory.read(file)
         let boxes = Array(zip(inventory.types, inventory.payloadRanges))
         let dataRanges = boxes.filter { $0.0 == "mdat" }.map { $0.1 }
@@ -46,13 +88,14 @@ struct MoviePlaybackEvidence: Equatable {
             }
             return bytes
         }
-        var proof = Presentation(targets: targets)
+        var proof = Presentation()
         let brands = try body("ftyp")
         proof.add(brands)
         let movie = try body("moov")
         try proof.visit(movie, bounds: 0..<movie.count, scope: .movie)
         guard proof.trackCount > 0 else { throw ProbeError.malformed("No track in playback inventory") }
-        return Self(dataRanges: dataRanges, dataHashes: inventory.payloadHashes, presentation: Data(proof.digest.finalize()))
+        return Self(dataRanges: dataRanges, dataHashes: inventory.payloadHashes,
+                    presentation: Data(proof.digest.finalize()), dates: proof.dates)
     }
 
     /// Walk only the three levels containing editable headers. Hash each minf
@@ -61,7 +104,7 @@ struct MoviePlaybackEvidence: Equatable {
     /// framing so changing a parent or a track boundary changes the proof.
     private struct Presentation {
         enum Scope: UInt8 { case movie, track, media }
-        let targets: Set<String>
+        var dates: [String: [UInt64]] = [:]
         var digest = SHA256()
         var count = 0
         var trackCount = 0
@@ -119,26 +162,22 @@ struct MoviePlaybackEvidence: Equatable {
         }
 
         private mutating func addHeader(_ input: Data, scope: Scope) throws {
-            let create: Bool
-            let modify: Bool
+            let prefix: String
             switch scope {
-            case .movie:
-                create = targets.contains("movieCreateDate") || targets.contains("createDate")
-                modify = targets.contains("movieModifyDate") || targets.contains("modifyDate")
-            case .track:
-                create = targets.contains("trackCreateDate")
-                modify = targets.contains("trackModifyDate")
-            case .media:
-                create = targets.contains("mediaCreateDate")
-                modify = targets.contains("mediaModifyDate")
+            case .movie: prefix = "movie"
+            case .track: prefix = "track"
+            case .media: prefix = "media"
             }
-            guard create || modify else { add(input); return }
             guard let version = input.first, version <= 1 else { throw ProbeError.malformed("Unsupported playback date version") }
             let width = version == 1 ? 8 : 4
             guard input.count >= 4 + width * 2 else { throw ProbeError.malformed("Truncated playback dates") }
+            for (index, suffix) in ["CreateDate", "ModifyDate"].enumerated() {
+                let start = 4 + width * index
+                let stamp = input[start..<start + width].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+                dates[prefix + suffix, default: []].append(stamp)
+            }
             var header = input
-            if create { header.resetBytes(in: 4..<4 + width) }
-            if modify { header.resetBytes(in: 4 + width..<4 + 2 * width) }
+            header.resetBytes(in: 4..<4 + 2 * width)
             add(header)
         }
     }

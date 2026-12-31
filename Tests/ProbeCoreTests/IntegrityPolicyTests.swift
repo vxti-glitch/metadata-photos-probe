@@ -30,7 +30,7 @@ final class IntegrityPolicyTests: XCTestCase {
                      "ImageIO non-target properties", "ImageIO exposed non-target properties", "image presentation",
                      "JPEG compressed scans and coding segments", "JPEG non-target application/color blocks",
                      "PNG compressed pixels and non-target chunks", "HEIC non-Exif item bytes", "HEIC item graph and properties",
-                     "movie media bytes", "movie playback tables",
+                     "movie media bytes", "movie playback tables", "requested movie dates",
                      "video track count", "track 1 compressed data / timing / format", "video compressed samples",
                      "requested video metadata", "requested image metadata", "retained metadata field futureUnknownField",
                      "retained metadata future diagnostic", "retained embedded metadata suffix", "unknown failure"] {

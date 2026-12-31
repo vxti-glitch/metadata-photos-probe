@@ -55,6 +55,9 @@ enum EditorReadbackSamples {
             for invariant in ["movie playback tables", "movie media bytes"] {
                 XCTAssertTrue(result.integrity.checks.contains { $0.name == invariant && $0.status == .passed }, invariant)
             }
+            if !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.dateKeys) {
+                XCTAssertTrue(result.integrity.checks.contains { $0.name == "requested movie dates" && $0.status == .passed })
+            }
             XCTAssertEqual(result.integrity.status, .incomplete)
             // New metadata stores legitimately change boxes and metadataFormats.
             for key in ["duration", "tracks", "trackTypes"] {

@@ -19,7 +19,7 @@ public enum MediaIntegrity {
     // Within one comparison the strict and typed checks use the same snapshot.
     // Never retain it across requests or skip reinspection of a restored file.
     private static func compare(source: URL, output: URL, before: MediaInspection, after: MediaInspection,
-                                patch: CameraPatch?, movieTargets: Set<String>? = nil) async throws -> IntegrityComparison {
+                                patch: CameraPatch?, moviePatch: MetadataPatch? = nil) async throws -> IntegrityComparison {
         var checks = [IntegrityCheck](), limitations = [String]()
         func check(_ name: String, _ matches: Bool, _ detail: String) {
             checks.append(IntegrityCheck(name: name, status: matches ? .passed : .failed, detail: detail))
@@ -36,6 +36,10 @@ public enum MediaIntegrity {
               "Compare exposed embedded location independently from the Photos library location; absent fields do not prove there is no location elsewhere.")
         if before.byteCount == after.byteCount,
            try WholeFileDigest.sha256(source) == WholeFileDigest.sha256(output) {
+            if !before.kind.isImage, let moviePatch,
+               !moviePatch.targetedKeys.isDisjoint(with: VideoMetadataFields.dateKeys) {
+                checks += try MoviePlaybackEvidence.checks(source: source, copy: output, patch: moviePatch)
+            }
             check("exact complete file bytes", true, "Whole-file SHA-256 and byte count match. No container, compressed media or opaque metadata bytes changed. Photos UI/provenance remains a separate device observation.")
             return IntegrityComparison(status: checks.contains { $0.status == .failed } ? .mismatch : .verified, checks: checks, limitations: [])
         }
@@ -75,8 +79,8 @@ public enum MediaIntegrity {
             checks += videoStructureChecks(source: before, output: after)
             // Only edited files have this writer's strict layout contract.
             // Preserve arbitrary unedited comparisons, including external remuxes.
-            if movieTargets != nil || patch != nil {
-                checks += try MoviePlaybackEvidence.checks(source: source, copy: output, targets: movieTargets ?? [])
+            if moviePatch != nil || patch != nil {
+                checks += try MoviePlaybackEvidence.checks(source: source, copy: output, patch: moviePatch ?? MetadataPatch())
             }
             do {
                 let original = try await videoFingerprints(source), edited = try await videoFingerprints(output)
@@ -106,7 +110,7 @@ public enum MediaIntegrity {
         try patch.validate()
         let before = try await MetadataEngine.inspect(source), after = try await MetadataEngine.inspect(output)
         let baseline = try await compare(source: source, output: output, before: before, after: after, patch: nil,
-                                         movieTargets: patch.targetedKeys.isEmpty ? nil : patch.targetedKeys)
+                                         moviePatch: patch.targetedKeys.isEmpty ? nil : patch)
         let excluded = Set(["retained embedded metadata", "exposed embedded location", "ImageIO exposed non-target properties"])
         var checks = baseline.checks.filter { !excluded.contains($0.name) }
         do { try patch.validateReadback(after); checks.append(IntegrityCheck(name: "requested metadata", status: .passed, detail: "Every selected value and removal was independently read back.")) }
@@ -161,7 +165,9 @@ public enum MediaIntegrity {
         let retained = before.metadata.filter { !keys.contains($0.key) } == after.metadata.filter { !keys.contains($0.key) }
         checks.append(IntegrityCheck(name: "retained embedded metadata", status: retained ? .passed : .failed, detail: "Compare all exposed non-target metadata keys; exclude only selected fields and their documented aliases."))
         if !retained {
+            let reported = Set(checks.map(\.name))
             checks += retainedMetadataDifferenceChecks(before: before.metadata, after: after.metadata, excluding: keys)
+                .filter { !reported.contains($0.name) }
         }
         var limitations = baseline.limitations.filter { !$0.contains("Unreferenced original Exif bytes remain") }
         if patch.targetedKeys.isDisjoint(with: Set(["latitude", "longitude", "altitude", "imageDirection"])) {

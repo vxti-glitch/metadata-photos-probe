@@ -34,7 +34,7 @@ final class MoviePlaybackEvidenceTests: XCTestCase {
             box("mdat", Data([4,5,6])) + box("moov", movie)
     }
 
-    private func compare(_ original: Data, _ changed: Data, targets: Set<String> = []) throws -> [String] {
+    private func compare(_ original: Data, _ changed: Data, patch: MetadataPatch = MetadataPatch()) throws -> [String] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -42,8 +42,8 @@ final class MoviePlaybackEvidenceTests: XCTestCase {
         let after = dir.appendingPathComponent("b.mov")
         try original.write(to: before)
         try changed.write(to: after)
-        let checks = try MoviePlaybackEvidence.checks(source: before, copy: after, targets: targets)
-        XCTAssertEqual(checks.count, 2)
+        let checks = try MoviePlaybackEvidence.checks(source: before, copy: after, patch: patch)
+        XCTAssertEqual(checks.prefix(2).map(\.name), ["movie media bytes", "movie playback tables"])
         return checks.filter { $0.status != .passed }.map(\.name)
     }
 
@@ -74,21 +74,47 @@ final class MoviePlaybackEvidenceTests: XCTestCase {
         XCTAssertEqual(try compare(source, shifted), failure)
     }
 
-    func testOnlyRequestedDateSlotsAreExcludedAcrossBothHeaderVersions() throws {
+    private func replacingDate(_ data: Data, tag: String, create: Bool, last: Bool, seconds: UInt64) throws -> Data {
+        let header = try XCTUnwrap(data.range(of: Data(tag.utf8), options: last ? .backwards : [])).upperBound
+        let width = data[header] == 0 ? 4 : 8
+        let start = header + 4 + (create ? 0 : width)
+        var result = data
+        var big = seconds.bigEndian
+        withUnsafeBytes(of: &big) { result.replaceSubrange(start..<start + width, with: $0.suffix(width)) }
+        return result
+    }
+
+    func testHeaderDatesAreComparedSeparatelyFromPlayback() throws {
         for version: UInt8 in [0, 1] {
             let source = movie(version: version)
             let width = version == 0 ? 4 : 8
-            for (tag, create, modify) in [("mvhd", "createDate", "movieModifyDate"),
-                                           ("tkhd", "trackCreateDate", "trackModifyDate"),
-                                           ("mdhd", "mediaCreateDate", "mediaModifyDate")] {
-                let first = try changed(source, tag, delta: 4)
-                let second = try changed(source, tag, delta: 4 + width, last: true)
-                let speed = try changed(source, tag, delta: 4 + 2 * width)
-                XCTAssertEqual(try compare(source, first, targets: [create]), [])
-                XCTAssertEqual(try compare(source, second, targets: [modify]), [])
-                XCTAssertEqual(try compare(source, first, targets: [modify]), ["movie playback tables"])
-                XCTAssertEqual(try compare(source, second, targets: [create]), ["movie playback tables"])
-                XCTAssertEqual(try compare(source, speed, targets: [create, modify]), ["movie playback tables"])
+            for (tag, prefix) in [("mvhd", "movie"), ("tkhd", "track"), ("mdhd", "media")] {
+                for create in [true, false] {
+                    let key = prefix + (create ? "CreateDate" : "ModifyDate")
+                    let field = tag == "mvhd" ? (create ? "createDate" : "modifyDate") : key
+                    let update = MetadataPatch(values: [field: .string("1970-01-01T00:00:00.900Z")])
+                    let clear = MetadataPatch(removals: [field])
+                    let wrong = ["requested movie dates"]
+                    func write(_ input: Data, _ last: Bool, _ value: UInt64) throws -> Data {
+                        try replacingDate(input, tag: tag, create: create, last: last, seconds: value)
+                    }
+                    let first = try write(source, false, 2_082_844_800)
+                    let both = try write(first, true, 2_082_844_800)
+                    let cleared = try write(write(source, false, 0), true, 0)
+                    XCTAssertEqual(try compare(source, both, patch: update), [])
+                    XCTAssertEqual(try compare(source, cleared, patch: clear), [])
+                    XCTAssertEqual(try compare(source, both, patch: clear), wrong)
+                    XCTAssertEqual(try compare(source, cleared, patch: update), wrong)
+                    XCTAssertEqual(try compare(source, first), ["retained metadata field " + key])
+                    if tag != "mvhd" {
+                        let partial = try write(first, true, 0)
+                        XCTAssertEqual(try compare(source, partial, patch: update), wrong)
+                        let swapped = try write(write(first, false, 0), true, 2_082_844_800)
+                        XCTAssertEqual(try compare(partial, swapped), ["retained metadata field " + key])
+                    }
+                    let speed = try changed(both, tag, delta: 4 + 2 * width)
+                    XCTAssertEqual(try compare(source, speed, patch: update), ["movie playback tables"])
+                }
             }
         }
     }

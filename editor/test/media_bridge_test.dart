@@ -41,12 +41,16 @@ void main() {
       code: 'integrity',
       message: 'Check the copy.',
       details: {
-        'failedChecks': ['movie_media_bytes', 'movie_playback_tables'],
+        'failedChecks': [
+          'movie_media_bytes',
+          'movie_playback_tables',
+          'requested_movie_dates',
+        ],
       },
     );
     expect(
       readableError(failure),
-      'Check the copy. Checks: Original recording data, Playback settings.',
+      'Check the copy. Checks: Original recording data, Playback settings, Video dates.',
     );
   });
 

@@ -963,6 +963,7 @@ final class NativeMediaBridge: NSObject {
             "video compressed samples": "video_compressed_samples",
             "movie media bytes": "movie_media_bytes",
             "movie playback tables": "movie_playback_tables",
+            "requested movie dates": "requested_movie_dates",
             "Processing report status mismatch": "report_status",
             "Processing returned an inconsistent integrity report": "report_consistency"
         ]
