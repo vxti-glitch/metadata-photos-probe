@@ -335,7 +335,11 @@ class ActivityLog {
     );
   }
 
-  ActivityLog sync(List<QueueItem> queue, List<SaveReceipt> receipts) {
+  ActivityLog sync(
+    List<QueueItem> queue,
+    List<SaveReceipt> receipts, {
+    String? replacedSession,
+  }) {
     final latest = <String, Map<Destination, SaveOutcome>>{};
     for (final r in receipts) {
       (latest[r.output] ??= {})[r.destination] = r.outcome;
@@ -347,7 +351,11 @@ class ActivityLog {
             run.id == active &&
                     run.files.length == queue.length &&
                     run.files.indexed.every(
-                      (e) => e.$2.session == queue[e.$1].sessionId,
+                      (e) =>
+                          e.$2.session == queue[e.$1].sessionId ||
+                          (e.$2.session == replacedSession &&
+                              e.$2.stage == WorkStage.missing &&
+                              e.$2.output == null),
                     )
                 ? queue
                 : null,

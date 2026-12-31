@@ -66,6 +66,80 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
+    func testReconnectStagesOnlyAnExactMatchAndReplaysWithoutConsumingAnotherSlot() async throws {
+        let store = workspace()
+        let id = UUID().uuidString
+        let digest = try WholeFileDigest.sha256(image)
+        let name = "IMG_3714.JPG"
+        let fields: [String: Any] = ["version": 2, "sessionId": id, "sourceDigest": digest,
+                                     "photos": false, "expectedName": name]
+        let request = try WorkspaceWire.ReconnectOriginal(fields)
+        let job = ["sessionId": id, "status": "interrupted", "reservedName": name,
+                   "sourceDigest": digest, "planId": UUID().uuidString]
+        try await store.saveEditorState(["schemaVersion": 1, "queue": [job]])
+        let empty = try await store.confirmedReconnect(request)
+        XCTAssertNil(empty)
+        let other = folder.appendingPathComponent("other.jpg")
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 8)).jpegData(withCompressionQuality: 0.95) { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 8))
+        }
+        try bytes.write(to: other)
+        do {
+            _ = try await store.importFile(other, recovery: request)
+            XCTFail("Accepted another file")
+        } catch ImportIssue.wrongOriginal { }
+        let rejected = try await store.list()
+        XCTAssertTrue(rejected.isEmpty)
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertTrue(leftovers.compactMap { UUID(uuidString: $0) }.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: other), bytes)
+        let matched = try await store.importFile(image, recovery: request)
+        XCTAssertEqual(matched.sourceSHA256, digest)
+        XCTAssertEqual(matched.reservedOutputDisplayName, name)
+        XCTAssertNotEqual(matched.id.uuidString, id)
+        XCTAssertEqual(matched.reconnectedFrom?.uuidString, id)
+        // Simulate process death after native commit and before the Dart checkpoint.
+        let fresh = workspace()
+        let replay = try await fresh.confirmedReconnect(request)
+        XCTAssertEqual(replay?.id, matched.id)
+        var invalid = fields
+        invalid["expectedName"] = "IMG_3715.JPG"
+        do {
+            _ = try await fresh.confirmedReconnect(WorkspaceWire.ReconnectOriginal(invalid))
+            XCTFail("Overrode the frozen name")
+        } catch NativeMediaError.invalidArgument { }
+        do {
+            _ = try await fresh.importFile(image, recovery: request)
+            XCTFail("Committed another project for the same lost reply")
+        } catch NativeMediaError.busy { }
+        let current = try await fresh.list()
+        XCTAssertEqual(current.map(\.id), [matched.id])
+        var moved = job
+        moved["sessionId"] = matched.id.uuidString
+        try await fresh.saveEditorState(["schemaVersion": 1, "queue": [moved]])
+        do {
+            _ = try await fresh.confirmedReconnect(request)
+            XCTFail("Replayed an old request after recovery")
+        } catch NativeMediaError.invalidArgument { }
+        XCTAssertEqual(try WholeFileDigest.sha256(image), digest)
+    }
+
+    func testUnidentifiedJobDoesNotBlockRenamingOtherProjects() async throws {
+        let store = workspace()
+        let one = try await store.importFile(image)
+        let two = try await store.importFile(image)
+        let jobs: [Any] = [NSNull(), ["sessionId": two.id.uuidString, "status": "interrupted"]]
+        try await store.saveEditorState(["schemaVersion": 1, "queue": jobs])
+        let first = ["files": [["id": one.id.uuidString, "stem": "Other"]]]
+        let names = try await store.reserveFilenames(first)
+        XCTAssertEqual(names[one.id.uuidString], "Other.JPG")
+        do {
+            _ = try await store.reserveFilenames(["files": [["id": two.id.uuidString, "stem": "Blocked"]]])
+            XCTFail("Replaced a pending reservation")
+        } catch NativeMediaError.unsupported { }
+    }
+
     func testCleanupRetainsConfirmedAutomaticCopyAndPrivateOutput() async throws {
         // Seed an actual JPEG with the requested camera, then run the independent
         // exact-byte comparison. This isolates auto-save and cleanup from rewriting.

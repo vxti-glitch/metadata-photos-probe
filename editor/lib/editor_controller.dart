@@ -1137,30 +1137,25 @@ class EditorController extends ChangeNotifier {
       return;
     }
     await _run(EditorOperation.importing, (generation) async {
-      final imported = await bridge.importMedia(photos: photos);
-      if (!_current(generation) || imported == null) return;
-      _rememberInPlace(imported);
-      if (imported.sourceDigest != digest ||
-          queue.any((q) => q.sessionId == imported.id)) {
-        throw const FormatException(
-          'That file does not match the missing original. Choose the unedited file.',
-        );
-      }
       final matched = await (executor as JobExecutor).reconnectOriginal(
         sessionId: id,
         sourceDigest: digest,
-        replacementId: imported.id,
+        photos: photos,
         expectedName: missing.reservedName!,
       );
-      if (!_current(generation)) return;
+      if (!_current(generation) || matched == null) return;
       if (matched.sourceDigest != digest ||
-          matched.id != imported.id ||
-          matched.processing != null) {
+          queue.any((q) => q.sessionId == matched.id) ||
+          matched.processing != null ||
+          matched.previous.isNotEmpty) {
         throw const FormatException(
           'That file does not match the missing original.',
         );
       }
       _rememberInPlace(matched);
+      final priorActivity = activity;
+      final priorSelection = Set.of(batchSelection);
+      final priorNames = Map.of(_reviewedNames);
       queue[index] = QueueItem(
         matched.id,
         missing.patch,
@@ -1176,11 +1171,17 @@ class EditorController extends ChangeNotifier {
         ..remove(id)
         ..add(matched.id);
       try {
+        activity = activity.sync(queue, receipts, replacedSession: id);
         await _persist();
       } catch (_) {
         queue[index] = missing;
-        batchSelection.remove(matched.id);
-        _reviewedNames.remove(matched.id);
+        activity = priorActivity;
+        batchSelection
+          ..clear()
+          ..addAll(priorSelection);
+        _reviewedNames
+          ..clear()
+          ..addAll(priorNames);
         rethrow;
       }
       notice = 'Original matched. Resume when ready.';

@@ -44,6 +44,7 @@ enum ImportSource: String, Sendable {
 
 enum ImportIssue: Error, Sendable {
     case noRendition, noOriginal, livePair, changed, tooLarge, timeout, full, noSpace, format, unavailable
+    case wrongOriginal
 
     var message: String {
         switch self {
@@ -51,6 +52,7 @@ enum ImportIssue: Error, Sendable {
         case .noOriginal: return "Photos could not identify one original. Save the version you want to Files and select it there."
         case .livePair: return "Choose Inspect in Photos to view both parts of a Live Photo. To edit only the still, export it separately to Files."
         case .changed: return "This file changed during copying. Wait for it to finish syncing and select it again."
+        case .wrongOriginal: return "That file doesn’t match. Choose the unedited original."
         case .tooLarge: return "This file exceeds the size limit. Select a file up to 4 GB."
         case .timeout: return "The download stopped responding. Download it in Photos or Files, then select it again."
         case .full: return "This device has 100 projects. Remove finished projects in Settings, then try again."

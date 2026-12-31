@@ -106,6 +106,40 @@ void main() {
       await expectLater(execute(), throwsFormatException);
     },
   );
+  test('recovery binds the original, permits picker cancellation and rejects stale replies', () async {
+    final match = Map<String, Object?>.of(result)..remove('processing');
+    Map<String, Object?> reply = {'canceled': true};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'workspace.reconnectOriginal');
+      expect(call.arguments, {
+        'version': 2,
+        'sessionId': id,
+        'sourceDigest': fingerprint,
+        'photos': true,
+        'expectedName': 'IMG_8242.JPG',
+      });
+      return {'version': 2, 'result': reply};
+    });
+    pick() => bridge.reconnectOriginal(
+      sessionId: id,
+      sourceDigest: fingerprint,
+      photos: true,
+      expectedName: 'IMG_8242.JPG',
+    );
+    expect(await pick(), isNull);
+    for (final invalid in [
+      result,
+      {...match, 'id': id},
+      {...match, 'sourceDigest': 'b' * 64},
+      {'canceled': true, 'other': true},
+    ]) {
+      reply = invalid;
+      await expectLater(pick(), throwsFormatException);
+    }
+    reply = match;
+    expect((await pick())?.id, sourceId);
+  });
+
   test('a different output cannot satisfy verification', () async {
     messenger.setMockMethodCallHandler(
       channel,

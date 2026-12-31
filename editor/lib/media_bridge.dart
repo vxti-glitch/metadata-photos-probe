@@ -287,23 +287,24 @@ class NativeMediaBridge
   }
 
   @override
-  Future<MediaSession> reconnectOriginal({
+  Future<MediaSession?> reconnectOriginal({
     required String sessionId,
     required String sourceDigest,
-    required String replacementId,
+    required bool photos,
     required String expectedName,
   }) async {
-    final result = MediaSession.decode(
-      await _workspace.reconnectOriginal(
-        sessionId: sessionId,
-        sourceDigest: sourceDigest,
-        replacementId: replacementId,
-        expectedName: expectedName,
-      ),
+    final reply = await _workspace.reconnectOriginal(
+      sessionId: sessionId,
+      sourceDigest: sourceDigest,
+      photos: photos,
+      expectedName: expectedName,
     );
-    if (result.id != replacementId ||
+    if (reply.length == 1 && reply['canceled'] == true) return null;
+    final result = MediaSession.decode(reply);
+    if (result.id == sessionId ||
         result.sourceDigest != sourceDigest ||
-        result.processing != null) {
+        result.processing != null ||
+        result.previous.isNotEmpty) {
       throw const FormatException('Choose the exact original file.');
     }
     return result;

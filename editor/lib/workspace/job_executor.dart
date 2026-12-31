@@ -17,10 +17,10 @@ abstract interface class JobExecutor {
 
   Future<MediaSession> verifyReceipt(String sessionId, String processingId);
 
-  Future<MediaSession> reconnectOriginal({
+  Future<MediaSession?> reconnectOriginal({
     required String sessionId,
     required String sourceDigest,
-    required String replacementId,
+    required bool photos,
     required String expectedName,
   });
 }

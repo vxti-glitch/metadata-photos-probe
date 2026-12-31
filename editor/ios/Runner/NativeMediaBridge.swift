@@ -222,12 +222,8 @@ final class NativeMediaBridge: NSObject {
                     let item = try await self.store.requalify(request.sessionId, request.processingId)
                     return WorkspaceWire.reply(try await self.store.bridgeMap(item))
                 }
-            case WorkspaceWire.ReconnectOriginal.method:
-                let request = try WorkspaceWire.ReconnectOriginal(call.arguments)
-                try perform(result: result) {
-                    let item = try await self.store.reconnect(request)
-                    return WorkspaceWire.reply(try await self.store.bridgeMap(item))
-                }
+        case WorkspaceWire.ReconnectOriginal.method:
+            try beginReconnect(WorkspaceWire.ReconnectOriginal(call.arguments), result: result)
             case "processMetadata":
                 let arguments = try Self.arguments(call.arguments)
                 let id = try Self.identifier(arguments, "sessionId")
@@ -445,9 +441,42 @@ final class NativeMediaBridge: NSObject {
         return controller
     }
 
-    private func presentFiles(result: @escaping FlutterResult, batch: Bool = false, request: UUID? = nil, inspection: Bool = false) throws {
+    private typealias RecoveryPicker = (lease: UUID, request: WorkspaceWire.ReconnectOriginal)
+
+    private func beginReconnect(_ request: WorkspaceWire.ReconnectOriginal, result: @escaping FlutterResult) throws {
+        let completed: FlutterResult = { value in
+            if let record = value as? [String: Any] { result(WorkspaceWire.reply(record)) }
+            else if value == nil { result(WorkspaceWire.reply(["canceled": true])) }
+            else { result(value) }
+        }
+        let token = try start(completed)
+        task = Task {
+            do {
+                // A previous pick might already be durable even if its reply was lost.
+                let prior = try await store.confirmedReconnect(request)
+                if let prior {
+                    let record = try await store.bridgeMap(prior)
+                    try Task.checkCancellation()
+                    finish(token, value: record)
+                    return
+                }
+                try Task.checkCancellation()
+                guard gate.isCurrent(token), !gate.canceled else { throw NativeMediaError.canceled }
+                let recovery: RecoveryPicker = (token, request)
+                if request.photos {
+                    try presentPhotos(result: completed, recovery: recovery)
+                } else {
+                    try presentFiles(result: completed, recovery: recovery)
+                    task = nil
+                }
+            } catch { finish(token, value: Self.flutterError(error)) }
+        }
+    }
+
+    private func presentFiles(result: @escaping FlutterResult, batch: Bool = false, request: UUID? = nil,
+                              inspection: Bool = false, recovery: RecoveryPicker? = nil) throws {
         let controller = try presenter()
-        let token = try start(result)
+        let token = try recovery?.lease ?? start(result)
         var types: [UTType] = [.jpeg, .heic, .png, .mpeg4Movie, .quickTimeMovie]
         if let heif = UTType(filenameExtension: "heif"), !types.contains(heif) { types.append(heif) }
         if inspection { types = [.image, .movie, .rawImage] }
@@ -459,7 +488,7 @@ final class NativeMediaBridge: NSObject {
             picker?.dismiss(animated: true)
             self.presentedPicker = nil
             if inspection, let request { self.inspectFiles(urls, token: token, request: request) }
-            else { self.acquire(urls.map { Selection.file($0) }, token: token, request: request, batch: batch) }
+            else { self.acquire(urls.map { Selection.file($0) }, token: token, request: request, batch: batch, recovery: recovery?.request) }
         }
         delegate.onCancel = { [weak self] token in
             if inspection { self?.finish(token, value: WorkspaceWire.reply(["reports": []])) }
@@ -472,9 +501,10 @@ final class NativeMediaBridge: NSObject {
     }
 
     private func presentPhotos(result: @escaping FlutterResult, batch: Bool = false,
-                               source: ImportSource = .original, request: UUID? = nil, inspection: Bool = false) throws {
+                               source: ImportSource = .original, request: UUID? = nil, inspection: Bool = false,
+                               recovery: RecoveryPicker? = nil) throws {
         _ = try presenter()
-        let token = try start(result)
+        let token = try recovery?.lease ?? start(result)
         task = Task {
             do {
                 var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -496,7 +526,7 @@ final class NativeMediaBridge: NSObject {
                         return
                     }
                     let selection = results.map { Selection.photo($0.assetIdentifier, source) }
-                    self.acquire(selection, token: token, request: request, batch: batch)
+                    self.acquire(selection, token: token, request: request, batch: batch, recovery: recovery?.request)
                 }
                 delegate.onCancel = { [weak self] token in
                     if inspection { self?.finish(token, value: WorkspaceWire.reply(["reports": []])) }
@@ -689,7 +719,8 @@ final class NativeMediaBridge: NSObject {
         case photo(String?, ImportSource)
     }
 
-    private func acquire(_ items: [Selection], token: UUID, request: UUID?, batch: Bool) {
+    private func acquire(_ items: [Selection], token: UUID, request: UUID?, batch: Bool,
+                         recovery: WorkspaceWire.ReconnectOriginal?) {
         guard !items.isEmpty else {
             finish(token, value: batch ? ["sessions": [], "errors": [], "canceled": true] : nil)
             return
@@ -718,11 +749,11 @@ final class NativeMediaBridge: NSObject {
                     let session: NativeSession
                     switch item {
                     case .file(let url):
-                        session = try await store.importFile(url, progress: feedback)
+                    session = try await store.importFile(url, progress: feedback, recovery: recovery)
                     case .photo(let identifier, let source):
                         let resource = try await Self.photoResource(identifier, source: source)
                         try Task.checkCancellation()
-                        session = try await store.importPhotoResource(resource, source: source, progress: feedback)
+                    session = try await store.importPhotoResource(resource, source: source, progress: feedback, recovery: recovery)
                     }
                     let value = try await store.bridgeMap(session)
                     if !batch { finish(token, value: value); return }

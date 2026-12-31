@@ -91,28 +91,43 @@ extension NativeSessionStore {
         }
     }
 
-    func reconnect(_ request: WorkspaceWire.ReconnectOriginal) async throws -> NativeSession {
+    func confirmedReconnect(_ request: WorkspaceWire.ReconnectOriginal) async throws -> NativeSession? {
         try await authorize()
         try load()
-        guard ledger != nil, activePlan == nil,
-              !sessions.contains(where: { $0.id == request.sessionId }),
-              let index = sessions.firstIndex(where: { $0.id == request.replacementId }),
-              sessions[index].processing == nil, sessions[index].history.isEmpty,
-              sessions[index].reservedOutputDisplayName == nil || sessions[index].reservedOutputDisplayName == request.expectedName else {
+        return try reconnectCandidate(request)
+    }
+
+    // Read a single durable claim before presenting a picker and again at
+    // commit. A recovered source and its name share the manifest transaction.
+    func reconnectCandidate(_ request: WorkspaceWire.ReconnectOriginal) throws -> NativeSession? {
+        guard let ledger, activePlan == nil,
+              !sessions.contains(where: { $0.id == request.sessionId }) else {
             throw NativeMediaError.invalidArgument
         }
-        let replacement = sessions[index]
-        let file = try ownedFile(replacement.id, name: replacement.sourceName)
-        guard replacement.sourceSHA256 == request.sourceDigest, try WholeFileDigest.sha256(file) == request.sourceDigest else {
-            throw NativeMediaError.unsupported("That file doesn’t match the missing original. Choose the unedited file.")
+        let jobs = try ledger.entries(.jobs).compactMap { row -> [String: Any]? in
+            (try? JSONSerialization.jsonObject(with: row.bytes)) as? [String: Any]
         }
-        let ext = Self.outputExtension(kind: replacement.inspection.kind, original: file.pathExtension).uppercased()
-        guard request.expectedName.hasSuffix(".\(ext)") else { throw NativeMediaError.invalidArgument }
-        try requireAvailableReservation(request.expectedName, sessionID: replacement.id)
-        var changed = sessions
-        changed[index].reservedOutputDisplayName = request.expectedName
-        try persist(changed)
-        return changed[index]
+        let pending = jobs.filter { ($0["sessionId"] as? String)?.uppercased() == request.sessionId.uuidString }
+        guard pending.count == 1, let job = pending.first,
+              let status = job["status"] as? String,
+              ["pending", "interrupted", "running", "failed", "missing"].contains(status),
+              job["sourceDigest"] as? String == request.sourceDigest,
+              job["reservedName"] as? String == request.expectedName,
+              job["processingId"] == nil else { throw NativeMediaError.invalidArgument }
+        if let plan = job["planId"] as? String,
+           try ledger.read(.prepared, plan.uppercased()) != nil {
+            throw NativeMediaError.unsupported("A copy already exists. Check the previous result first.")
+        }
+        let matches = sessions.filter { $0.reconnectedFrom == request.sessionId }
+        guard let found = matches.first else { return nil }
+        guard matches.count == 1, found.processing == nil, found.history.isEmpty,
+              !jobs.contains(where: { ($0["sessionId"] as? String)?.uppercased() == found.id.uuidString }),
+              found.sourceSHA256 == request.sourceDigest,
+              found.reservedOutputDisplayName == request.expectedName else { throw NativeMediaError.storage }
+        let file = try ownedFile(found.id, name: found.sourceName)
+        guard try WholeFileDigest.sha256(file) == request.sourceDigest else { throw ImportIssue.wrongOriginal }
+        try requireAvailableReservation(request.expectedName, sessionID: found.id)
+        return found
     }
 
     func recordDelivery(_ processing: NativeProcessing, kind: String, state: String) throws {

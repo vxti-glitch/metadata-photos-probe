@@ -261,13 +261,13 @@ enum WorkspaceWire {
         static let method = "workspace.reconnectOriginal"
         let sessionId: UUID
         let sourceDigest: String
-        let replacementId: UUID
+        let photos: Bool
         let expectedName: String
         init(_ raw: Any?) throws {
-            let data = try WorkspaceWire.arguments(raw, keys: ["sessionId", "sourceDigest", "replacementId", "expectedName"])
+            let data = try WorkspaceWire.arguments(raw, keys: ["sessionId", "sourceDigest", "photos", "expectedName"])
             sessionId = try WorkspaceWire.uuid(data["sessionId"])
             sourceDigest = try WorkspaceWire.digest(data["sourceDigest"])
-            replacementId = try WorkspaceWire.uuid(data["replacementId"])
+            photos = try WorkspaceWire.bool(data["photos"])
             expectedName = try WorkspaceWire.name(data["expectedName"])
         }
     }

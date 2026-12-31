@@ -11,7 +11,7 @@ Channel: `com.vxtiglitch.metadataeditor/media_v1`, StandardMethodCodec. Swift ow
 - `importFiles`, `importPhotos`: present native single-file pickers and return Session or null on cancellation. Photos retrieves the authorized original and refuses Live Photos. Files uses coordinated security-scoped copying. Sources are immutable. Name/origin and any original-versus-current limitation are visible.
 - `process`: `{sessionId, patch:{make,model,lens:null|string}}` -> updated Session. Empty lens means preserve; otherwise reject video lens requests. Clear the active prior output before starting; retain prior history safely. Core exact camera readback and independent comparisons are mandatory.
 - `processMetadata`: `{sessionId,patch:{values:{key:string|number},removals:[key]}}` -> updated Session. Values/removals must be disjoint; validate field types/ranges and reject unknown keys. Recovered outputs require fresh readback and comparisons.
-- `importFilesBatch`, `importPhotosBatch`: up to 50 items, return `{sessions:[Session],errors:[{name,message}],canceled:bool}`. Commit successful imports separately; cancellation preserves committed sources. Session limit 100. Original Photos/Live Photo restrictions match single import.
+- `importFilesBatch`, `importPhotosBatch`: up to 100 items, return `{sessions:[Session],errors:[{name,message}],canceled:bool}`. Commit successful imports separately; cancellation preserves committed sources. Session limit 100. Original Photos/Live Photo restrictions match single import.
 - `exportFilesBatch`: `{items:[{sessionId,processingId,acknowledgeIncomplete}]}` -> `{completed:bool}`. All frozen outputs qualify before the OS multi-file copy exporter opens. Native consumer names are IMG_#### with the original extension. Reject duplicate IDs.
 - `loadEditorState` -> map; `saveEditorState:{state:map}` -> null. Atomic local settings/preset/queue journal; maximum 256 KiB, depth 12 and bounded lists/maps. Optional `appearance` is `system`, `light` or `dark`; absent/invalid values fall back to system appearance. UI changes take effect immediately, and writes made during a native operation are deferred until it finishes. Appearance is restored before media startup; incomplete state recovery must preserve stored presets/projects during preference saves. Reconcile recovered queue status against actual sessions. Stored paths never become media authority.
 - `importPreset` -> validated schema-1 preset map or null; `exportPreset:{preset:map}` -> `{completed:bool}`. Files JSON, maximum 32 KiB; valid UUID/name/typed patch required. Optional profile recipes remain bounded data.
@@ -32,7 +32,7 @@ UI state clears acknowledgments on output/session changes. Native independently 
 
 ## Reviewed output name reservations
 
-`reserveOutputNames`: `{sessionIds:[UUID string]}` -> `{sessionId:"IMG_####.EXT"}`. Accepts one to 50 existing, unique source IDs and no other arguments. Native alone generates collision-free names using the source's original supported extension. The response has exactly one name per requested ID. Flutter displays these names in review; it never submits a desired name or path.
+`reserveOutputNames`: `{sessionIds:[UUID string]}` -> `{sessionId:"IMG_####.EXT"}`. Accepts one to 100 existing, unique source IDs and no other arguments. Native alone generates collision-free names using the source's original supported extension. The response has exactly one name per requested ID. Flutter displays these names in review. Custom names use a separate validated stem API.
 
 Reservations are stored atomically as optional `reservedOutputDisplayName` fields in the native session journal, preserving schema-1 compatibility with older journals. Loading validates the name, extension, uniqueness and separation from existing output names. Repeated review and relaunch return the same reservation. Processing uses that exact name and consumes it only with successful output journal commit. Failed, canceled or interrupted processing retains the reservation. Deleting its project or clearing local projects removes it.
 
@@ -62,6 +62,10 @@ the nonfatal automatic-save catch. Export qualification and Files/share presenta
 check authorization again. Integrity and acknowledgment rules remain in force.
 Diagnostic tests use explicit injected authorizers; production has no bypass flag.
 License verification never signs the IPA or proves physical-device installation.
+
+## Locating a missing original
+
+`workspace.reconnectOriginal` receives a versioned session ID, source SHA-256, reviewed name and Photos/Files choice. It returns the matching session or `{canceled:true}`. The picker stages a single file and compares its bytes before admitting it to the workspace. The old queued job must still own that name and digest and have no output receipt. A committed replacement carries its origin ID and reservation together so a lost reply can be recovered without a second import. Flutter replaces only that pending row and its active History entry, then waits for explicit Resume. Completed versions and previous runs stay untouched.
 
 ## Workspace v2 acquisition
 

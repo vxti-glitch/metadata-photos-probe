@@ -10,6 +10,7 @@ import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/job_executor.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/recovery.dart' show newPlanId;
+import 'package:metadata_editor/workspace/history.dart';
 
 import 'fake_media_bridge.dart';
 
@@ -127,17 +128,23 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
     );
   }
 
+  final reconnected = <String, MediaSession>{};
   @override
-  Future<MediaSession> reconnectOriginal({
+  Future<MediaSession?> reconnectOriginal({
     required String sessionId,
     required String sourceDigest,
-    required String replacementId,
+    required bool photos,
     required String expectedName,
   }) async {
-    final replacement = sessions.firstWhere((s) => s.id == replacementId);
-    if (replacement.sourceDigest != sourceDigest) {
-      throw const FormatException('Wrong input.');
+    final prior = reconnected[sessionId];
+    if (prior != null) return prior;
+    if (importResult != null && importResult!.sourceDigest != sourceDigest) {
+      throw const FormatException(
+        'That file does not match the missing original.',
+      );
     }
+    final replacement = await importMedia(photos: photos);
+    if (replacement != null) reconnected[sessionId] = replacement;
     return replacement;
   }
 }
@@ -375,6 +382,111 @@ void main() {
     expect(next.queue.single.automaticSave, isFalse);
     expect(b.calls, hasLength(1));
   });
+
+  test(
+    'R4 a rejected selection consumes no project and cannot change the queue',
+    () async {
+      final b = DurableLab(0)..importResult = source(2);
+      final old = QueueItem(
+        idFor(78),
+        patch,
+        sourceDigest: hashFor(1),
+        planId: newPlanId(),
+        reservedName: 'IMG_3714.JPG',
+      );
+      b.editorState = {
+        'schemaVersion': 1,
+        'queue': [old.toMap()],
+      };
+      final c = await open(b);
+      await c.reconnectFile(old.sessionId, photos: true);
+      expect(c.error, contains('match'));
+      expect(c.sessions, isEmpty);
+      expect(b.sessions, isEmpty);
+      final again = await open(b);
+      expect(again.queue.single.stage, WorkStage.missing);
+      expect(again.queue.single.planId, old.planId);
+    },
+  );
+
+  test('R4 History follows the recovered row across relaunch without changing other runs', () async {
+    final b = DurableLab(0)..importResult = source(1);
+    final old = QueueItem(
+      idFor(78),
+      patch,
+      sourceDigest: hashFor(1),
+      planId: newPlanId(),
+      reservedName: 'IMG_3714.JPG',
+      automaticSave: false,
+    );
+    final earlier = const ActivityLog().starting([old], null);
+    final active = earlier.starting([old], null);
+    b.editorState = {
+      'schemaVersion': 1,
+      'queue': [old.toMap()],
+      ...active.toMap(),
+    };
+    final c = await open(b);
+    await c.reconnectFile(old.sessionId, photos: false);
+    expect(c.error, isNull);
+    final again = await open(b);
+    expect(again.activity.active, active.active);
+    expect(again.activity.entries.first.files.single.session, idFor(1));
+    expect(again.activity.entries.last.files.single.session, old.sessionId);
+    await again.resumeWaiting();
+    final finalState = await open(b);
+    expect(b.calls, [idFor(1)]);
+    expect(finalState.activity.entries.first.completed, 1);
+    expect(finalState.activity.entries.last.completed, 0);
+    expect(
+      finalState.activity.entries.first.files.single.output,
+      finalState.queue.single.processingId,
+    );
+  });
+
+  test(
+    'R4 cancel and a lost checkpoint can retry the same reservation once',
+    () async {
+      final b = DurableLab(0)..importResult = null;
+      final old = QueueItem(
+        idFor(78),
+        patch,
+        sourceDigest: hashFor(1),
+        planId: newPlanId(),
+        reservedName: 'IMG_3714.JPG',
+        automaticSave: false,
+      );
+      final log = const ActivityLog().starting([old], null);
+      b.editorState = {
+        'schemaVersion': 1,
+        'queue': [old.toMap()],
+        ...log.toMap(),
+      };
+      final c = await open(b);
+      await c.reconnectFile(old.sessionId, photos: true);
+      expect(c.error, isNull);
+      expect(c.queue.single.stage, WorkStage.missing);
+      expect(b.sessions, isEmpty);
+      b.importResult = source(1);
+      b.stateSaveError = const FormatException('Storage not available.');
+      await c.reconnectFile(old.sessionId, photos: false);
+      expect(c.queue.single.sessionId, old.sessionId);
+      expect(c.activity.entries.single.files.single.session, old.sessionId);
+      expect(c.batchSelection, isNot(contains(idFor(1))));
+      expect(b.sessions.single.id, idFor(1));
+      b.stateSaveError = null;
+      b.importResult = null;
+      final again = await open(b);
+      final count = b.imports;
+      await again.reconnectFile(old.sessionId, photos: false);
+      expect(again.queue.single.stage, WorkStage.pending);
+      expect(again.activity.entries.single.files.single.session, idFor(1));
+      expect(b.imports, count);
+      expect(b.sessions, hasLength(1));
+      await again.resumeWaiting();
+      expect(b.calls, [idFor(1)]);
+    },
+  );
 
   test('R4 wrong original stays missing and the matching import preserves settings', () async {
     final b = DurableLab(0);

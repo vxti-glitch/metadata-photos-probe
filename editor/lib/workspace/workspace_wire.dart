@@ -134,12 +134,12 @@ class WorkspaceWire {
   Future<Map<String, Object?>> reconnectOriginal({
     required String sessionId,
     required String sourceDigest,
-    required String replacementId,
+    required bool photos,
     required String expectedName,
   }) => _request('reconnectOriginal', {
     'sessionId': sessionId,
     'sourceDigest': sourceDigest,
-    'replacementId': replacementId,
+    'photos': photos,
     'expectedName': expectedName,
   });
 }

@@ -35,6 +35,7 @@ struct NativeSession: Codable, Sendable {
     var notes: [String]
     var previewName: String? = nil
     var reservedOutputDisplayName: String? = nil
+    var reconnectedFrom: UUID? = nil
     var processing: NativeProcessing?
     var history: [NativeProcessing]
 
@@ -165,7 +166,8 @@ actor NativeSessionStore {
         return try session.bridgeMap(previewPath: previewPath, needsRecheck: needsRecheck)
     }
 
-    func importFile(_ providerURL: URL, progress: ImportFeedback? = nil) async throws -> NativeSession {
+    func importFile(_ providerURL: URL, progress: ImportFeedback? = nil,
+                    recovery: WorkspaceWire.ReconnectOriginal? = nil) async throws -> NativeSession {
         try Task.checkCancellation()
         try load()
         guard sessions.count < Self.maximumSessions else { throw ImportIssue.full }
@@ -187,13 +189,13 @@ actor NativeSessionStore {
         progress?(.inspecting, nil)
         let session = try await finalizeImport(id: id, target: target,
             displayName: providerURL.lastPathComponent, origin: ImportSource.files.origin,
-            notes: ImportSource.files.notes)
+                                               notes: ImportSource.files.notes, recovery: recovery)
         committed = true
         return session
     }
 
     func importPhotoResource(_ resource: PHAssetResource, source: ImportSource = .original,
-                             progress: ImportFeedback? = nil) async throws -> NativeSession {
+                             progress: ImportFeedback? = nil, recovery: WorkspaceWire.ReconnectOriginal? = nil) async throws -> NativeSession {
         try Task.checkCancellation()
         try load()
         guard sessions.count < Self.maximumSessions else { throw ImportIssue.full }
@@ -210,7 +212,7 @@ actor NativeSessionStore {
         try await copyPhotoResource(resource, to: target, progress: progress)
         progress?(.inspecting, nil)
         let session = try await finalizeImport(id: id, target: target,
-            displayName: resource.originalFilename, origin: source.origin, notes: source.notes)
+                                               displayName: resource.originalFilename, origin: source.origin, notes: source.notes, recovery: recovery)
         committed = true
         return session
     }
@@ -235,7 +237,8 @@ actor NativeSessionStore {
         try Task.checkCancellation()
     }
 
-    private func finalizeImport(id: UUID, target: URL, displayName: String, origin: String, notes: [String]) async throws -> NativeSession {
+    private func finalizeImport(id: UUID, target: URL, displayName: String, origin: String, notes: [String],
+                                recovery: WorkspaceWire.ReconnectOriginal?) async throws -> NativeSession {
         try Self.requireRegularFile(target, maximumBytes: mediaSizeLimit)
         let inspection = try await MetadataEngine.inspect(target)
         try Task.checkCancellation()
@@ -244,6 +247,7 @@ actor NativeSessionStore {
             createdAt: Date(), sourceName: target.lastPathComponent,
             sourceSHA256: try WholeFileDigest.sha256(target), inspection: inspection, details: details,
             notes: notes, processing: nil, history: [])
+        if let recovery, recovery.sourceDigest != session.sourceSHA256 { throw ImportIssue.wrongOriginal }
         // This optional decoded, oriented <=512px PNG is for display only.
         // Source bytes remain the sole input to processing and integrity checks.
         do {
@@ -260,6 +264,15 @@ actor NativeSessionStore {
                 session.previewName = previewName
                 session.notes.append("The display preview is a separate image capped at 512 pixels; it is never processed or exported as media.")
             }
+        }
+        if let recovery {
+            try await authorize()
+            guard try reconnectCandidate(recovery) == nil else { throw NativeMediaError.busy }
+            let ext = Self.outputExtension(kind: inspection.kind, original: target.pathExtension).uppercased()
+            guard recovery.expectedName.hasSuffix(".\(ext)") else { throw NativeMediaError.invalidArgument }
+            try requireAvailableReservation(recovery.expectedName, sessionID: id)
+            session.reservedOutputDisplayName = recovery.expectedName
+            session.reconnectedFrom = recovery.sessionId
         }
         // Two transfers can start with one free place. The other may finish
         // while inspection awaits a preview. Report capacity, not disk damage.
@@ -296,9 +309,10 @@ actor NativeSessionStore {
         }
         if let ledger {
             for row in try ledger.entries(.jobs) {
-                guard let job = try JSONSerialization.jsonObject(with: row.bytes) as? [String: Any],
-                      let id = job["sessionId"] as? String, let key = UUID(uuidString: id),
-                      let status = job["status"] as? String else { throw NativeMediaError.storage }
+                // An isolated row with no usable ID cannot own another project's name.
+                guard let job = (try? JSONSerialization.jsonObject(with: row.bytes)) as? [String: Any],
+                      let id = job["sessionId"] as? String, let key = UUID(uuidString: id) else { continue }
+                let status = (job["status"] as? String) ?? ""
                 if stems[key] != nil && !["completed", "skipped"].contains(status) {
                     throw NativeMediaError.unsupported("Resume or finish the earlier job before renaming its copies.")
                 }
@@ -434,6 +448,7 @@ actor NativeSessionStore {
         var finishedSession = sessions[finalIndex]
         finishedSession.processing = processing
         finishedSession.reservedOutputDisplayName = nil
+        finishedSession.reconnectedFrom = nil
         replacement = sessions
         replacement[finalIndex] = finishedSession
         try persist(replacement, accepting: staging)
