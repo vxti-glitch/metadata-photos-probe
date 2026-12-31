@@ -8,6 +8,8 @@ import 'components/metadata_mark.dart';
 import 'components/controls.dart';
 import 'media_bridge.dart';
 import 'support/access_help.dart';
+import 'support/diagnostics.dart';
+import 'support/check_panel.dart';
 
 class LicenseAccess {
   const LicenseAccess({
@@ -122,6 +124,14 @@ class ZlarpLicenseGate extends StatefulWidget {
   static bool available(BuildContext context) =>
       context.findAncestorStateOfType<_ZlarpLicenseGateState>() != null;
 
+  static LicenseAccess? current(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_AccessStatus>()?.access;
+
+  static Future<void> restore(BuildContext context) async {
+    final gate = context.findAncestorStateOfType<_ZlarpLicenseGateState>();
+    if (gate != null) await gate._check(forceRefresh: true);
+  }
+
   static Future<void> changeKey(BuildContext context) async {
     final gate = context.findAncestorStateOfType<_ZlarpLicenseGateState>();
     if (gate != null) await gate._changeKey();
@@ -129,6 +139,14 @@ class ZlarpLicenseGate extends StatefulWidget {
 
   @override
   State<ZlarpLicenseGate> createState() => _ZlarpLicenseGateState();
+}
+
+class _AccessStatus extends InheritedWidget {
+  const _AccessStatus({required this.access, required super.child});
+  final LicenseAccess? access;
+  @override
+  bool updateShouldNotify(_AccessStatus oldWidget) =>
+      access != oldWidget.access;
 }
 
 class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
@@ -144,6 +162,11 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   bool _details = false;
   bool _mailFailed = false;
   bool _newKey = false;
+  final _support = NativeMediaBridge();
+  bool _diagnostics = false;
+  bool _copyFailed = false;
+  bool _updateFailed = false;
+  bool _copied = false;
   bool _help = false;
   bool _busy = true;
   bool _covered = true;
@@ -233,6 +256,8 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _access = result;
+        _copied = false;
+        _diagnostics = false;
         _remaining = result.retryAfterSeconds ?? 0;
         _newKey = !result.hasStoredKey || result.reason == 'invalid_key';
         _reveal = false;
@@ -435,6 +460,26 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                         ),
                       ),
                     ),
+                  if (issue && _details)
+                    ActionRow(
+                      icon: Icons.copy,
+                      title: _copied ? 'Error copied' : 'Copy error',
+                      onTap: () async {
+                        try {
+                          await Clipboard.setData(
+                            ClipboardData(text: '${info.code} · ${info.title}'),
+                          );
+                          if (mounted) {
+                            setState(() {
+                              _copied = true;
+                              _copyFailed = false;
+                            });
+                          }
+                        } catch (_) {
+                          if (mounted) setState(() => _copyFailed = true);
+                        }
+                      },
+                    ),
                   if (_access?.hasStoredKey == true)
                     ActionRow(
                       icon: Icons.key_outlined,
@@ -455,6 +500,18 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                       color: c.muted,
                     ),
                   ),
+                  if (_help || info.code == 'APP-02')
+                    ActionRow(
+                      icon: Icons.open_in_new,
+                      title: 'Open Zlarp updates',
+                      onTap: () async {
+                        bool opened = false;
+                        try {
+                          opened = await _support.openUpdate();
+                        } catch (_) {}
+                        if (mounted) setState(() => _updateFailed = !opened);
+                      },
+                    ),
                   if (_help)
                     const Padding(
                       padding: EdgeInsets.all(16),
@@ -465,6 +522,24 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                     ),
                 ],
               ),
+              if (_diagnostics) ...[
+                const SizedBox(height: 12),
+                CheckPanel(
+                  service: _support,
+                  report: (checks) => DiagnosticReport(
+                    checks: checks,
+                    startup: null,
+                    activated: false,
+                    reason: _access?.reason,
+                    lastVerified: _access?.verifiedAt,
+                  ),
+                ),
+              ],
+              if (_updateFailed)
+                const SelectableText(
+                  'Open https://zlarp.com/apps/metadata-editor/update in Safari.',
+                ),
+              if (_copyFailed) const Text('Select and copy the code above.'),
               if (_mailFailed)
                 const Padding(
                   padding: EdgeInsets.all(12),
@@ -492,6 +567,12 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                         },
                   child: const Text('Restore saved license'),
                 ),
+              TextButton.icon(
+                key: const Key('activationChecks'),
+                onPressed: () => setState(() => _diagnostics = !_diagnostics),
+                icon: const Icon(Icons.monitor_heart_outlined),
+                label: Text(_diagnostics ? 'Close diagnostics' : 'Diagnostics'),
+              ),
               const Footnote(
                 'Verification sends your key and an installation ID to Zlarp. Your media stays on this device.',
                 centered: true,
@@ -515,7 +596,10 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
               offstage: !allowed,
               child: ExcludeFocus(
                 excluding: !allowed,
-                child: TickerMode(enabled: allowed, child: widget.child),
+                child: _AccessStatus(
+                  access: _access,
+                  child: TickerMode(enabled: allowed, child: widget.child),
+                ),
               ),
             ),
           if (!allowed)

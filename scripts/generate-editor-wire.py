@@ -10,6 +10,9 @@ BASE = Path(__file__).resolve().parents[1] / "editor"
 API = {
     "executePlan": "sessionId:uuid planId:uuid attempt:integer patch:patch expectedName:name sourceDigest:digest automaticSave:bool",
     "inspectTags": "sessionId:uuid",
+    "runDiagnostics": "",
+    "checkUpdates": "",
+    "openUpdate": "",
     "storageSnapshot": "",
     "deliver": "kind:text selection:parameters",
     "deliveryHistory": "",

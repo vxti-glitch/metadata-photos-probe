@@ -7,6 +7,7 @@ import '../app_theme.dart';
 import '../components/controls.dart';
 import '../components/metadata_mark.dart';
 import '../editor_controller.dart';
+import '../support/diagnostics_screen.dart';
 import 'batch_screen.dart';
 import 'save_screen.dart';
 
@@ -206,6 +207,29 @@ class ImportHome extends StatelessWidget {
             label: const Text('Browse Files', style: TextStyle(fontSize: 16)),
           ),
         ),
+        if (controller.showUpdate) ...[
+          const SizedBox(height: 12),
+          InsetGroup(
+            children: [
+              ActionRow(
+                title: 'An update is available',
+                detail: controller.release!.summary,
+                icon: Icons.system_update_outlined,
+                onTap: canOpen
+                    ? () => openSupportPage(
+                        context,
+                        AppInformationSettingsPage(controller: controller),
+                      )
+                    : null,
+                trailing: IconButton(
+                  tooltip: 'Dismiss this update',
+                  onPressed: canOpen ? controller.hideUpdate : null,
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+            ],
+          ),
+        ],
         if (controller.unconfirmedSaves.isNotEmpty ||
             controller.receiptIssue) ...[
           SizedBox(height: compact ? 12 : 22),

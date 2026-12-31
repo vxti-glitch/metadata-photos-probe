@@ -89,6 +89,27 @@ enum WorkspaceWire {
         }
     }
 
+    struct RunDiagnostics {
+        static let method = "workspace.runDiagnostics"
+        init(_ raw: Any?) throws {
+            _ = try WorkspaceWire.arguments(raw, keys: [])
+        }
+    }
+
+    struct CheckUpdates {
+        static let method = "workspace.checkUpdates"
+        init(_ raw: Any?) throws {
+            _ = try WorkspaceWire.arguments(raw, keys: [])
+        }
+    }
+
+    struct OpenUpdate {
+        static let method = "workspace.openUpdate"
+        init(_ raw: Any?) throws {
+            _ = try WorkspaceWire.arguments(raw, keys: [])
+        }
+    }
+
     struct StorageSnapshot {
         static let method = "workspace.storageSnapshot"
         init(_ raw: Any?) throws {

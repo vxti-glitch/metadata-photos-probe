@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'app_brand.dart';
 import 'app_theme.dart';
 import 'editor_controller.dart';
 import 'media_models.dart';
@@ -522,97 +521,6 @@ class MediaExportSettingsPage extends StatelessWidget {
             title: 'Live Photos',
             icon: Icons.motion_photos_off_outlined,
             subtitle: 'Paired Live Photos are outside the editor’s scope. Use a still image with Live turned off. The app does not flatten Live Photos or drop video tracks.',
-          ),
-        ],
-      ),
-    ],
-  );
-}
-
-class DiagnosticsSettingsPage extends StatelessWidget {
-  const DiagnosticsSettingsPage({super.key, required this.controller});
-  final EditorController controller;
-  @override
-  Widget build(BuildContext context) => SettingsDestination(
-    title: 'Diagnostics',
-    controller: controller,
-    builder: (context) => [
-      SettingsGroup(
-        children: [
-          SettingsItem(
-            title: 'Swift Media Engine',
-            icon: Icons.memory_rounded,
-            subtitle:
-                '${AppBrand.engineCore} · ${controller.ready ? 'Ready' : 'Not ready'} · Sandboxed local engine',
-            trailing: Icon(
-              controller.ready ? Icons.check_rounded : Icons.hourglass_empty,
-              color: controller.ready
-                  ? AppTheme.of(context).success
-                  : AppTheme.of(context).muted,
-            ),
-          ),
-          const SettingsItem(
-            title: 'Photos Access',
-            icon: Icons.photo_library_outlined,
-            subtitle: 'Requested when importing from Photos; limited access is supported',
-            trailing: Text('ON IMPORT'),
-          ),
-          const SettingsItem(
-            title: 'Storage Sandbox',
-            icon: Icons.folder_special_outlined,
-            subtitle: 'Temporary working copies isolated in local sandbox',
-            trailing: Text('FILE-BACKED'),
-          ),
-          const SettingsItem(
-            key: Key('privacyGuaranteeRow'),
-            title: 'Privacy Guarantee',
-            icon: Icons.shield_outlined,
-            subtitle: 'On-device processing · No analytics · Cloud-backed imports may download',
-          ),
-        ],
-      ),
-      if (!controller.ready)
-        SettingsGroup(
-          children: [
-            SettingsItem(
-              key: const Key('retryStartupFromSettings'),
-              title: 'Retry startup',
-              icon: Icons.refresh_rounded,
-              onTap: controller.busy ? null : controller.initialize,
-            ),
-          ],
-        ),
-      settingsParagraph(
-        context,
-        '${AppBrand.name} ${AppBrand.version} (Build ${AppBrand.buildNumber}) · © 2026 ${AppBrand.developer}',
-      ),
-    ],
-  );
-}
-
-class AppInformationSettingsPage extends StatelessWidget {
-  const AppInformationSettingsPage({super.key, required this.controller});
-  final EditorController controller;
-  @override
-  Widget build(BuildContext context) => SettingsDestination(
-    title: 'App information',
-    controller: controller,
-    builder: (context) => [
-      SettingsGroup(
-        children: const [
-          SettingsItem(
-            title: AppBrand.name,
-            subtitle: 'by ${AppBrand.developer}',
-            icon: Icons.info_outline_rounded,
-          ),
-          SettingsItem(
-            title: 'Version',
-            subtitle: '${AppBrand.version} · Build ${AppBrand.buildNumber}',
-          ),
-          SettingsItem(title: 'Native engine', subtitle: AppBrand.engineCore),
-          SettingsItem(
-            title: 'Local processing',
-            subtitle: 'Media processing stays on your device. Zlarp verifies your license online.',
           ),
         ],
       ),

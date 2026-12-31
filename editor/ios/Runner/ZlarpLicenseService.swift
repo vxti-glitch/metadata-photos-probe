@@ -52,7 +52,7 @@ struct ZlarpKeychainStorage: ZlarpLicenseStorage {
 
 enum LicenseFailure: Error { case storage, locked, signing, invalidToken, invalidResponse }
 
-private final class ZlarpNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+final class ZlarpNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }

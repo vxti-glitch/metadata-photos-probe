@@ -94,6 +94,63 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try WholeFileDigest.sha256(retained), result.outputSHA256)
     }
 
+    func testSupportProbesRealJournalAndGeneratedBytesEvenWhenNoMediaSelected() async throws {
+        let store = workspace()
+        try await store.load()
+        let bytes = try Data(contentsOf: image)
+        let checks = await store.localChecks(sample: bytes)
+        XCTAssertEqual(checks["storage"] as? String, "ready")
+        XCTAssertEqual(checks["ledger"] as? String, "ready")
+        XCTAssertEqual(checks["engine"] as? String, "ready")
+        let damaged = await store.localChecks(sample: Data("invalid image".utf8))
+        XCTAssertEqual(damaged["engine"] as? String, "failed")
+        let working = await store.sessions
+        XCTAssertTrue(working.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: image), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: published.path))
+
+        let locked = NativeSessionStore(authorize: { throw NativeMediaError.permission }, root: old)
+        let partial = await locked.localChecks(sample: bytes)
+        XCTAssertEqual(partial["storage"] as? String, "ready")
+        XCTAssertEqual(partial["ledger"] as? String, "locked")
+        XCTAssertEqual(partial["engine"] as? String, "skipped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.appendingPathComponent("workspace-v2.sqlite").path))
+    }
+
+    func testPublicDiagnosticComparesPinnedKeyAndNeverUsesAResponseToChangeTrust() throws {
+        let expected = ZlarpLicenseConfiguration.publicKey
+        func payload(_ key: Data, alg: String = "EdDSA") throws -> Data {
+            let pem = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA" + key.base64EncodedString() + "\n-----END PUBLIC KEY-----\n"
+            return try JSONSerialization.data(withJSONObject: ["alg": alg, "pem": pem])
+        }
+        let bytes = try payload(expected)
+        XCTAssertEqual(SupportNetwork.connection(status: 200, bytes: bytes), "reachable")
+        XCTAssertEqual(SupportNetwork.connection(status: 200, bytes: try payload(expected, alg: "other")), "unexpected")
+        XCTAssertEqual(SupportNetwork.connection(status: 429, bytes: bytes), "limited")
+        XCTAssertEqual(SupportNetwork.connection(status: 500, bytes: bytes), "unavailable")
+        XCTAssertEqual(SupportNetwork.connection(status: 200, bytes: try payload(Data(repeating: 0, count: 32))), "keyChanged")
+        XCTAssertEqual(SupportNetwork.connection(status: 200, bytes: Data(repeating: 1, count: 65_537)), "unexpected")
+        XCTAssertEqual(ZlarpLicenseConfiguration.publicKey, expected)
+    }
+
+    func testOnlyFinalEditorVersionMarkersCanAnnounceUpdates() throws {
+        func marker(_ tag: String = "metadata-editor-ios-v2.0.1+27", draft: Bool = false, beta: Bool = false) throws -> [String: Any] {
+            SupportNetwork.release(status: 200, bytes: try JSONSerialization.data(withJSONObject: [
+                "tag_name": tag, "draft": draft, "prerelease": beta, "html_url": "https://example.invalid/", "body": "not for display"
+            ]))
+        }
+        let result = try marker()
+        XCTAssertEqual(result["tag"] as? String, "2.0.1+27")
+        XCTAssertEqual(Set(result.keys), ["state", "tag"])
+        XCTAssertNil(try marker(draft: true)["tag"])
+        XCTAssertNil(try marker(beta: true)["tag"])
+        XCTAssertNil(try marker("other-v2.0.1+27")["tag"])
+        XCTAssertNil(try marker("metadata-editor-ios-v2.0.1+27\n")["tag"])
+        XCTAssertNil(try marker("metadata-editor-ios-v2.0.1+27.apk")["tag"])
+        XCTAssertEqual(SupportNetwork.release(status: 404, bytes: Data())["state"] as? String, "missing")
+        XCTAssertEqual(SupportNetwork.update.absoluteString, "https://zlarp.com/apps/metadata-editor/update")
+    }
+
     func testEditedJPEGRemainsPrivateAndReviewableAfterCleanup() async throws {
         let store = workspace()
         let original = try await store.importFile(image)

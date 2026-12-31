@@ -382,8 +382,9 @@ void main() {
     controller.capabilities = null;
     await pumpSettings(tester);
     await tapKey(tester, 'engineDetails');
-    expect(find.text('ON IMPORT'), findsOneWidget);
-    expect(find.text('FILE-BACKED'), findsOneWidget);
+    expect(find.text('ON IMPORT'), findsNothing);
+    expect(find.text('FILE-BACKED'), findsNothing);
+    expect(find.text('Swift Media Engine'), findsOneWidget);
     expect(find.textContaining('· Not ready ·'), findsOneWidget);
     expect(find.byIcon(Icons.hourglass_empty), findsOneWidget);
     await tapKey(tester, 'retryStartupFromSettings');

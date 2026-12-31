@@ -32,6 +32,8 @@ When you select an image or video file using the system document picker (UIDocum
 B. Device & Photo Library Permissions
 • Files & Storage Access: Metadata Editor requests access to the individual files or folders you explicitly select through the standard iOS document picker.
 • Apple Photos Access: When you choose Photos import, the app requests iOS Photos read/write authorization on demand and supports both full and limited library access. The app reads the selected original resource to make a sandboxed working copy; it does not modify the source Photos asset. iCloud Photos may download a cloud-backed original when selected.
+• Save to Photos asks for permission to add a new asset only after you choose that destination. Apple Photos can sync additions via iCloud if enabled on the phone.
+• The map uses Apple Maps. Map tiles and place searches can require network requests to Apple. The device location is requested only if you choose to use it. You can also enter coordinates manually. Saved places and recent locations stay in the private workspace unless included in a copy, recipe or report you choose to export.
 • Camera & Microphone: Metadata Editor does not access your physical device camera or microphone.
 
 C. Saved Presets & Local Settings
@@ -54,7 +56,7 @@ B. Source File Immutability
 
 C. Data Deletion
 • Session Removal: Removing a local project deletes its private working and export staging copies. Provider originals, published Processed Media files, and copies exported elsewhere remain unchanged.
-• Cache Clearing: Settings provides a confirmation before removing local project history, private working copies, and private export staging files. Originals, published Processed Media files, and copies exported elsewhere remain unchanged.
+• Clear temporary data removes disposable previews and staging files. Project deletion and clearing history are separate actions. Check any unfinished exports before clearing projects.
 • Application Uninstall: Deleting the app removes its on-device sandbox. Keychain records may survive uninstall; use Settings > License to remove the saved key first. Previously exported media and system or provider backups are not managed by this app.
 
 4. Network Connections & External Links
@@ -62,6 +64,8 @@ A. License Connections
 • The app verifies your license with Zlarp at launch and periodically while in use, including after returning to the app when verification is due.
 • During a connection failure, local processing remains available only while a previously verified signed access token is still valid. Once it expires, reconnect to verify your license.
 • Cloud-backed imports, external websites, and user-operated browser uploads require their relevant network services.
+• Run diagnostics checks Zlarp’s public verification key over HTTPS. This check sends no license key. The optional support report includes device and app versions, access and permission states, check results and recent error codes. You can review it before copying, exporting or sharing. It excludes storage capacity, media, filenames, coordinates, paths and credentials.
+• Check for updates reads the latest public release marker from GitHub. If you enable update notifications, the same check runs at launch at most once daily. GitHub and Zlarp can see connection information such as the IP address. Update checks send no keys, media or per-install identifier.
 
 B. User-Initiated External Links
 • The application contains an explicit link to the showcase website (Visit Website -> https://zlarp.com).

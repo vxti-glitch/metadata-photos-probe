@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'app_brand.dart';
+import 'support/diagnostics.dart';
 import 'camera_profiles.dart';
 import 'camera/library.dart';
 import 'metadata_patch.dart';
@@ -24,6 +25,7 @@ import 'media_models.dart';
 part 'workspace/preset_actions.dart';
 part 'workspace/delivery_actions.dart';
 part 'workspace/activity_actions.dart';
+part 'support/support_actions.dart';
 
 enum EditorOperation {
   loading,
@@ -92,6 +94,12 @@ class EditorController extends ChangeNotifier {
   String? selectedBrand;
   String? selectedProfileId;
   String? selectedCameraId;
+  bool checkForUpdates = false;
+  DateTime? _lastUpdateCheck;
+  bool _checkingUpdate = false;
+  PublishedBuild? release;
+  String? _dismissedUpdate;
+  final List<String> recentFailures = [];
   String? lastErrorCode;
   String? lastErrorMessage;
   DateTime? lastErrorTime;
@@ -111,6 +119,7 @@ class EditorController extends ChangeNotifier {
     'lastErrorCode',
     'lastErrorMessage',
     'lastErrorTime',
+    'recentFailures',
   ];
 
   void _restorePersistedErrorHistory(Map<String, Object?> state) {
@@ -134,6 +143,11 @@ class EditorController extends ChangeNotifier {
       ..._editorState,
       if (_stateRestored) ...activity.toMap(),
       if (_stateRestored) 'automaticSave': automaticSave,
+      if (_stateRestored) 'checkForUpdates': checkForUpdates,
+      if (_stateRestored && _lastUpdateCheck != null)
+        'updateChecked': _lastUpdateCheck!.toUtc().toIso8601String(),
+      if (_stateRestored && _dismissedUpdate != null)
+        'dismissedUpdate': _dismissedUpdate,
       if (_stateRestored) 'cameras': cameras.toMap(),
       if (_stateRestored) 'places': places.toMap(),
       if (_stateRestored)
@@ -170,6 +184,11 @@ class EditorController extends ChangeNotifier {
       state['selectedCameraId'] = selectedCameraId;
     } else if (_stateRestored) {
       state.remove('selectedCameraId');
+    }
+    if (recentFailures.isEmpty) {
+      state.remove('recentFailures');
+    } else {
+      state['recentFailures'] = List.of(recentFailures);
     }
     if (lastErrorCode != null) {
       state['lastErrorCode'] = lastErrorCode;
@@ -367,6 +386,7 @@ class EditorController extends ChangeNotifier {
 
   void recordError(String message, {String? code}) {
     lastErrorCode = code ?? classifyErrorCode(message);
+    _noteFailure(lastErrorCode!);
     lastErrorMessage = message;
     lastErrorTime = DateTime.now();
     _scheduleErrorHistoryPersistence();
@@ -374,6 +394,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void clearLastError() {
+    recentFailures.clear();
     lastErrorCode = null;
     lastErrorMessage = null;
     lastErrorTime = null;
@@ -650,6 +671,9 @@ class EditorController extends ChangeNotifier {
           _emit();
           _flushDeferredErrorHistoryPersistence();
           _flushDeferredAppearancePersistence();
+          if (next == EditorOperation.loading && ready && checkForUpdates) {
+            unawaited(findUpdates(automatic: true));
+          }
         }
       }
     }
@@ -754,8 +778,25 @@ class EditorController extends ChangeNotifier {
     if (storedProfileId is String) selectedProfileId = storedProfileId;
     final storedCameraId = state['selectedCameraId'];
     if (storedCameraId is String) selectedCameraId = storedCameraId;
+    final recent = state['recentFailures'];
+    recentFailures.clear();
+    if (recent is List) {
+      recentFailures.addAll(
+        recent.whereType<String>().where(supportCodes.containsKey).take(5),
+      );
+    }
+    checkForUpdates = state['checkForUpdates'] == true;
+    _lastUpdateCheck = DateTime.tryParse(
+      state['updateChecked']?.toString() ?? '',
+    );
+    _dismissedUpdate = state['dismissedUpdate'] is String
+        ? state['dismissedUpdate'] as String
+        : null;
     final storedErrorCode = state['lastErrorCode'];
-    if (storedErrorCode is String) lastErrorCode = storedErrorCode;
+    if (storedErrorCode is String) {
+      lastErrorCode = storedErrorCode;
+      if (recentFailures.isEmpty) _noteFailure(storedErrorCode);
+    }
     final storedErrorMessage = state['lastErrorMessage'];
     if (storedErrorMessage is String) lastErrorMessage = storedErrorMessage;
     final storedErrorTime = state['lastErrorTime'];
@@ -1411,6 +1452,9 @@ class EditorController extends ChangeNotifier {
                 error = 'Local history could not be refreshed. Restart before exporting.';
               }
             }
+          }
+          if (item.stage == WorkStage.failed) {
+            _noteFailure(classifyErrorCode(item.message ?? ''));
           }
           queueCompleted++;
           await _persist();

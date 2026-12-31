@@ -48,6 +48,13 @@ class WorkspaceWire {
   Future<Map<String, Object?>> inspectTags({required String sessionId}) =>
       _request('inspectTags', {'sessionId': sessionId});
 
+  Future<Map<String, Object?>> runDiagnostics() =>
+      _request('runDiagnostics', {});
+
+  Future<Map<String, Object?>> checkUpdates() => _request('checkUpdates', {});
+
+  Future<Map<String, Object?>> openUpdate() => _request('openUpdate', {});
+
   Future<Map<String, Object?>> storageSnapshot() =>
       _request('storageSnapshot', {});
 

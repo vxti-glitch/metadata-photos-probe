@@ -65,7 +65,7 @@ final class NativeMediaBridge: NSObject {
         do {
             // Native enforcement is independent of the Flutter activation screen.
             // Keep cancellation/support and read-only capability discovery usable.
-            if !["capabilities", "cancel", "openSupportEmail", "getHostDevice"].contains(call.method),
+            if !["capabilities", "cancel", "openSupportEmail", "getHostDevice", WorkspaceWire.RunDiagnostics.method, WorkspaceWire.OpenUpdate.method].contains(call.method),
                !ZlarpLicenseService.shared.allowsAccess {
                 result(FlutterError(code: "license_required", message: "Activate your Zlarp license to continue.", details: nil))
                 return
@@ -104,6 +104,26 @@ final class NativeMediaBridge: NSObject {
                         try Task.checkCancellation()
                         try presentExport(urls: [url], token: token); task = nil
                     } catch { finish(token, value: Self.flutterError(error)) }
+                }
+            case WorkspaceWire.RunDiagnostics.method:
+                _ = try WorkspaceWire.RunDiagnostics(call.arguments)
+                try perform(result: result) {
+                    let result = await WorkspaceDiagnostics.run(store: self.store)
+                    try Task.checkCancellation()
+                    return WorkspaceWire.reply(result)
+                }
+            case WorkspaceWire.OpenUpdate.method:
+                _ = try WorkspaceWire.OpenUpdate(call.arguments)
+                guard !gate.busy else { throw NativeMediaError.busy }
+                UIApplication.shared.open(SupportNetwork.update, options: [:]) { opened in
+                    result(WorkspaceWire.reply(["opened": opened]))
+                }
+            case WorkspaceWire.CheckUpdates.method:
+                _ = try WorkspaceWire.CheckUpdates(call.arguments)
+                Task {
+                    // Checking a public release marker needs no access to the media queue.
+                    let status = await SupportNetwork.latest()
+                    result(WorkspaceWire.reply(status))
                 }
             case WorkspaceWire.StorageSnapshot.method:
                 _ = try WorkspaceWire.StorageSnapshot(call.arguments)

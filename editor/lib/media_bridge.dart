@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'app_brand.dart';
+import 'support/diagnostics.dart';
 import 'media_models.dart';
 import 'metadata_patch.dart';
 import 'workspace/job_executor.dart';
@@ -61,11 +62,22 @@ class NativeMediaBridge
         DeliveryService,
         NamedCopies,
         VersionStore,
+        SupportService,
         WorkspaceStorage {
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
   final MethodChannel _channel;
   late final _workspace = WorkspaceWire(_channel);
+
+  @override
+  Future<DiagnosticChecks> runDiagnostics() async =>
+      DiagnosticChecks.read(await _workspace.runDiagnostics());
+  @override
+  Future<PublishedBuild> checkUpdates() async =>
+      PublishedBuild.read(await _workspace.checkUpdates());
+  @override
+  Future<bool> openUpdate() async =>
+      (await _workspace.openUpdate())['opened'] == true;
 
   @override
   Future<List<SaveReceipt>> deliveryHistory() async =>
