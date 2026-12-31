@@ -142,6 +142,14 @@ def main():
     dart, swift = generate()
     if not opts.dart:
         parser.error("Set --dart to the pinned SDK binary")
+    # Flutter PATH on Windows can resolve to a shell shim. Run the pinned
+    # executable directly, keeping the formatter input out of a command shell.
+    tool = Path(opts.dart)
+    if sys.platform == "win32" and tool.suffix.lower() in {"", ".bat", ".cmd"}:
+        binary = tool.parent / "cache" / "dart-sdk" / "bin" / "dart.exe"
+        if not binary.is_file():
+            parser.error("Set --dart to the pinned dart.exe")
+        opts.dart = str(binary)
     dartfile = BASE/"lib/workspace/workspace_wire.dart"
     generated = subprocess.run([opts.dart, "format", "--output=show", "--summary=none",
                                 "--stdin-name=lib/workspace/workspace_wire.dart"],

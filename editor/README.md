@@ -1,35 +1,41 @@
-# Metadata Editor — Flutter + Swift
+# Metadata Editor 2.0 for iPhone
 
-Local metadata editing, then **Files → manual Safari/iCloud Photos upload → sync**. The accepted workflow uses the phone after installation. The original SwiftUI probe and earlier research remain preserved as diagnostic references.
+This branch is for qualification. The app edits a separate copy of each selected file. The original source remains in place. The minimum deployment target is iOS 17. A Zlarp license and periodic connectivity are required for the app.
 
-## Editor 0.4
+## First edit
 
-Import JPEG, HEIC, PNG, MP4 or MOV through the Home media picker. Selecting multiple files opens the batch editor automatically. The editor prepares randomized supported metadata and matches a recognized host phone to the researched catalog; camera selection stays available. Unknown phones are not assigned invented hardware fields. Open Manual editing for profile overrides, typed Keep/Set/Remove fields, randomization ranges, GPS, privacy removal, saved presets and validated recipe import/export.
+1. Select a photo or video from Photos or Files. Choose multiple files for a batch. Use Inspect for a read-only report. Photos originals and compatible edited renditions are distinct choices. A Live Photo can be inspected as a pair. Editing the pair is unsupported.
+2. Check the automatically prepared changes, phone, camera and location. Open Manual editing for individual fields, filename options, saved presets or removal. Unknown hardware values are never inferred from an unrelated phone. The catalog contains 44 profiles and 151 camera choices. The optional illustrations explain lens positions.
+3. Choose Review changes for a field-level comparison. One file opens with its values visible. Open individual batch rows to see differences or change a file. Common compatible values are shared by default. Each output gets its own reserved name. A retry uses the reviewed values.
+4. Create the copy. If a batch stops, reopen it from Home or history. Resume waiting files or retry only the affected rows. Check the destination before repeating an uncertain external save.
+5. Check the results. Save to Files, explicitly add a new asset to Photos, or hand a copy to another app. Optional instructions describe importing a file into iCloud Photos through Safari where supported. A Files receipt proves that destination only. Photos controls its own presentation and attribution.
 
-Review freezes one shared metadata plan for all selected files, shaped to each format's capabilities, with unique native-reserved IMG_#### filenames. Timestamp spacing is an optional manual override. Create separate copies, then export eligible results to Files or Share. Local projects retains saved copies and unfinished batch recovery. Original/provider media stay immutable.
+Settings includes appearance, defaults, history, storage, presets, license help, diagnostics and upgrade information. Review support information before sharing. Never include real licenses, signed URLs, signing keys or private media in issues, fixtures or build logs.
 
-Settings opens from the gear and retains the editor draft. Appearance supports System, Light and Dark across nested routes. Error Codes & Fixes is inside Settings. Contact support opens the default email handler with `vxti.dev@gmail.com` and subject `Metadata Editor Support`; it does not send mail. The Photos guide explains the manual Files → Safari/iCloud Photos → sync workflow without promising Photos attribution behavior.
+## Boundaries and source map
 
-Still-image fields cover the supplied script's camera, lens, software, exposure, dates/time zones and GPS operations plus descriptive fields. Movies expose supported QuickTime camera/lens/location/descriptive metadata and movie/track/media dates. Actual resolution, codec, frame rate, duration, HDR and audio are preserved rather than invented. The per-format native registry controls available fields. Camera names that are descriptive rather than captured EXIF literals are identified in optional Details.
+- [Flutter](lib/) owns navigation, review, the draft and recovery controls. [Workspace](lib/workspace/) separates generation and date rules, file selection, batches, inspection, receipts, presets and settings. [Tests](test/) use controlled fixtures and injected bridges.
+- [iOS](ios/Runner/) owns picker operations, file references, protected storage, Keychain and export. A versioned SQLite ledger coordinates jobs and save receipts. Migration keeps the prior workspace available for recovery. Inspect missing or damaged records individually before starting over.
+- [ProbeCore](../Sources/ProbeCore/) contains the shared native media engine. The native registry controls editable fields for JPEG, HEIC, PNG, MOV and MP4. Supported inputs depend on their contents. Unknown structures can limit writes or prevent an output. Preview images are for display only.
+- Source dimensions, codec, frame rate, audio, HDR and orientation come from the media. A metadata change never upgrades them. Requested edits and media integrity are checked separately. A known mismatch prevents delivery. Limited evidence requires review. A failed requested removal blocks the copy. Extra proprietary information can remain outside the supported fields.
+- [Bridge generator](../scripts/generate-editor-wire.py) keeps the Dart and Swift workspace contract in sync. [Native tests](ios/RunnerTests/) cover ledger, provider, persistence and license behavior with isolated fixtures. The [Swift package tests](../Tests/ProbeCoreTests/) exercise the media engine. Older probe and 0.x material is historical.
 
-PNG stays PNG, preserving transparency and compressed pixels. There is no recompression or automatic format conversion. Known integrity failures block export; disclosed incomplete verification still requires acknowledgment. Selective removal fails safely when competing metadata or unqualified structures prevent proving that a field was removed. Proprietary MakerNotes are not advertised as universally editable or fully anonymized.
+## Development checks
 
-The main flow is Select media → Prepared changes/manual edits → Review → Create copies → Export. Technical reports and exact comparison of a downloaded iCloud Unmodified Original are in optional Details. Preview images are display derivatives and never processing outputs. Photos imports original resources and refuses Live Photos; current Photos adjustments are not silently flattened.
+Use the pinned Flutter 3.47.6 checkout with Dart 3.13.5. Run from this directory. Add `--offline` to `pub get` for a prepared local cache.
 
-Files export does not confirm an iCloud upload. The app opens the public iCloud Photos page and captures no Apple credentials. Direct native Photos source-label suppression is not claimed. Photos indexing/display, no-label behavior, signed installation and post-upload preservation require the physical iPhone.
+```sh
+flutter --suppress-analytics pub get --enforce-lockfile
+dart format --output=none --set-exit-if-changed lib test
+flutter --suppress-analytics analyze --fatal-infos --no-pub
+flutter --suppress-analytics test --no-pub
+python ../scripts/generate-editor-wire.py --check
+```
 
-## Architecture
+From the repository root, run `python scripts/editor-package-tests.py` and `python scripts/test-build-scripts.py`. On an authorized Mac, follow [the editor workflow](../.github/workflows/ios-editor.yml) and [build script](../scripts/build-editor-macos.sh) with Xcode 26.2 build 17C52 and its iOS 26.2 SDK. The workflow records the exact source revision, dependency hashes, XCTest evidence, simulator launch, arm64 archive and unsigned package checksums.
 
-Flutter owns form/preset/profile/queue presentation. Swift owns media files, public pickers, the bounded atomic journal, validated writes, independent readback/integrity and export gates. Canonical processing stays in repository-root Sources/ProbeCore through a local Swift package; no copied media engine or media bytes through the channel. See docs/BRIDGE-CONTRACT.md and docs/CONFIRMED-FULL-SCOPE.md.
+## Release gates
 
-The catalog has 42 models and 146 camera choices. It is extensible, not every historical phone. Each profile records manufacturer sources; unknown physical focal lengths/software are omitted and stale camera-specific values cleared when switching devices. See docs/CAMERA-PROFILES.md.
+`Metadata-Editor-UNSIGNED-NOT-INSTALLABLE.ipa` is input to a separate authorized signing process. Preserve the installed app and back up data before considering an upgrade. Check the effective bundle ID, signing team and Keychain access group against the prior installation. The source identifier is `com.vxtiglitch.metadataeditor`. A change to the installed identity can break access to saved data.
 
-## Windows / GitHub IPA builder
-
-Pinned Flutter 3.47.6 / Dart 3.13.5 permits analysis and Flutter tests on Windows. The GitHub macOS workflow runs Swift tests, Flutter checks, hosted native XCTest, simulator launch and a real ARM64 device archive, then packages the unsigned IPA with source revision, catalog hash and artifact checksums. The old native probe workflow is preserved.
-
-Metadata-Editor-UNSIGNED-NOT-INSTALLABLE.ipa needs valid signing through the user's authorized channel. A package and simulator launch do not prove signed installation. Bundle ID com.vxtiglitch.metadataeditor remains separate from the probe.
-
-The neutral product name remains Metadata Editor / Photo & Video Metadata; independent branding is documented under branding/. Zlarp integration, accounts, Live Photo conversion and visual video editing are outside this release. Media, GPS, signing inputs and private reports stay out of source and CI.
-
-See docs/DEVICE-TESTS.md for the new device checklist. docs/VALIDATION.md records historical 0.3 evidence; new 0.4 evidence is recorded separately after verification.
+Use a physical iPhone to validate launch, activation, migration, multi-file recovery, large imports, every intended export route and the actual Photos displays. Reinspect exported copies independently. Keep signed installation, physical acceptance and approval to distribute as separate decisions.

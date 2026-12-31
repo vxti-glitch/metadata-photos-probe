@@ -195,6 +195,13 @@ extension _CommitDraft on _MetadataFormState {
     }
   }
 
+  void _openReview() {
+    _acknowledgeBatchExport = false;
+    if (!widget.batch) _expandedReviews.add(widget.session.id);
+    _stage = _FormStage.review;
+    formError = null;
+  }
+
   Future<void> _reviewChanges() async {
     if (_updatingReview ||
         _stage != _FormStage.edit ||
@@ -208,11 +215,7 @@ extension _CommitDraft on _MetadataFormState {
       final pendingSignature = _draftSignature();
       if (_reviewedPatches != null &&
           _reviewedDraftSignature == _draftSignature()) {
-        _updateDraft(() {
-          _acknowledgeBatchExport = false;
-          _stage = _FormStage.review;
-          formError = null;
-        });
+        _updateDraft(_openReview);
         return;
       }
       final patches = await _resolvePatches();
@@ -257,9 +260,7 @@ extension _CommitDraft on _MetadataFormState {
         _reviewedNames = Map.unmodifiable(names);
         _reviewedPatches = Map.unmodifiable(patches);
         _reviewedDraftSignature = _draftSignature();
-        _acknowledgeBatchExport = false;
-        _stage = _FormStage.review;
-        formError = null;
+        _openReview();
       });
     } on FormatException catch (e) {
       widget.controller.recordError(e.message);

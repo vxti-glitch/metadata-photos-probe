@@ -21,6 +21,12 @@ class SelectionCard extends StatelessWidget {
     final first = sources.first;
     final multiple = sources.length > 1;
     final count = sources.length;
+    final view = View.of(context);
+    final usableHeight =
+        (view.physicalSize.height -
+            view.viewPadding.top -
+            view.viewPadding.bottom) /
+        view.devicePixelRatio;
     final compact =
         MediaQuery.textScalerOf(context).scale(15) > 19 ||
         MediaQuery.sizeOf(context).width < 350;
@@ -77,7 +83,13 @@ class SelectionCard extends StatelessWidget {
               ),
             ),
             ConstrainedBox(
-              constraints: BoxConstraints(minHeight: multiple ? 156 : 200),
+              // Leave room for the collapsed manual controls above the toolbar.
+              // Let the preview grow naturally for larger text and long names.
+              constraints: BoxConstraints(
+                minHeight: multiple
+                    ? 156
+                    : (usableHeight - 602).clamp(128.0, 200.0),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,

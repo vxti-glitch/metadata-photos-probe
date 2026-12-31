@@ -60,8 +60,18 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('primaryreviewAction')), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('reviewFile-$sourceId')));
-      await tester.tap(find.byKey(const Key('reviewFile-$sourceId')));
+      final file = find.byKey(const Key('reviewFile-$sourceId'));
+      expect(tester.widget<ExpansionTile>(file).initiallyExpanded, isTrue);
+      expect(find.textContaining('Original Make'), findsWidgets);
+      final title = find.descendant(
+        of: file,
+        matching: find.text(controller.sessions.single.displayName),
+      );
+      await tester.ensureVisible(title);
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Original Make'), findsNothing);
+      await tester.tap(title);
       await tester.pumpAndSettle();
       expect(find.textContaining('Original Make'), findsWidgets);
       expect(find.textContaining('Changed Make'), findsWidgets);
@@ -131,9 +141,7 @@ void main() {
     await tester.tap(find.byKey(const Key('primaryeditAction')));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.byKey(const Key('reviewFile-$sourceId')));
-    await tester.tap(find.byKey(const Key('reviewFile-$sourceId')));
-    await tester.pumpAndSettle();
+    expect(find.text('Captured date'), findsOneWidget);
     String captureDate() {
       final dateTile = find.ancestor(
         of: find.text('Captured date'),
@@ -147,12 +155,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('primaryeditAction')));
     await tester.pumpAndSettle();
-    final reviewFile = find.byKey(const Key('reviewFile-$sourceId'));
-    if (find.text('Captured date').evaluate().isEmpty) {
-      await tester.ensureVisible(reviewFile);
-      await tester.tap(reviewFile);
-      await tester.pumpAndSettle();
-    }
+    expect(find.text('Captured date'), findsOneWidget);
     expect(captureDate(), firstReviewDate);
   });
 
