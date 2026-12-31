@@ -4,9 +4,9 @@ import XCTest
 
 @MainActor
 enum CoastFixtures {
-    private static func ink(_ rgb: Int, _ opacity: CGFloat = 1) -> CGColor {
-        UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-                blue: CGFloat(rgb & 255) / 255, alpha: opacity).cgColor
+    private nonisolated static func ink(_ rgb: Int, _ opacity: CGFloat = 1) -> CGColor {
+        CGColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: opacity)
     }
 
     // Distinct layered scenes exercise gradients, color profiles and hard edges
