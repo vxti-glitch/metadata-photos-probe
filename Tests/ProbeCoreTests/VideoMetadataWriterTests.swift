@@ -198,6 +198,49 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertTrue(try boxes(body).contains { body.subdata(in: $0.range) == other })
     }
 
+    func testMovieCreditsAndNotesStayDistinctAcrossSetAndRemove() async throws {
+        for kind in [MediaKind.mov, .mp4] {
+            let source = directory.appendingPathComponent("credit-\(kind.rawValue).\(kind.rawValue)")
+            let first = directory.appendingPathComponent("all-\(kind.rawValue).\(kind.rawValue)")
+            let second = directory.appendingPathComponent("two-\(kind.rawValue).\(kind.rawValue)")
+            try await makeNativeMOV(source, includeMetadata: false, kind: kind, includeAudio: true)
+            let patch = MetadataPatch(values: [
+                "author": .string("Élodie"), "artist": .string("Actor"),
+                "description": .string("Winter"), "comments": .string("夜景")
+            ])
+            let initial = try await MetadataEngine.processMetadataPatch(source: source, output: first, patch: patch)
+            try patch.validateReadback(initial.outputInspection)
+            XCTAssertTrue(initial.integrity.checks.allSatisfy { $0.status != .failed })
+            let remove = MetadataPatch(removals: ["artist", "description"])
+            let result = try await MetadataEngine.processMetadataPatch(source: first, output: second, patch: remove)
+            try remove.validateReadback(result.outputInspection)
+            XCTAssertEqual(result.outputInspection.metadata["author"], "Élodie")
+            XCTAssertEqual(result.outputInspection.metadata["comments"], "夜景")
+            try VideoMetadataWriter.verifyRemovals(second, patch: remove)
+        }
+    }
+
+    func testLegacyCommentAndAuthorAreNotDeletedWithOtherCredits() async throws {
+        let source = directory.appendingPathComponent("legacy-credits.mov")
+        let one = directory.appendingPathComponent("legacy-selected.mov")
+        let two = directory.appendingPathComponent("legacy-final.mov")
+        func credit(_ atom: UInt32, _ value: String) -> Data {
+            let bytes = Data(value.utf8)
+            return word(UInt32(8 + bytes.count)) + word(atom) + bytes
+        }
+        let keep = credit(0xa9636d74, "a comment") + credit(0xa9617574, "an author") + box("auth", Data("author".utf8))
+        let drop = credit(0xa9646573, "description") + credit(0xa9415254, "artist")
+        try structuralMovie(userData: keep + drop).write(to: source)
+        let other = MetadataPatch(removals:["artist","description"])
+        _ = try await VideoMetadataWriter.write(source: source, output: one, patch: other)
+        try VideoMetadataWriter.verifyRemovals(one, patch: other)
+        XCTAssertEqual(try movieUserData(Data(contentsOf: one)), keep)
+        let erase = MetadataPatch(removals:["comments","author"])
+        XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(one, patch: erase))
+        _ = try await VideoMetadataWriter.write(source: one, output: two, patch: erase)
+        try VideoMetadataWriter.verifyRemovals(two, patch: erase)
+    }
+
     func testSelectedMovieCopyrightAndDescriptionDoNotTriggerRetainedMetadataFailure() async throws {
         for kind in [MediaKind.mov, .mp4] {
             let source = directory.appendingPathComponent("text-source.\(kind.rawValue)")

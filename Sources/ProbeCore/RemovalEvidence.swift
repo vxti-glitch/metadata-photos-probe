@@ -19,8 +19,8 @@ struct RemovalEvidence {
     private static let legacy: [String: String] = [
         "©mak": "make", "©mod": "model", "©swr": "software", "©nam": "title", "titl": "title",
         "©cpy": "copyright", "©cpr": "copyright", "cprt": "copyright",
-        "©ART": "artist", "perf": "artist", "auth": "artist",
-        "©des": "description", "©cmt": "description", "dscp": "description",
+        "©ART": "artist", "perf": "artist", "auth": "author", "©aut": "author",
+        "©des": "description", "©cmt": "comments", "dscp": "description",
         "desc": "description", "ldes": "description", "©day": "dateTimeOriginal",
         "kywd": "keywords", "keyw": "keywords"
     ]

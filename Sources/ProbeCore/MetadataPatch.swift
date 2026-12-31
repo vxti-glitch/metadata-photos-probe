@@ -24,8 +24,8 @@ public struct MetadataPatch: Codable, Sendable, Equatable {
     public var removals: [String]
     public init(values: [String: MetadataValue] = [:], removals: [String] = []) { self.values = values; self.removals = removals }
     public var targetedKeys: Set<String> { Set(values.keys).union(removals) }
-    public static let stringKeys = Set(["make", "model", "lensMake", "lensModel", "hostComputer", "software", "dateTimeOriginal", "createDate", "modifyDate", "offsetTime", "offsetTimeOriginal", "offsetTimeDigitized", "title", "description", "artist", "copyright", "keywords", "movieCreateDate", "movieModifyDate", "trackCreateDate", "trackModifyDate", "mediaCreateDate", "mediaModifyDate"])
-    public static let numericRanges: [String: ClosedRange<Double>] = ["iso": 1...65535, "exposureTime": 0.000000001...86400, "fNumber": 0.01...256, "exposureCompensation": -128...128, "focalLength": 0.01...65535, "focalLength35mm": 1...65535, "meteringMode": 0...255, "flash": 0...127, "latitude": -90...90, "longitude": -180...180, "altitude": -100000...100000, "imageDirection": 0...359.999999]
+    public static let stringKeys = Set(["make", "model", "lensMake", "lensModel", "hostComputer", "software", "dateTimeOriginal", "createDate", "modifyDate", "offsetTime", "offsetTimeOriginal", "offsetTimeDigitized", "title", "description", "comments", "author", "artist", "copyright", "keywords", "movieCreateDate", "movieModifyDate", "trackCreateDate", "trackModifyDate", "mediaCreateDate", "mediaModifyDate"])
+    public static let numericRanges: [String: ClosedRange<Double>] = ["iso": 1...65535, "exposureTime": 0.000000001...86400, "fNumber": 0.01...256, "exposureCompensation": -128...128, "focalLength": 0.01...65535, "focalLength35mm": 1...65535, "meteringMode": 0...255, "flash": 0...127, "whiteBalance": 0...1, "rating": 1...5, "latitude": -90...90, "longitude": -180...180, "altitude": -100000...100000, "imageDirection": 0...359.999999]
     public static let allKeys = stringKeys.union(numericRanges.keys)
     public static func supportedKeys(for kind: MediaKind) -> [String] {
         (kind.isImage ? Set(ExifMetadataEditor.fields.keys) : VideoMetadataFields.supported).sorted()
@@ -35,39 +35,19 @@ public struct MetadataPatch: Codable, Sendable, Equatable {
               Set(values.keys).isDisjoint(with: removals), targetedKeys.isSubset(of: Self.allKeys) else { throw ProbeError.invalidPatch }
         for (key, value) in values {
             if Self.stringKeys.contains(key) {
-                guard case .string(let text) = value, !text.isEmpty, text.utf8.count <= 1024,
+                guard case .string(let text) = value, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 1024,
                       !text.unicodeScalars.contains(where: { !"\r\n\t".unicodeScalars.contains($0) && CharacterSet.controlCharacters.contains($0) }) else { throw ProbeError.invalidPatch }
                 if key.hasPrefix("offsetTime") { guard text.range(of: "^[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00)$", options: .regularExpression) != nil else { throw ProbeError.invalidPatch } }
                 if key.lowercased().contains("date") { _ = try Self.date(text) }
             } else {
                 guard let n = value.number, n.isFinite, Self.numericRanges[key]?.contains(n) == true else { throw ProbeError.invalidPatch }
-                if ["iso", "flash", "meteringMode", "focalLength35mm"].contains(key), n.rounded() != n { throw ProbeError.invalidPatch }
+                if ["iso", "flash", "rating", "whiteBalance", "meteringMode", "focalLength35mm"].contains(key), n.rounded() != n { throw ProbeError.invalidPatch }
             }
         }
     }
-    public static func sanitizeText(_ text: String) -> String {
-        guard !text.utf8.allSatisfy({ $0 < 128 }) else { return text }
-        return text
-            .replacingOccurrences(of: "\u{00A9}", with: "(c)")
-            .replacingOccurrences(of: "\u{00AE}", with: "(r)")
-            .replacingOccurrences(of: "\u{2122}", with: "(tm)")
-            .replacingOccurrences(of: "\u{2022}", with: "*")
-            .replacingOccurrences(of: "\u{2026}", with: "...")
-            .replacingOccurrences(of: "\u{2018}", with: "'")
-            .replacingOccurrences(of: "\u{2019}", with: "'")
-            .replacingOccurrences(of: "\u{201A}", with: "'")
-            .replacingOccurrences(of: "\u{201B}", with: "'")
-            .replacingOccurrences(of: "\u{201C}", with: "\"")
-            .replacingOccurrences(of: "\u{201D}", with: "\"")
-            .replacingOccurrences(of: "\u{201E}", with: "\"")
-            .replacingOccurrences(of: "\u{201F}", with: "\"")
-            .replacingOccurrences(of: "\u{2013}", with: "-")
-            .replacingOccurrences(of: "\u{2014}", with: "-")
-            .replacingOccurrences(of: "\u{2015}", with: "-")
-            .replacingOccurrences(of: "\u{00A0}", with: " ")
-            .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
-    }
+
     public static func date(_ text: String) throws -> Date {
+        guard !text.hasPrefix("0000") else { throw ProbeError.invalidPatch }
         let iso = ISO8601DateFormatter()
         if let date = iso.date(from: text) { try validateISOWallTime(text); return date }
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -96,8 +76,7 @@ public struct MetadataPatch: Codable, Sendable, Equatable {
                 guard abs((try Self.date(actual)).timeIntervalSince(try Self.date(value.text))) < 1 else { throw ProbeError.readbackFailed("\(key) date differs") }
             } else {
                 let trimmed = actual.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
-                let sanitized = Self.sanitizeText(value.text)
-                guard actual == value.text || actual == sanitized || trimmed == value.text || trimmed == sanitized else {
+                guard actual == value.text || trimmed == value.text else {
                     throw ProbeError.readbackFailed("\(key) differs from requested value")
                 }
             }

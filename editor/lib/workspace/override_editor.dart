@@ -10,6 +10,7 @@ import '../media_preview.dart';
 import '../metadata_dates.dart';
 import '../metadata_patch.dart';
 import 'generation.dart';
+import 'field_input.dart';
 import 'inspection.dart';
 import 'review.dart';
 
@@ -164,7 +165,9 @@ class _OverrideEditorState extends State<OverrideEditor> {
       final keep = modes.keys.where((k) => modes[k] == 'keep').toSet();
       final finalPatch = overridePatch(widget.shared, overrides, keep: keep);
       if (finalPatch.values.isNotEmpty || finalPatch.removals.isNotEmpty) {
-        final message = finalPatch.validate();
+        final message = finalPatch.validate(
+          image: widget.source.inspection.kind.isImage,
+        );
         if (message != null) throw FormatException(message);
       }
       Navigator.pop(context, FileOverride(overrides, keep, presetId: presetId));
@@ -224,15 +227,12 @@ class _OverrideEditorState extends State<OverrideEditor> {
             },
           ),
           if (modes[k] == 'set')
-            TextField(
-              key: Key('exceptionValue-$k'),
-              controller: text[k],
-              autocorrect: false,
-              decoration: InputDecoration(
-                labelText: f.label,
-                helperMaxLines: 3,
-                helperText: Inspection.explanations[k],
-              ),
+            FieldInput(
+              field: f,
+              controlKey: Key('exceptionValue-$k'),
+              controller: text[k]!,
+              image: widget.source.inspection.kind.isImage,
+              onChanged: () => setState(() => error = null),
             ),
         ],
       ),

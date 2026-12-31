@@ -11,6 +11,9 @@ enum ExifMetadataEditor {
         "modifyDate": Field(directory: 0, tag: 0x0132, type: 2), "description": Field(directory: 0, tag: 0x010e, type: 2),
         "artist": Field(directory: 0, tag: 0x013b, type: 2), "copyright": Field(directory: 0, tag: 0x8298, type: 2),
         "title": Field(directory: 0, tag: 0x9c9b, type: 1), "keywords": Field(directory: 0, tag: 0x9c9e, type: 1),
+        "comments": Field(directory: 0, tag: 0x9c9c, type: 1), "author": Field(directory: 0, tag: 0x9c9d, type: 1),
+        "rating": Field(directory: 0, tag: 0x4746, type: 3),
+        "whiteBalance": Field(directory: 0x8769, tag: 0xa403, type: 3),
         "lensMake": Field(directory: 0x8769, tag: 0xa433, type: 2), "lensModel": Field(directory: 0x8769, tag: 0xa434, type: 2),
         "iso": Field(directory: 0x8769, tag: 0x8827, type: 3), "exposureTime": Field(directory: 0x8769, tag: 0x829a, type: 5),
         "fNumber": Field(directory: 0x8769, tag: 0x829d, type: 5), "exposureCompensation": Field(directory: 0x8769, tag: 0x9204, type: 10),
@@ -153,12 +156,11 @@ enum ExifMetadataEditor {
             if let ref { try erase(ref, f.directory) }
             guard let value = patch.values[key] else { continue }
             var payload: Data
-            if ["title", "keywords"].contains(key) { payload = value.text.data(using: .utf16LittleEndian)! + Data([0, 0]) }
+            if ["title", "keywords", "comments", "author"].contains(key) { payload = Data(value.text.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8($0 >> 8)] }) + Data([0, 0]) }
             else if f.type == 2 {
                 let text = key.lowercased().contains("date") ? try MetadataPatch.exifDate(value.text) : value.text
-                let sanitized = MetadataPatch.sanitizeText(text)
-                guard sanitized.utf8.allSatisfy({ $0 < 128 }) else { throw ProbeError.unsupported("EXIF ASCII field \(key) cannot store non-ASCII text") }
-                payload = Data(sanitized.utf8) + Data([0])
+                guard text.utf8.allSatisfy({ $0 < 128 }) else { throw ProbeError.unsupported("EXIF ASCII field \(key) cannot store non-ASCII text") }
+                payload = Data(text.utf8) + Data([0])
             } else if f.type == 3 { payload = number(UInt32(value.number!), width: 2, little: t.little) }
             else if ["latitude", "longitude"].contains(key) {
                 let n = abs(value.number!), degrees = floor(n), minuteValue = (n - degrees) * 60, minutes = floor(minuteValue)
@@ -196,7 +198,7 @@ enum ExifMetadataEditor {
             guard let offset = try t.directoryFor(field.directory), let entry = try t.directory(offset).entries.first(where: { $0.tag == field.tag }) else { continue }
             let payload = t.bytes.subdata(in: entry.payloadRange)
             if field.type == 2 { result[key] = String(data: payload.prefix(while: { $0 != 0 }), encoding: .utf8) }
-            else if ["title", "keywords"].contains(key) { result[key] = String(data: payload, encoding: .utf16LittleEndian)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0")) }
+            else if ["title", "keywords", "comments", "author"].contains(key) { result[key] = String(data: payload, encoding: .utf16LittleEndian)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0")) }
             else if entry.type == 3, entry.count >= 1 { result[key] = String(try t.n(entry.payloadRange.lowerBound, 2)) }
             else if entry.type == 5 || entry.type == 10 {
                 func r(_ index: Int) throws -> Double {

@@ -29,7 +29,8 @@ final class RetainedMetadataDiagnosticsTests: XCTestCase {
 
     func testSelectedCopyrightAndDescriptionExcludeEmittedAndOlderUserDataAliases() {
         for (field, suffixes) in [("copyright", ["©cpr", "%A9cpr", "©cpy", "%A9cpy"]),
-                                  ("description", ["©des", "%A9des", "©cmt", "%A9cmt"])] {
+                                  ("description", ["©des", "%A9des"]), ("comments", ["©cmt", "%A9cmt"]),
+                                  ("author", ["©aut", "%A9aut"]), ("artist", ["©ART", "%A9ART"])] {
             let aliases = Set(["", "udta/", "quickTimeUserData/"].flatMap { prefix in suffixes.map { prefix + $0 } })
             let exclusions = MediaIntegrity.retainedMetadataLegacyAliases(for: [field])
             XCTAssertTrue(aliases.isSubset(of: exclusions), "Selected \(field) must exclude each equivalent user-data spelling")
@@ -42,7 +43,8 @@ final class RetainedMetadataDiagnosticsTests: XCTestCase {
     func testUnselectedCopyrightAndDescriptionAliasesStillFailWithSafeLogicalNames() {
         let exclusions = MediaIntegrity.retainedMetadataLegacyAliases(for: ["make", "model"])
         for (field, suffixes) in [("copyright", ["©cpr", "%A9cpr", "©cpy", "%A9cpy"]),
-                                  ("description", ["©des", "%A9des", "©cmt", "%A9cmt"])] {
+                                  ("description", ["©des", "%A9des"]), ("comments", ["©cmt", "%A9cmt"]),
+                                  ("author", ["©aut", "%A9aut"]), ("artist", ["©ART", "%A9ART"])] {
             for prefix in ["", "udta/", "quickTimeUserData/"] {
                 for suffix in suffixes {
                     let alias = prefix + suffix

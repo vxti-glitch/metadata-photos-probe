@@ -9,6 +9,7 @@ import 'components/controls.dart';
 import 'workspace/selection_card.dart';
 import 'workspace/documents.dart';
 import 'workspace/save_screen.dart';
+import 'workspace/field_input.dart';
 import 'workspace/delivery.dart';
 import 'workspace/filenames.dart';
 import 'workspace/naming_screen.dart';
@@ -42,6 +43,7 @@ import 'app_theme.dart';
 import 'media_preview.dart';
 
 part 'workspace/draft_history.dart';
+part 'workspace/manual_fields.dart';
 part 'workspace/preset_draft.dart';
 part 'workspace/review_stage.dart';
 
@@ -1190,9 +1192,12 @@ class _MetadataFormState extends State<MetadataForm>
         }
       }
     }
-    for (final item in staggered.values) {
-      if (item.values.isEmpty && item.removals.isEmpty) continue;
-      final invalid = item.validate();
+    for (final source in sources) {
+      final item = staggered[source.id];
+      if (item == null || (item.values.isEmpty && item.removals.isEmpty)) {
+        continue;
+      }
+      final invalid = item.validate(image: source.inspection.kind.isImage);
       if (invalid != null) throw FormatException(invalid);
     }
     return staggered;
@@ -3726,124 +3731,6 @@ class _MetadataFormState extends State<MetadataForm>
       ],
     );
   }
-
-  Widget _metadataGroup(String group) => ExpansionTile(
-    initiallyExpanded: group == 'Camera',
-    title: Text(group),
-    children: [
-      if (!widget.fillAvailableSpace &&
-          (group == 'Dates' || group == 'Video dates'))
-        _automaticDates(),
-      if (!widget.fillAvailableSpace && group == 'Location')
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: OutlinedButton.icon(
-            key: const Key('pickLocationMap'),
-            onPressed: widget.controller.busy ? null : _selectLocationOnMap,
-            icon: const Icon(Icons.map_outlined, size: 18),
-            label: const Text('Select Location on Map'),
-          ),
-        ),
-      for (final field in metadataFields.where(
-        (f) => f.group == group && supported.contains(f.key),
-      ))
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(child: Text(field.label)),
-                  IconButton(
-                    key: Key('restore-${field.key}'),
-                    tooltip: 'Restore original ${field.label}',
-                    onPressed: widget.controller.busy
-                        ? null
-                        : () => _restoreOriginal(field.key),
-                    icon: const Icon(
-                      CupertinoIcons.arrow_counterclockwise,
-                      size: 18,
-                    ),
-                  ),
-                  DropdownButton<String>(
-                    key: Key('${field.key}Mode'),
-                    value: modes[field.key],
-                    items: [
-                      const DropdownMenuItem(
-                        value: 'keep',
-                        child: Text('Keep'),
-                      ),
-                      const DropdownMenuItem(value: 'set', child: Text('Set')),
-                      DropdownMenuItem(
-                        value: 'remove',
-                        enabled: !_hasCompetingMetadata,
-                        child: Text(
-                          _hasCompetingMetadata
-                              ? 'Remove (XMP restricted)'
-                              : 'Remove',
-                        ),
-                      ),
-                    ],
-                    onChanged: widget.controller.busy
-                        ? null
-                        : (mode) => setState(() {
-                            if (_dateFieldKeys.contains(field.key)) {
-                              _quickDateSelected = false;
-                            }
-                            if (linkedDateFields.contains(field.key)) {
-                              _relativeShift = null;
-                            }
-                            modes[field.key] = mode!;
-                            explicitOverrides.add(field.key);
-                          }),
-                  ),
-                ],
-              ),
-              if (modes[field.key] == 'set') ...[
-                const SizedBox(height: 6),
-                Semantics(
-                  label: field.label,
-                  child: TextField(
-                    key: Key(field.key == 'lensModel' ? 'lens' : field.key),
-                    controller: inputs[field.key],
-                    onChanged: (_) {
-                      if (_dateFieldKeys.contains(field.key)) {
-                        _quickDateSelected = false;
-                      }
-                      if (linkedDateFields.contains(field.key)) {
-                        _relativeShift = null;
-                      }
-                      setState(() => explicitOverrides.add(field.key));
-                    },
-                    enabled: !widget.controller.busy,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      hintText:
-                          field.group == 'Dates' &&
-                              !field.key.startsWith('offset')
-                          ? (widget.session.inspection.kind.isImage
-                                ? 'YYYY:MM:DD HH:mm:ss'
-                                : 'YYYY-MM-DDTHH:mm:ssZ')
-                          : null,
-                    ),
-                    keyboardType: field.numeric
-                        ? const TextInputType.numberWithOptions(
-                            signed: true,
-                            decimal: true,
-                          )
-                        : TextInputType.text,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-    ],
-  );
 
   Future<void> _loadPreset(
     SavedPreset preset, {

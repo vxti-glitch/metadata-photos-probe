@@ -10,6 +10,59 @@ class MetadataField {
   });
   final String key, label, group;
   final bool numeric, video;
+  static const options = {
+    'whiteBalance': {0: 'Automatic', 1: 'Manual'},
+    'rating': {
+      1: '1 star',
+      2: '2 stars',
+      3: '3 stars',
+      4: '4 stars',
+      5: '5 stars',
+    },
+    'meteringMode': {
+      0: 'Unknown',
+      1: 'Average',
+      2: 'Center-weighted',
+      3: 'Spot',
+      4: 'Multi-spot',
+      5: 'Pattern',
+      6: 'Partial',
+      255: 'Other',
+    },
+    'flash': {
+      0: 'Did not fire',
+      1: 'Fired',
+      9: 'On, fired',
+      16: 'Off',
+      24: 'Auto, did not fire',
+      25: 'Auto, fired',
+      32: 'No flash function',
+      65: 'Fired with red-eye reduction',
+    },
+  };
+  static String readable(String key, String raw) {
+    final label = options[key]?[num.tryParse(raw)];
+    return label == null ? raw : '$label ($raw)';
+  }
+
+  bool get asciiInPhotos => const {
+    'make',
+    'model',
+    'software',
+    'hostComputer',
+    'artist',
+    'copyright',
+    'description',
+    'lensMake',
+    'lensModel',
+  }.contains(key);
+
+  String? encodingIssue(String text, {required bool image}) {
+    if (image && asciiInPhotos && text.codeUnits.any((n) => n > 127)) {
+      return '$label in photos uses ASCII. Use basic letters, numbers and punctuation or keep the original.';
+    }
+    return null;
+  }
 }
 
 const metadataFields = <MetadataField>[
@@ -20,12 +73,7 @@ const metadataFields = <MetadataField>[
   MetadataField('hostComputer', 'Host computer', 'Camera'),
   MetadataField('software', 'Software', 'Camera'),
   MetadataField('iso', 'ISO', 'Exposure', numeric: true),
-  MetadataField(
-    'exposureTime',
-    'Shutter seconds (or 1/120)',
-    'Exposure',
-    numeric: true,
-  ),
+  MetadataField('exposureTime', 'Shutter speed (s)', 'Exposure', numeric: true),
   MetadataField('fNumber', 'Aperture', 'Exposure', numeric: true),
   MetadataField(
     'exposureCompensation',
@@ -40,13 +88,9 @@ const metadataFields = <MetadataField>[
     'Exposure',
     numeric: true,
   ),
-  MetadataField(
-    'meteringMode',
-    'Metering mode (EXIF number)',
-    'Exposure',
-    numeric: true,
-  ),
-  MetadataField('flash', 'Flash (EXIF bitmask)', 'Exposure', numeric: true),
+  MetadataField('meteringMode', 'Metering mode', 'Exposure', numeric: true),
+  MetadataField('whiteBalance', 'White balance', 'Exposure', numeric: true),
+  MetadataField('flash', 'Flash', 'Exposure', numeric: true),
   MetadataField('dateTimeOriginal', 'Captured date', 'Dates'),
   MetadataField('createDate', 'Created date', 'Dates'),
   MetadataField('modifyDate', 'Modified date', 'Dates'),
@@ -100,6 +144,9 @@ const metadataFields = <MetadataField>[
   ),
   MetadataField('title', 'Title', 'Description'),
   MetadataField('description', 'Description', 'Description'),
+  MetadataField('author', 'Author', 'Description'),
+  MetadataField('comments', 'Comments', 'Description'),
+  MetadataField('rating', 'Rating', 'Description', numeric: true),
   MetadataField('artist', 'Artist', 'Description'),
   MetadataField('copyright', 'Copyright', 'Description'),
   MetadataField('keywords', 'Keywords', 'Description'),
@@ -132,7 +179,8 @@ class MetadataPatch {
       values[entry.key as String] = entry.value as Object;
     }
     final removed = (raw['removals'] as List);
-    if (removed.any((value) => value is! String)) {
+    if (removed.any((value) => value is! String) ||
+        removed.toSet().length != removed.length) {
       throw const FormatException('Invalid removal list.');
     }
     final patch = MetadataPatch(
@@ -143,7 +191,7 @@ class MetadataPatch {
     if (invalid != null) throw FormatException(invalid);
     return patch;
   }
-  String? validate() {
+  String? validate({bool image = false}) {
     final known = metadataFields.map((field) => field.key).toSet();
     if (values.isEmpty && removals.isEmpty) {
       return 'Choose at least one metadata change.';
@@ -174,6 +222,10 @@ class MetadataPatch {
               ))) {
         return '${field.label} needs readable text (up to 1024 bytes).';
       }
+      if (entry.value is String) {
+        final issue = field.encodingIssue(entry.value as String, image: image);
+        if (issue != null) return issue;
+      }
     }
     final lat = values['latitude'];
     final lon = values['longitude'];
@@ -194,17 +246,28 @@ class MetadataPatch {
       'focalLength35mm': (1, 65535),
       'flash': (0, 127),
       'meteringMode': (0, 255),
+      'whiteBalance': (0, 1),
+      'rating': (1, 5),
     };
     for (final entry in bounds.entries) {
       final value = values[entry.key];
       if (value is num && (value < entry.value.$1 || value > entry.value.$2)) {
-        return '${entry.key} is out of range.';
+        final field = metadataFields.firstWhere((f) => f.key == entry.key);
+        return '${field.label} must be between ${entry.value.$1} and ${entry.value.$2}.';
       }
     }
-    for (final key in ['iso', 'flash', 'meteringMode', 'focalLength35mm']) {
+    for (final key in [
+      'iso',
+      'flash',
+      'meteringMode',
+      'focalLength35mm',
+      'whiteBalance',
+      'rating',
+    ]) {
       final value = values[key];
       if (value is num && value != value.roundToDouble()) {
-        return '$key needs a whole number.';
+        final field = metadataFields.firstWhere((f) => f.key == key);
+        return '${field.label} needs a whole number.';
       }
     }
     final direction = values['imageDirection'];
@@ -258,7 +321,8 @@ class MetadataPatch {
             parts[4],
             parts[5],
           );
-          if (d.year != parts[0] ||
+          if (parts[0] == 0 ||
+              d.year != parts[0] ||
               d.month != parts[1] ||
               d.day != parts[2] ||
               d.hour != parts[3] ||
@@ -299,12 +363,21 @@ class MetadataPatch {
       removals.every(other.removals.contains);
   static Object parseField(MetadataField field, String text) {
     if (!field.numeric) return text.trim();
-    final pieces = text.trim().split('/');
-    final value = pieces.length == 2
-        ? double.parse(pieces[0]) / double.parse(pieces[1])
-        : double.parse(text);
-    if (!value.isFinite) throw const FormatException('Invalid number.');
-    return value;
+    final parts = text.trim().split('/');
+    final numerator = double.tryParse(parts.first);
+    final divisor = parts.length == 2 ? double.tryParse(parts.last) : 1.0;
+    if (parts.length > 2 ||
+        numerator == null ||
+        !numerator.isFinite ||
+        divisor == null ||
+        !divisor.isFinite ||
+        divisor <= 0 ||
+        !(numerator / divisor).isFinite) {
+      throw FormatException(
+        'Enter a number or a fraction such as 1/120 for ${field.label}. Use a positive denominator.',
+      );
+    }
+    return numerator / divisor;
   }
 }
 
@@ -322,7 +395,8 @@ bool isStrictISODate(String text) {
     parts[4],
     parts[5],
   );
-  return wall.year == parts[0] &&
+  return parts[0] != 0 &&
+      wall.year == parts[0] &&
       wall.month == parts[1] &&
       wall.day == parts[2] &&
       wall.hour == parts[3] &&

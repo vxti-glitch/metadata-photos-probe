@@ -155,7 +155,7 @@ public enum MediaIntegrity {
         if before.kind.isImage {
             let matches = (try? retainedImageProperties(source, metadataPatch: patch) == retainedImageProperties(output, metadataPatch: patch)) ?? false
             checks.append(IntegrityCheck(name: "ImageIO non-target properties", status: matches ? .passed : .failed, detail: "Exclude exact TIFF/EXIF/GPS target property paths; compare all other exposed properties."))
-            checks += try imageTargetReadback(output, patch: patch)
+            checks += try imageTargetReadback(output, kind: before.kind, patch: patch)
         } else {
             checks += try await videoTargetReadback(output, patch: patch)
             if !patch.removals.isEmpty {
@@ -184,8 +184,10 @@ public enum MediaIntegrity {
             "software": ["©swr", "%A9swr", "udta/©swr", "udta/%A9swr", "quickTimeUserData/©swr", "quickTimeUserData/%A9swr", "commonIdentifier/software", "common/software"],
             "title": ["©nam", "%A9nam", "udta/©nam", "udta/%A9nam", "quickTimeUserData/©nam", "quickTimeUserData/%A9nam", "titl", "udta/titl", "quickTimeUserData/titl", "commonIdentifier/title", "common/title"],
             "copyright": ["©cpr", "%A9cpr", "udta/©cpr", "udta/%A9cpr", "quickTimeUserData/©cpr", "quickTimeUserData/%A9cpr", "©cpy", "%A9cpy", "udta/©cpy", "udta/%A9cpy", "quickTimeUserData/©cpy", "quickTimeUserData/%A9cpy", "cprt", "udta/cprt", "quickTimeUserData/cprt", "commonIdentifier/copyrights", "common/copyright"],
-            "artist": ["©ART", "%A9ART", "udta/©ART", "udta/%A9ART", "quickTimeUserData/©ART", "quickTimeUserData/%A9ART", "auth", "udta/auth", "quickTimeUserData/auth", "perf", "udta/perf", "quickTimeUserData/perf", "commonIdentifier/author", "common/artist"],
-            "description": ["©des", "%A9des", "udta/©des", "udta/%A9des", "quickTimeUserData/©des", "quickTimeUserData/%A9des", "©cmt", "%A9cmt", "udta/©cmt", "udta/%A9cmt", "quickTimeUserData/©cmt", "quickTimeUserData/%A9cmt", "dscp", "udta/dscp", "quickTimeUserData/dscp", "commonIdentifier/description", "common/description"],
+            "artist": ["©ART", "%A9ART", "udta/©ART", "udta/%A9ART", "quickTimeUserData/©ART", "quickTimeUserData/%A9ART", "perf", "udta/perf", "quickTimeUserData/perf", "commonIdentifier/artist", "common/artist"],
+            "author": ["©aut", "%A9aut", "udta/©aut", "udta/%A9aut", "quickTimeUserData/©aut", "quickTimeUserData/%A9aut", "auth", "udta/auth", "quickTimeUserData/auth", "3gp/auth", "commonIdentifier/author", "common/author"],
+            "description": ["©des", "%A9des", "udta/©des", "udta/%A9des", "quickTimeUserData/©des", "quickTimeUserData/%A9des", "dscp", "udta/dscp", "quickTimeUserData/dscp", "commonIdentifier/description", "common/description"],
+            "comments": ["©cmt", "%A9cmt", "udta/©cmt", "udta/%A9cmt", "quickTimeUserData/©cmt", "quickTimeUserData/%A9cmt", "common/comment"],
             "dateTimeOriginal": ["commonIdentifier/creationDate", "common/creationDate", "©day", "%A9day", "udta/©day", "udta/%A9day", "quickTimeUserData/©day", "quickTimeUserData/%A9day"],
             "keywords": ["kywd", "udta/kywd", "quickTimeUserData/kywd", "3gp/kywd"]
         ]
@@ -233,8 +235,8 @@ public enum MediaIntegrity {
         let aliases: [String: String] = [
             "©mak": "make", "©mod": "model", "©swr": "software", "©nam": "title", "titl": "title",
             "©cpr": "copyright", "©cpy": "copyright", "cprt": "copyright", "copyrights": "copyright",
-            "©ART": "artist", "auth": "artist", "perf": "artist", "author": "artist",
-            "©des": "description", "©cmt": "description", "dscp": "description",
+            "©ART": "artist", "auth": "author", "perf": "artist", "©aut": "author",
+            "©des": "description", "©cmt": "comments", "comment": "comments", "dscp": "description",
             "creationDate": "dateTimeOriginal", "©day": "dateTimeOriginal", "cameraLensModel": "lensModel"
         ]
         if let field = aliases[rawKey] { return field }
@@ -297,9 +299,8 @@ public enum MediaIntegrity {
                                 let scalar = Double(containerVal.hasPrefix("F") ? String(containerVal.dropFirst()) : containerVal)
                                 statuses.append(scalar.map { abs($0 - n) <= MetadataPatch.numericTolerance(for: key, value: n) } == true ? .passed : .failed)
                             } else {
-                                let sanitized = MetadataPatch.sanitizeText(target.text)
                                 let trimmed = containerVal.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
-                                let matches = containerVal == target.text || containerVal == sanitized || trimmed == target.text || trimmed == sanitized
+                                let matches = containerVal == target.text || trimmed == target.text
                                 statuses.append(matches ? .passed : .failed)
                             }
                         } else {
@@ -319,14 +320,12 @@ public enum MediaIntegrity {
                                 if let actualDate, let targetDate {
                                     if abs(actualDate.timeIntervalSince(targetDate)) >= 1 { allItemsMatch = false; break }
                                 } else {
-                                    let sanitized = MetadataPatch.sanitizeText(target.text)
                                     let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
-                                    if value != target.text && value != sanitized && trimmed != target.text && trimmed != sanitized { allItemsMatch = false; break }
+                                    if value != target.text && trimmed != target.text { allItemsMatch = false; break }
                                 }
                             } else {
-                                let sanitized = MetadataPatch.sanitizeText(target.text)
                                 let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
-                                if value != target.text && value != sanitized && trimmed != target.text && trimmed != sanitized { allItemsMatch = false; break }
+                                if value != target.text && trimmed != target.text { allItemsMatch = false; break }
                             }
                         }
                         statuses.append(allItemsMatch ? .passed : .failed)
@@ -376,13 +375,13 @@ public enum MediaIntegrity {
     /// Independent ImageIO tag mapping deliberately does not share the TIFF tag
     /// registry or parser used by the writer. Numeric tolerances reflect the
     /// rational quantization of the typed writer, not approximate file quality.
-    private static func imageTargetReadback(_ url: URL, patch: MetadataPatch) throws -> [IntegrityCheck] {
+    private static func imageTargetReadback(_ url: URL, kind: MediaKind, patch: MetadataPatch) throws -> [IntegrityCheck] {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { throw ProbeError.readbackFailed("ImageIO cannot read edited image") }
         let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:], exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:], gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any] ?? [:]
         let tiffNames = ["make": "Make", "model": "Model", "software": "Software", "modifyDate": "DateTime", "description": "ImageDescription", "artist": "Artist", "copyright": "Copyright"]
-        let exifNames = ["lensMake": "LensMake", "lensModel": "LensModel", "iso": "ISOSpeedRatings", "exposureTime": "ExposureTime", "fNumber": "FNumber", "exposureCompensation": "ExposureBiasValue", "focalLength": "FocalLength", "focalLength35mm": "FocalLenIn35mmFilm", "meteringMode": "MeteringMode", "flash": "Flash", "dateTimeOriginal": "DateTimeOriginal", "createDate": "DateTimeDigitized", "offsetTime": "OffsetTime", "offsetTimeOriginal": "OffsetTimeOriginal", "offsetTimeDigitized": "OffsetTimeDigitized"]
-        var checks = [IntegrityCheck]()
-        for key in patch.targetedKeys.sorted() {
+        let exifNames = ["lensMake": "LensMake", "lensModel": "LensModel", "iso": "ISOSpeedRatings", "exposureTime": "ExposureTime", "fNumber": "FNumber", "exposureCompensation": "ExposureBiasValue", "focalLength": "FocalLength", "focalLength35mm": "FocalLenIn35mmFilm", "meteringMode": "MeteringMode", "flash": "Flash", "whiteBalance": "WhiteBalance", "dateTimeOriginal": "DateTimeOriginal", "createDate": "DateTimeDigitized", "offsetTime": "OffsetTime", "offsetTimeOriginal": "OffsetTimeOriginal", "offsetTimeDigitized": "OffsetTimeDigitized"]
+        var checks = try ExtendedImageEvidence.check(url, kind: kind, patch: patch)
+        for key in patch.targetedKeys.subtracting(ExtendedImageEvidence.fields).sorted() {
             var actual: Any?
             if let name = tiffNames[key] { actual = tiff[name] }
             else if let name = exifNames[key] { actual = exif[name] }
@@ -401,9 +400,8 @@ public enum MediaIntegrity {
                     if let array = actual as? [NSNumber] { actual = array.first }
                     if let actual = actual as? NSNumber { matches = abs(actual.doubleValue - number) <= MetadataPatch.numericTolerance(for: key, value: number) }
                 } else if let actual = actual as? String {
-                    let sanitized = MetadataPatch.sanitizeText(target.text)
                     let trimmed = actual.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
-                    matches = key.lowercased().contains("date") ? actual == (try MetadataPatch.exifDate(target.text)) : (actual == target.text || actual == sanitized || trimmed == target.text || trimmed == sanitized)
+                    matches = key.lowercased().contains("date") ? actual == (try MetadataPatch.exifDate(target.text)) : (actual == target.text || trimmed == target.text)
                 }
             } else { matches = actual == nil }
             let checkStatus: CheckStatus
@@ -420,8 +418,8 @@ public enum MediaIntegrity {
     }
     private static func retainedImageProperties(_ url: URL, metadataPatch: MetadataPatch) throws -> String {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { throw ProbeError.malformed("No image properties") }
-        let tiffKeys = ["make": "Make", "model": "Model", "software": "Software", "hostComputer": "HostComputer", "modifyDate": "DateTime", "description": "ImageDescription", "artist": "Artist", "copyright": "Copyright", "title": "XPTitle", "keywords": "XPKeywords"]
-        let exifKeys = ["lensMake": "LensMake", "lensModel": "LensModel", "iso": "ISOSpeedRatings", "exposureTime": "ExposureTime", "fNumber": "FNumber", "exposureCompensation": "ExposureBiasValue", "focalLength": "FocalLength", "focalLength35mm": "FocalLenIn35mmFilm", "meteringMode": "MeteringMode", "flash": "Flash", "dateTimeOriginal": "DateTimeOriginal", "createDate": "DateTimeDigitized", "offsetTime": "OffsetTime", "offsetTimeOriginal": "OffsetTimeOriginal", "offsetTimeDigitized": "OffsetTimeDigitized"]
+        let tiffKeys = ["make": "Make", "model": "Model", "software": "Software", "hostComputer": "HostComputer", "modifyDate": "DateTime", "description": "ImageDescription", "artist": "Artist", "copyright": "Copyright", "title": "XPTitle", "keywords": "XPKeywords", "comments": "XPComment", "author": "XPAuthor", "rating": "Rating"]
+        let exifKeys = ["lensMake": "LensMake", "lensModel": "LensModel", "iso": "ISOSpeedRatings", "exposureTime": "ExposureTime", "fNumber": "FNumber", "exposureCompensation": "ExposureBiasValue", "focalLength": "FocalLength", "focalLength35mm": "FocalLenIn35mmFilm", "meteringMode": "MeteringMode", "flash": "Flash", "whiteBalance": "WhiteBalance", "dateTimeOriginal": "DateTimeOriginal", "createDate": "DateTimeDigitized", "offsetTime": "OffsetTime", "offsetTimeOriginal": "OffsetTimeOriginal", "offsetTimeDigitized": "OffsetTimeDigitized"]
         let gpsKeys = ["latitude": ["Latitude", "LatitudeRef"], "longitude": ["Longitude", "LongitudeRef"], "altitude": ["Altitude", "AltitudeRef"], "imageDirection": ["ImgDirection", "ImgDirectionRef"]]
         for (dictionaryKey, mapping) in [(kCGImagePropertyTIFFDictionary as String, tiffKeys), (kCGImagePropertyExifDictionary as String, exifKeys)] {
             if var dictionary = properties[dictionaryKey] as? [String: Any] {

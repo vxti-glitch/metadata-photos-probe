@@ -1001,7 +1001,7 @@ class EditorController extends ChangeNotifier {
   Future<void> processMetadata(MetadataPatch patch, {String? presetId}) async {
     final source = selected;
     if (source == null || busy || !ready) return;
-    final invalid = patch.validate();
+    final invalid = patch.validate(image: source.inspection.kind.isImage);
     if (invalid != null) {
       error = invalid;
       _emit();
@@ -1267,7 +1267,9 @@ class EditorController extends ChangeNotifier {
     final priorSelectionId = selected?.id;
     for (final entry in patches.entries) {
       final s = sources[entry.key];
-      final invalid = entry.value.validate();
+      final invalid = entry.value.validate(
+        image: s?.inspection.kind.isImage == true,
+      );
       final supported = s == null
           ? const <String>{}
           : capabilities!.fieldsFor(s.inspection.kind);

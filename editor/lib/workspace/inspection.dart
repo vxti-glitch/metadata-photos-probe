@@ -62,7 +62,13 @@ class Inspection {
     'latitude': 'Signed degrees north or south of the equator.',
     'longitude': 'Signed degrees east or west of the prime meridian.',
     'software': 'The software recorded in the file.',
-    'artist': 'A creator name embedded in the file.',
+    'artist': 'The artist or performer named in the file.',
+    'comments': 'XPComment in photos or the QuickTime comment in movies. Separate EXIF UserComment and XMP entries remain unchanged.',
+    'author': 'XPAuthor in photos or the QuickTime author in movies. Independent of artist.',
+    'userComment': 'A separate EXIF annotation. Read-only in this version.',
+    'whiteBalance':
+        'Auto or manual at capture. Changing the tag never recolors an image.',
+    'rating': 'Photo rating from one to five stars. Separate percentage and XMP ratings remain unchanged.',
     'Location': 'File coordinates can differ from the place shown by Photos.',
     'Embedded preview':
         'A smaller embedded image may contain details outside editable fields.',
@@ -94,7 +100,16 @@ class Inspection {
       'comapplequicktimelensmodel': 'lensModel',
       'tiffmake': 'make',
       'tiffmodel': 'model',
-      'usercomment': 'comments',
+      'usercomment': 'userComment',
+      'xpcomment': 'comments',
+      'xpauthor': 'author',
+      'xptitle': 'title',
+      'xpkeywords': 'keywords',
+      'comapplequicktimeauthor': 'author',
+      'comapplequicktimecomment': 'comments',
+      'comapplequicktimeartist': 'artist',
+      'comapplequicktimedescription': 'description',
+      'imagedescription': 'description',
     };
     return aliases[normal] ??
         metadataFields
@@ -123,7 +138,7 @@ class Inspection {
       return 'Dates';
     }
     if (RegExp(
-      'caption|artist|owner|author|copyright|comment|title|description|user|creator|keyword|person|faces',
+      'rating|caption|artist|owner|author|copyright|comment|title|description|user|creator|keyword|person|faces',
     ).hasMatch(name)) {
       return 'Personal text';
     }

@@ -624,8 +624,6 @@ private enum VideoBMFF {
                 try writeField(entry.type, text: patch.values["copyright"]?.text)
             } else if entry.type == 0xa9415254 /* ©ART */, patch.targetedKeys.contains("artist") {
                 try writeField(entry.type, text: patch.values["artist"]?.text)
-            } else if entry.type == 0xa9636d74 /* ©cmt */, patch.targetedKeys.contains("description") {
-                try writeField(entry.type, text: patch.values["description"]?.text)
             } else if entry.type == 0xa978797a /* ©xyz */, !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys) {
                 let loc = movieValues[VideoMetadataFields.locationKey] ?? nil
                 try writeField(entry.type, text: loc)
@@ -652,9 +650,7 @@ private enum VideoBMFF {
         if patch.targetedKeys.contains("artist") {
             try writeField(0xa9415254, text: patch.values["artist"]?.text)
         }
-        if patch.targetedKeys.contains("description") {
-            try writeField(0xa9636d74, text: patch.values["description"]?.text)
-        }
+
         if !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys) {
             let loc = movieValues[VideoMetadataFields.locationKey] ?? nil
             try writeField(0xa978797a, text: loc)
@@ -664,12 +660,14 @@ private enum VideoBMFF {
         return try atom("udta", body)
     }
     // Legacy QuickTime and ISO user data can coexist with modern keyed values.
+    // Descriptions, comments and author credits are separate keyed values.
+    // Retire a matching legacy alias only when its own field is targeted.
     static let legacyFields: [UInt32: Set<String>] = [
         0xa96d616b: ["make"], 0xa96d6f64: ["model"], 0xa9737772: ["software"],
         0xa978797a: VideoMetadataFields.gpsKeys, 0xa96e616d: ["title"],
         0xa9637079: ["copyright"], 0xa9637072: ["copyright"], 0xa9415254: ["artist"],
-        0xa9636d74: ["description"], 0xa9646573: ["description"], 0xa9646179: ["dateTimeOriginal"],
-        code("cprt"): ["copyright"], code("auth"): ["artist"], code("titl"): ["title"],
+        0xa9636d74: ["comments"], 0xa9617574: ["author"], 0xa9646573: ["description"], 0xa9646179: ["dateTimeOriginal"],
+        code("cprt"): ["copyright"], code("auth"): ["author"], code("titl"): ["title"],
         code("dscp"): ["description"], code("perf"): ["artist"], code("kywd"): ["keywords"]
     ]
 

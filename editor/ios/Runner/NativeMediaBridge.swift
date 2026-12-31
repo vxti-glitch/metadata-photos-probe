@@ -892,6 +892,7 @@ final class NativeMediaBridge: NSObject {
         }
         for field in MetadataPatch.supportedKeys(for: .png) {
             known["ImageIO target " + field] = "image_target_" + field
+            known["TIFF target " + field] = "image_target_" + field
         }
         for field in MetadataPatch.allKeys {
             known["retained metadata field " + field] = "retained_metadata_field_" + field

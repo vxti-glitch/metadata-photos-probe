@@ -2,7 +2,12 @@ import Foundation
 import AVFoundation
 
 enum VideoMetadataFields {
-    static let keys: [String: String] = ["make": "com.apple.quicktime.make", "model": "com.apple.quicktime.model", "software": "com.apple.quicktime.software", "title": "com.apple.quicktime.title", "description": "com.apple.quicktime.description", "artist": "com.apple.quicktime.artist", "copyright": "com.apple.quicktime.copyright", "keywords": "com.apple.quicktime.keywords", "dateTimeOriginal": "com.apple.quicktime.creationdate"]
+    static let keys: [String: String] = ["make": "com.apple.quicktime.make", "model": "com.apple.quicktime.model", "software": "com.apple.quicktime.software", "title": "com.apple.quicktime.title", "description": "com.apple.quicktime.description", "artist": "com.apple.quicktime.artist",
+        "author": movieKey(.quickTimeMetadataAuthor), "comments": movieKey(.quickTimeMetadataComment), "copyright": "com.apple.quicktime.copyright", "keywords": "com.apple.quicktime.keywords", "dateTimeOriginal": "com.apple.quicktime.creationdate"]
+    private static func movieKey(_ identifier: AVMetadataIdentifier) -> String {
+        let raw = identifier.rawValue
+        return raw.hasPrefix("mdta/") ? String(raw.dropFirst(5)) : raw
+    }
     static var trackKeys: [String: String] {
         var keys = ["lensModel": "com.apple.quicktime.camera.lens_model", "focalLength35mm": "com.apple.quicktime.camera.focal_length.35mm_equivalent", "iso": "org.smpte.rdd18.camera.isosensitivity", "exposureTime": "org.smpte.rdd18.camera.shutterspeed_time", "fNumber": "org.smpte.rdd18.lens.irisfnumber"]
         // Use Apple's SDK identifiers on the actual target OS rather than

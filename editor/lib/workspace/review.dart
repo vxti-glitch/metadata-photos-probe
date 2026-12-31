@@ -31,8 +31,10 @@ class FieldDelta {
   String get description => switch (kind) {
     ChangeKind.unavailable => 'Unavailable for this file format',
     ChangeKind.clearIfPresent => 'Not reported  →  Remove if present',
-    ChangeKind.retained => before ?? 'Not reported',
-    _ => '${before ?? 'Not present'}  →  ${after ?? 'Removed'}',
+    ChangeKind.retained =>
+      before == null ? 'Not reported' : MetadataField.readable(key, before!),
+    _ =>
+      '${before == null ? 'Not present' : MetadataField.readable(key, before!)}  →  ${after == null ? 'Removed' : MetadataField.readable(key, after!)}',
   };
 }
 
@@ -122,5 +124,5 @@ String friendlyValue(String key, Object v) {
   if (key == 'dateTimeOriginal' && v is String && v.length >= 19) {
     return '${v.substring(0, 10).replaceAll(':', '-')} · ${v.substring(11, 19)}';
   }
-  return displayField(v);
+  return MetadataField.readable(key, displayField(v));
 }

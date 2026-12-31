@@ -497,9 +497,8 @@ private enum HEICTIFFEditor {
         if directory.next != 0 { try validateIFD(data, at: Int(directory.next), little: little, visited: &visited) }
     }
     private static func replaceASCII(tag: UInt64, value: String, entries: inout [Data], tiff: inout Data, little: Bool) throws {
-        let sanitized = MetadataPatch.sanitizeText(value)
-        guard sanitized.utf8.allSatisfy({ $0 < 128 }) else { throw ProbeError.unsupported("HEIC TIFF camera tags require ASCII in this probe") }
-        let bytes = Data(sanitized.utf8) + Data([0])
+        guard value.utf8.allSatisfy({ $0 < 128 }) else { throw ProbeError.unsupported("The HEIC camera field requires ASCII text") }
+        let bytes = Data(value.utf8) + Data([0])
         var entry = Data(repeating: 0, count: 12)
         try storeInteger(tag, width: 2, at: 0, in: &entry, little: little); try storeInteger(2, width: 2, at: 2, in: &entry, little: little)
         try storeInteger(UInt64(bytes.count), width: 4, at: 4, in: &entry, little: little)
