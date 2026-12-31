@@ -2,6 +2,7 @@
 import copy
 import json
 import re
+import sys
 
 T = {
     "11": [("main", "Main Camera", 1.8), ("ultra", "Ultra Wide", 2.4)],
@@ -39,7 +40,7 @@ def build_profile(brand, model, sources, rows):
         camera_id, name, aperture = row[:3]
         equivalent = row[3] if len(row) > 3 else None
         physical = row[4] if len(row) > 4 else None
-        lens = f"{model} {name}" + (f" {equivalent}mm equivalent" if equivalent is not None else "") + f" f/{aperture:g}"
+        lens = f"{model} {name}" + (f" {equivalent}mm" if equivalent is not None else "") + f" f/{aperture:g}"
         fields = {"fNumber": aperture, "lensModel": lens}
         evidence = {"fNumber": "official-spec", "lensModel": "descriptive-label"}
         if equivalent is not None:
@@ -80,10 +81,35 @@ def catalog():
             rows.append(("tele", "Telephoto 5x", 2.8))
         rows.append(("front", "Front Camera", 2.2))
         profiles.append(build_profile("Google", model, [google_source], rows))
-    assert len(profiles) == len({p["id"] for p in profiles}) == 42
-    assert sum(len(p["cameras"]) for p in profiles) == 146
-    return {"schemaVersion": 1, "revision": "2026-10-08", "notes": ["Published specifications differ from device-captured EXIF identifiers.", "Unknown physical focal lengths and software are omitted; clear stale camera-specific values when changing devices.", "ISO/shutter defaults are editable scenario suggestions, not verified hardware limits.", "iPhone 15 Pro Max rear physical focal lengths, lens literals and software candidates are user-script values."], "profiles": profiles}
+    xiaomi = build_profile("Xiaomi", "Xiaomi 15", [
+        "https://www.mi.com/global/product/xiaomi-15/specs/",
+    ], [
+        ("main", "Main Camera", 1.62, 23), ("ultra", "Ultra Wide", 2.2, 14),
+        ("tele", "Telephoto", 2, 60), ("front", "Front Camera", 2, 21),
+    ])
+    xiaomi["id"] = "xiaomi-15"
+    labels = {
+        "main": "Leica main camera", "ultra": "Leica ultra-wide camera",
+        "tele": "Leica 60mm floating telephoto", "front": "Xiaomi 15 front camera",
+    }
+    for camera in xiaomi["cameras"]:
+        camera["fields"]["lensModel"] = labels[camera["id"]]
+    profiles.append(xiaomi)
+
+    sony = build_profile("Sony", "DSC-RX1RM3", [
+        "https://www.sony.com/electronics/support/compact-cameras-dsc-rx-series/dsc-rx1rm3/specifications",
+    ], [("fixed", "Fixed lens", 2, 35)])
+    sony["lensMake"] = "ZEISS"
+    fixed = sony["cameras"][0]
+    fixed["fields"].update(lensModel="Sonnar T* 35mm F2", focalLength=35)
+    fixed["fieldEvidence"]["focalLength"] = "official-spec"
+    fixed["clearFields"] = []
+    profiles.append(sony)
+
+    assert len(profiles) == len({p["id"] for p in profiles}) == 44
+    assert sum(len(p["cameras"]) for p in profiles) == 151
+    return {"schemaVersion": 1, "revision": "2026-12-31", "notes": ["Published specifications differ from device-captured EXIF identifiers.", "Unknown physical focal lengths and software are omitted; clear stale camera-specific values when changing devices.", "ISO/shutter defaults are editable scenario suggestions, not verified hardware limits.", "iPhone 15 Pro Max rear physical focal lengths, lens literals and software candidates are user-script values."], "profiles": profiles}
 
 
 if __name__ == "__main__":
-    print(json.dumps(catalog(), ensure_ascii=False, indent=2))
+    sys.stdout.buffer.write((json.dumps(catalog(), ensure_ascii=False, indent=2) + "\n").encode("utf-8"))

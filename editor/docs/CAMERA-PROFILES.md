@@ -1,6 +1,6 @@
 # Camera profiles
 
-The catalog contains 42 device profiles and 146 camera choices across Apple, Samsung and Google. Each links to manufacturer specifications. This is an extensible catalog, not every historical phone. `scripts/editor-camera-profiles.py` regenerates the checked-in JSON.
+The catalog contains 44 device profiles and 151 camera choices across Apple, Samsung, Google, Xiaomi and Sony. Each links to manufacturer specifications. `scripts/editor-camera-profiles.py` writes UTF-8 JSON with LF line endings to standard output. Run `python3 -I scripts/editor-package-tests.py CatalogSourceTests` from the repository root to check it against `editor/assets/camera_profiles.json` without changing the asset. The test accepts Windows checkout line endings.
 
 Aperture and available equivalent focal lengths use published specifications. Equivalent and physical focal lengths are distinct. Unknown physical focal lengths are omitted. Descriptive lens labels identify the selected camera without claiming authentic capture identifiers.
 

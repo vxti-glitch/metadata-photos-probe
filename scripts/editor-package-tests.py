@@ -8,6 +8,7 @@ import plistlib
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,15 @@ package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 ARM64 = 0x0100000C
 X64 = 0x01000007
+
+
+class CatalogSourceTests(unittest.TestCase):
+    def test_generator_matches_shipping_catalog(self):
+        generator = Path(__file__).with_name("editor-camera-profiles.py")
+        generated = subprocess.check_output([sys.executable, "-I", str(generator)])
+        asset = package.ROOT / "editor/assets/camera_profiles.json"
+        expected = asset.read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(generated, expected, "Regenerated catalog differs from the shipping asset")
 
 
 def editor_form():
