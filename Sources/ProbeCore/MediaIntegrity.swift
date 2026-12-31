@@ -254,7 +254,7 @@ public enum MediaIntegrity {
         return [VideoMetadataFields.locationKey, "©xyz", "loci", "location"].contains(rawKey)
     }
     private static func videoTargetReadback(_ url: URL, patch: MetadataPatch) async throws -> [IntegrityCheck] {
-        let asset = AVURLAsset(url: url)
+        let asset = MetadataEngine.stagedMovie(url)
         var checks = [IntegrityCheck]()
         var movieItems = [AVMetadataItem]()
         for format in try await asset.load(.availableMetadataFormats) { movieItems += try await asset.loadMetadata(for: format) }
@@ -533,7 +533,7 @@ public enum MediaIntegrity {
     }
 
     private static func videoFingerprints(_ url: URL) async throws -> [TrackFingerprint] {
-        let asset = AVURLAsset(url: url)
+        let asset = MetadataEngine.stagedMovie(url)
         let tracks = try await asset.load(.tracks)
         guard tracks.count <= 64 else { throw ProbeError.unsupported("More than 64 tracks exceeds controlled-fixture bounds") }
         var fingerprints = [TrackFingerprint]()

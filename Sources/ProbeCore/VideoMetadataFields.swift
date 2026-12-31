@@ -72,12 +72,12 @@ enum VideoMetadataFields {
                 func coordinate(_ value: Double, digits: Int) -> String {
                     // Explicit ASCII sign and degree padding avoid Foundation's
                     // localized sign/zero-padding interaction with ISO 6709.
-                    let parts = String(format: "%.6f", abs(value)).split(separator: ".", omittingEmptySubsequences: false)
+                    let parts = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), abs(value)).split(separator: ".", omittingEmptySubsequences: false)
                     let degrees = String(repeating: "0", count: max(0, digits - parts[0].count)) + parts[0]
                     return (value.sign == .minus ? "-" : "+") + degrees + "." + parts[1]
                 }
                 let base = coordinate(lat, digits: 2) + coordinate(lon, digits: 3)
-                result[locationKey] = .some(base + (altitude.map { ($0.sign == .minus ? "-" : "+") + String(format: "%.6f", abs($0)) } ?? "") + "/")
+                result[locationKey] = .some(base + (altitude.map { ($0.sign == .minus ? "-" : "+") + String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), abs($0)) } ?? "") + "/")
             }
         }
         return result

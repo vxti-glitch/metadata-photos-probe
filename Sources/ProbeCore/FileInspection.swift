@@ -82,6 +82,11 @@ struct JPEGInventory: Equatable {
                 if (0xe0...0xef).contains(marker) || marker == 0xfe { applicationSignatures.append(fingerprint) }
                 else { codingSignatures.append(fingerprint) }
             }
+            // Leading-marker editing stops at SOS. Refuse edits if a later
+            // APP1 or APP13 could contain a second, untouched copy.
+            if scanCount > 0 && (marker == 0xe1 || marker == 0xed) {
+                limitations.append("JPEG metadata after a scan needs a full multi-scan metadata rewrite.")
+            }
             if marker == 0xe2 && payload.starts(with: Data("MPF\0".utf8)) {
                 limitations.append("JPEG MPF/auxiliary images require additional item and offset verification.")
             }

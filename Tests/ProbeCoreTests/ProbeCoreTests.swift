@@ -61,6 +61,29 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertNotEqual(inventory.signatures, try JPEGInventory.read(second).signatures)
     }
 
+    func testJPEGMetadataBetweenScansCannotSurviveAnApparentRemoval() throws {
+        let source = folder.appendingPathComponent("two-scans.jpg")
+        let signature = Data([0xff, 0xda, 0, 3, 2])
+        for marker: UInt8 in [0xe1, 0xed] {
+            var bytes = syntheticJPEG(exif: "source", pixel: 3)
+            let second = try XCTUnwrap(bytes.range(of: signature))
+            let body = marker == 0xe1 ? Data("Exif\0\0duplicate".utf8) : Data("Photoshop 3.0\0IPTC".utf8)
+            let segment = Data([0xff, marker, 0, UInt8(body.count + 2)]) + body
+            bytes.insert(contentsOf: segment, at: second.lowerBound)
+            try bytes.write(to: source)
+            let inventory = try JPEGInventory.read(source)
+            XCTAssertEqual(inventory.scanCount, 2)
+            XCTAssertTrue(inventory.limitations.contains { $0.contains("after a scan") })
+            let output = folder.appendingPathComponent("late-\(marker).jpg")
+            XCTAssertThrowsError(try StillContainerMetadata.write(source: source, output: output, kind: .jpeg,
+                                                                 patch: MetadataPatch(removals: ["make"]))) { error in
+                guard case ProbeError.unsupported = error else { return XCTFail("Expected metadata layout rejection") }
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+        }
+    }
+
     func testJPEGParserRejectsTruncatedAndMalformedSegments() throws {
         let url = folder.appendingPathComponent("bad.jpg")
         let cases: [[UInt8]] = [[0xff, 0xd8, 0xff, 0xe1, 0, 1], [0xff, 0xd8, 0xff, 0xe1, 0, 10, 1], [0xff, 0xd8, 0xff, 0xd9], [0xff, 0xd8, 0xff, 0xda, 0, 2, 3]]
@@ -390,7 +413,36 @@ final class ProbeCoreTests: XCTestCase {
                 "title": .string("Été"), "author": .string("検証"), "comments": .string("Studio study"),
                 "rating": .number(4), "latitude": .number(0), "longitude": .number(0)
             ])
-            try await EditorReadbackSamples.edit(input, edited, name: name, patch: patch)
+            do {
+                try await EditorReadbackSamples.edit(input, edited, name: name, patch: patch)
+            } catch {
+                // The synthetic fixture has no personal values. Isolate framework
+                // mirrors by group without relaxing the production comparison.
+                let groups = [
+                    ["artist", "author", "comments", "title", "rating"],
+                    ["make", "model", "lensModel", "focalLength35mm"],
+                    ["iso", "exposureTime", "fNumber", "whiteBalance"],
+                    ["dateTimeOriginal", "offsetTimeOriginal"],
+                    ["latitude", "longitude"]
+                ]
+                func properties(_ url: URL) throws -> String {
+                    let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+                    let values = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil))
+                    return canonicalValue(values as NSDictionary)
+                }
+                print("Generated \(name) source \(try properties(input))")
+                for (index, fields) in ([Array(patch.values.keys)] + groups).enumerated() {
+                    let subset = MetadataPatch(values: patch.values.filter { fields.contains($0.key) })
+                    let diagnostic = folder.appendingPathComponent("group-\(index)." + name)
+                    try StillContainerMetadata.write(source: input, output: diagnostic, kind: kind, patch: subset)
+                    let result = try await MediaIntegrity.compareMetadata(source: input, output: diagnostic, patch: subset)
+                    print("Generated \(name) group \(index) \(result.status.rawValue) \(fields.sorted())")
+                    if result.status == .mismatch {
+                        print("Generated \(name) properties \(try properties(diagnostic))")
+                    }
+                }
+                throw error
+            }
         }
     }
 

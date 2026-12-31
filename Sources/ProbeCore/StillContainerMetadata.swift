@@ -95,7 +95,7 @@ enum StillContainerMetadata {
         let parsed = try layout(source, kind: kind)
         if kind == .jpeg, !patch.targetedKeys.isEmpty {
             let inventory = try JPEGInventory.read(source)
-            guard inventory.limitations.isEmpty else { throw ProbeError.unsupported("JPEG auxiliary/trailing/JUMBF data requires an offset/authentication-aware writer; no unsafe APP1 rewrite") }
+            guard inventory.limitations.isEmpty else { throw ProbeError.unsupported("JPEG auxiliary, trailing, authenticated or post-scan metadata needs a dedicated writer") }
         }
         guard patch.removals.isEmpty || !parsed.competingMetadata else {
             throw ProbeError.unsupported("Removal is refused because additional XMP/IPTC/text metadata may contain copies of the selected fields")

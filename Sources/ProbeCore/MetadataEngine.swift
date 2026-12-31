@@ -4,6 +4,14 @@ import UniformTypeIdentifiers
 import AVFoundation
 
 public enum MetadataEngine {
+    /// A staged movie must be self-contained. Inspection, playback evidence
+    /// and verification may never resolve another file or a network resource.
+    static func stagedMovie(_ url: URL) -> AVURLAsset {
+        AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+        ])
+    }
+
     public static func inspect(_ url: URL) async throws -> MediaInspection {
         try Task.checkCancellation()
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -65,7 +73,7 @@ public enum MetadataEngine {
             throw ProbeError.unsupported("Expected a file-backed MP4 or MOV container")
         }
         let kind = try videoKind(url)
-        let asset = AVURLAsset(url: url)
+        let asset = stagedMovie(url)
         guard try await asset.load(.isReadable), !(try await asset.load(.hasProtectedContent)) else {
             throw ProbeError.unsupported("Unreadable or protected video")
         }

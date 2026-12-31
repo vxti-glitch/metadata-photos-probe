@@ -198,6 +198,14 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertTrue(try boxes(body).contains { body.subdata(in: $0.range) == other })
     }
 
+    func testSignedLocationUsesASCIIPeriodsOnEveryLocale() throws {
+        let patch = MetadataPatch(values: ["latitude": .number(-0.125), "longitude": .number(9.5),
+                                          "altitude": .number(-1.25)])
+        let encoded = try VideoMetadataFields.values(patch, existing: [:], track: false)
+        let entry = try XCTUnwrap(encoded[VideoMetadataFields.locationKey])
+        XCTAssertEqual(entry, "-00.125000+009.500000-1.250000/")
+    }
+
     func testEditorMovieReadbackSamples() async throws {
         for kind in [MediaKind.mov, .mp4] {
             let name = kind.rawValue
