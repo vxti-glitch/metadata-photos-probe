@@ -48,6 +48,10 @@ class WorkspaceWire {
   Future<Map<String, Object?>> inspectTags({required String sessionId}) =>
       _request('inspectTags', {'sessionId': sessionId});
 
+  Future<Map<String, Object?>> reserveFilenames({
+    required Map<String, Object?> selection,
+  }) => _request('reserveFilenames', {'selection': selection});
+
   Future<Map<String, Object?>> writeDocument({
     required String kind,
     required Map<String, Object?> payload,

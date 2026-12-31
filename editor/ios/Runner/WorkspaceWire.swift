@@ -89,6 +89,15 @@ enum WorkspaceWire {
         }
     }
 
+    struct ReserveFilenames {
+        static let method = "workspace.reserveFilenames"
+        let selection: [String: Any]
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["selection"])
+            selection = try WorkspaceWire.parameters(data["selection"])
+        }
+    }
+
     struct WriteDocument {
         static let method = "workspace.writeDocument"
         let kind: String

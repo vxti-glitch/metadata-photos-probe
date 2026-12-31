@@ -3,6 +3,7 @@ import 'dart:math';
 
 import '../camera_profiles.dart';
 import '../media_models.dart';
+import 'filenames.dart';
 import '../metadata_patch.dart';
 
 /// A new ID is created only for a deliberate new plan. Retry preserves it.
@@ -159,9 +160,10 @@ class QueueItem {
     if ((m['message'] != null && m['message'] is! String) ||
         (reserved != null &&
             (reserved is! String ||
-                reserved.length > 240 ||
-                reserved.contains(RegExp(r'[/\\:\x00-\x1f]')) ||
-                reserved.startsWith('.'))) ||
+                !validOutputName(reserved) &&
+                    !(m['planId'] == null &&
+                        m['status'] == 'completed' &&
+                        validOutputName(reserved.toUpperCase())))) ||
         (m['automaticSave'] != null && m['automaticSave'] is! bool) ||
         attempt is! int ||
         attempt < 0 ||

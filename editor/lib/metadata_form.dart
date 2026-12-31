@@ -8,6 +8,11 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'components/controls.dart';
 import 'workspace/selection_card.dart';
 import 'workspace/documents.dart';
+import 'workspace/filenames.dart';
+import 'workspace/naming_screen.dart';
+import 'workspace/generation.dart';
+import 'workspace/generation_screen.dart';
+import 'workspace/generator.dart';
 import 'workspace/inspector_screen.dart';
 import 'workspace/batch_screen.dart';
 
@@ -22,6 +27,8 @@ import 'metadata_dates.dart';
 import 'editor_app.dart' show WorkflowNote;
 import 'app_theme.dart';
 import 'media_preview.dart';
+
+part 'workspace/draft_history.dart';
 
 enum _FormStage { edit, review, result }
 
@@ -72,6 +79,7 @@ class _MetadataFormState extends State<MetadataForm>
   Map<String, MetadataPatch>? _reviewedPatches;
   String? _reviewedDraftSignature;
   Map<String, String> _reviewedNames = {};
+  NameOptions _nameOptions = const NameOptions();
   bool _preparingDraft = false;
   bool _startingCopy = false;
   bool _autoMatched = false;
@@ -90,6 +98,10 @@ class _MetadataFormState extends State<MetadataForm>
   MetadataPatch? profileBaseline;
   MetadataPatch? _generatedDateFamily;
   final explicitOverrides = <String>{};
+  final _locks = <String>{};
+  final _history = EditHistory<_Snapshot>((s) => s.signature);
+  Duration? _relativeShift;
+  Map<String, FileOverride> _exceptions = {};
   bool _appliedFeedback = false;
   Timer? _appliedTimer;
   @override
@@ -207,7 +219,7 @@ class _MetadataFormState extends State<MetadataForm>
           .firstOrNull;
       camera ??= preferredLens ?? savedCamera ?? profile?.cameras.firstOrNull;
       if (profile != null && camera != null) {
-        _applySelectedProfile();
+        _applySelectedProfile(initial: true);
       } else {
         _apply(
           _standaloneAutomaticDates(MetadataPatch(), widget.session),
@@ -224,6 +236,29 @@ class _MetadataFormState extends State<MetadataForm>
             .where((s) => widget.controller.batchSelection.contains(s.id))
             .toList()
       : [widget.session];
+
+  Future<void> _editNames() async {
+    if (widget.controller.busy) return;
+    final result = await Navigator.push<ReservedNames>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NamingScreen(
+          sources: _sources,
+          initial: _nameOptions,
+          controller: widget.controller,
+          current: _reviewedNames,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _reviewedNames = Map.unmodifiable(result.names);
+      _nameOptions = result.options;
+      _reviewedPatches = null;
+      _reviewedDraftSignature = null;
+      formError = null;
+    });
+  }
 
   Future<void> _primeOutputNames() async {
     if (!mounted ||
@@ -318,16 +353,53 @@ class _MetadataFormState extends State<MetadataForm>
             ..sort())
           .join('|');
 
-  void _applySelectedProfile() {
-    final keptOverrides = Set<String>.of(explicitOverrides);
-    final oldInputs = {for (final key in keptOverrides) key: inputs[key]?.text};
-    final oldModes = {for (final key in keptOverrides) key: modes[key]};
-    _apply(_profilePatch(widget.session), notify: false, fromProfile: true);
-    for (final key in keptOverrides) {
-      if (oldInputs[key] != null) inputs[key]!.text = oldInputs[key]!;
-      if (oldModes[key] != null) modes[key] = oldModes[key]!;
+  void _applySelectedProfile({bool initial = false}) {
+    if (initial ||
+        (!widget.fillAvailableSpace &&
+            profileBaseline == null &&
+            explicitOverrides.isEmpty)) {
+      _apply(_profilePatch(widget.session), notify: false, fromProfile: true);
+      return;
     }
-    explicitOverrides.addAll(keptOverrides);
+    // A lens change must not resample the other values already on screen.
+    final old = profileBaseline;
+    final changed = {...linkedCameraFields};
+    if (old?.values['model'] != profile!.model &&
+        settings.randomizeSoftware &&
+        !_locks.contains('software')) {
+      changed.add('software');
+    }
+    changed.removeAll(explicitOverrides);
+    _locks.removeAll(linkedCameraFields);
+    final replacement = _generateProfile(
+      widget.session,
+      profile!,
+      camera!,
+      settings.withAutomaticDates(false),
+    ).patch;
+    for (final key in changed) {
+      if (!inputs.containsKey(key)) continue;
+      final next = replacement.values[key];
+      modes[key] = next != null
+          ? 'set'
+          : replacement.removals.contains(key)
+          ? 'remove'
+          : 'keep';
+      inputs[key]!.text =
+          next?.toString() ?? widget.session.inspection.metadata[key] ?? '';
+    }
+    profileBaseline = MetadataPatch(
+      values: {
+        for (final entry in old?.values.entries ?? <MapEntry<String, Object>>[])
+          if (!changed.contains(entry.key)) entry.key: entry.value,
+        for (final entry in replacement.values.entries)
+          if (changed.contains(entry.key)) entry.key: entry.value,
+      },
+      removals: {
+        ...?old?.removals.where((key) => !changed.contains(key)),
+        ...replacement.removals.where(changed.contains),
+      },
+    );
   }
 
   @override
@@ -459,9 +531,7 @@ class _MetadataFormState extends State<MetadataForm>
         removals: manual.removals.where((k) => fields.contains(k)).toList(),
       );
     }
-    final date = DateTime.now().subtract(
-      Duration(seconds: random.nextInt(max(1, settings.pastDays * 86400 + 1))),
-    );
+    final date = settings.selectDate(random, DateTime.now());
     final rawGenerated = _completeGeneratedDateFamily(
       captureDatePatch(date, image: source.inspection.kind.isImage),
     );
@@ -492,17 +562,28 @@ class _MetadataFormState extends State<MetadataForm>
   }
 
   MetadataPatch _profilePatch(MediaSession source) {
+    final generated = _generateProfile(source, profile!, camera!, settings);
+    _generatedDateFamily = generated.dates;
+    return generated.patch;
+  }
+
+  ({MetadataPatch patch, MetadataPatch dates}) _generateProfile(
+    MediaSession source,
+    CameraProfile phone,
+    ProfileCamera lens,
+    RandomizationSettings config,
+  ) {
     final fields = widget.batch
         ? supported
         : widget.controller.capabilities!.fieldsFor(source.inspection.kind);
-    final raw = settings.generate(
-      profile!,
-      camera!,
+    final raw = config.generate(
+      phone,
+      lens,
       source.inspection.kind,
       random,
       DateTime.now(),
     );
-    _generatedDateFamily = _completeGeneratedDateFamily(
+    final dates = _completeGeneratedDateFamily(
       MetadataPatch(
         values: {
           for (final entry in raw.values.entries)
@@ -512,15 +593,13 @@ class _MetadataFormState extends State<MetadataForm>
     );
     final patch = MetadataPatch(
       values: {
-        for (final entry in {
-          ...raw.values,
-          ..._generatedDateFamily!.values,
-        }.entries)
+        for (final entry in {...raw.values, ...dates.values}.entries)
           if (fields.contains(entry.key)) entry.key: entry.value,
       },
     );
     final removals = <String>[];
     final hasCompeting =
+        _hasCompetingMetadata ||
         source.inspection.structure['competingMetadata'] == 'true' ||
         source.inspection.notes.any(
           (n) =>
@@ -537,20 +616,24 @@ class _MetadataFormState extends State<MetadataForm>
           : source.inspection.metadata.keys.toSet();
       // Unknown specifications must not become an incompatible mix of two phones.
       for (final key in [
-        ...profile!.clearFields,
-        ...camera!.clearFields,
-        'software',
+        ...phone.clearFields,
+        ...lens.clearFields,
+        if (config.randomizeSoftware) 'software',
         'lensMake',
         'hostComputer',
       ]) {
         if (presentKeys.contains(key) &&
+            (key != 'software' || config.randomizeSoftware) &&
             fields.contains(key) &&
             !patch.values.containsKey(key)) {
           removals.add(key);
         }
       }
     }
-    return MetadataPatch(values: patch.values, removals: removals);
+    return (
+      patch: MetadataPatch(values: patch.values, removals: removals),
+      dates: dates,
+    );
   }
 
   MetadataPatch _completeGeneratedDateFamily(MetadataPatch generated) {
@@ -572,7 +655,9 @@ class _MetadataFormState extends State<MetadataForm>
       values: {
         ...generated.values,
         for (final key in sharedDateOffsets.values)
-          key: photoDates.values[key]!,
+          if (!generated.values.containsKey(key) &&
+              !generated.removals.contains(key))
+            key: photoDates.values[key]!,
       },
       removals: generated.removals,
     );
@@ -622,6 +707,7 @@ class _MetadataFormState extends State<MetadataForm>
   };
 
   String get _dateIntent {
+    if (_relativeShift != null) return 'custom';
     if (_dateFieldKeys.any(
       (key) =>
           explicitOverrides.contains(key) &&
@@ -648,6 +734,9 @@ class _MetadataFormState extends State<MetadataForm>
     'profile': profile?.id,
     'camera': camera?.id,
     'overrides': explicitOverrides.toList()..sort(),
+    'locks': _locks.toList()..sort(),
+    'shift': _relativeShift?.inSeconds,
+    'exceptions': {for (final e in _exceptions.entries) e.key: e.value.toMap()},
     'batchStaggerSeconds': _batchStaggerSeconds,
     'quickDateSelected': _quickDateSelected,
     if (widget.batch)
@@ -663,6 +752,9 @@ class _MetadataFormState extends State<MetadataForm>
   });
 
   void _clearDateDrafts() {
+    _relativeShift = null;
+    _generatedDateFamily = null;
+    _locks.removeAll(linkedDateFields);
     _quickDateSelected = false;
     for (final key in _dateFieldKeys) {
       if (!inputs.containsKey(key)) continue;
@@ -680,8 +772,31 @@ class _MetadataFormState extends State<MetadataForm>
   Future<void> _setDateIntent(String intent) async {
     if (widget.controller.busy) return;
     if (intent == 'keep' || intent == 'randomize') {
-      _clearDateDrafts();
-      _settingsChanged(settings.withAutomaticDates(intent == 'randomize'));
+      try {
+        final next = settings.withAutomaticDates(intent == 'randomize');
+        final family = next.randomizeDates
+            ? _completeGeneratedDateFamily(
+                captureDatePatch(
+                  next.selectDate(random, DateTime.now()),
+                  image: widget.session.inspection.kind.isImage,
+                ),
+              )
+            : null;
+        setState(() {
+          _clearDateDrafts();
+          settings = next;
+          _generatedDateFamily = family;
+          for (final e
+              in family?.values.entries ?? <MapEntry<String, Object>>[]) {
+            if (!supported.contains(e.key)) continue;
+            modes[e.key] = 'set';
+            inputs[e.key]?.text = e.value.toString();
+          }
+          formError = null;
+        });
+      } on FormatException catch (e) {
+        setState(() => formError = e.message);
+      }
       return;
     }
     final previousSettings = settings;
@@ -800,18 +915,19 @@ class _MetadataFormState extends State<MetadataForm>
       initialTime: TimeOfDay.fromDateTime(initial),
     );
     if (time == null || !mounted || widget.controller.busy) return false;
-    final selection = DateTime(
-      date.year,
-      date.month,
-      date.day,
-      time.hour,
-      time.minute,
-    );
+    final selection = checkedLocalTime(date, time.hour, time.minute);
+    if (selection == null) {
+      setState(
+        () => formError = 'This time is missing or repeats during a clock change. Enter the timestamp and offset in Manual editing.',
+      );
+      return false;
+    }
     final patch = captureDatePatch(
       selection,
       image: widget.session.inspection.kind.isImage,
     );
     setState(() {
+      _relativeShift = null;
       _quickDateSelected = true;
       for (final e in patch.values.entries) {
         if (!supported.contains(e.key)) continue;
@@ -905,18 +1021,41 @@ class _MetadataFormState extends State<MetadataForm>
       final fields = widget.controller.capabilities!.fieldsFor(
         source.inspection.kind,
       );
-      patches[source.id] = MetadataPatch(
+      var resolved = MetadataPatch(
         values: {
           for (final e in item.values.entries)
             if (fields.contains(e.key)) e.key: e.value,
         },
         removals: item.removals.where(fields.contains),
       );
+      if (_relativeShift != null) {
+        resolved = overridePatch(
+          resolved,
+          shiftOriginals(source, _relativeShift!, fields),
+          keep: linkedDateFields,
+        );
+      }
+      patches[source.id] = resolved;
     }
-    return offsetBatchDatePatches(
+    final staggered = offsetBatchDatePatches(
       patches,
       Duration(seconds: _batchStaggerSeconds),
     );
+    for (final e in _exceptions.entries) {
+      if (staggered[e.key] != null) {
+        staggered[e.key] = overridePatch(
+          staggered[e.key]!,
+          e.value.patch,
+          keep: e.value.keep,
+        );
+      }
+    }
+    for (final item in staggered.values) {
+      if (item.values.isEmpty && item.removals.isEmpty) continue;
+      final invalid = item.validate();
+      if (invalid != null) throw FormatException(invalid);
+    }
+    return staggered;
   }
 
   Future<void> _quickProcess() async {
@@ -1074,6 +1213,7 @@ class _MetadataFormState extends State<MetadataForm>
         _reviewedPatches = null;
         _reviewedDraftSignature = null;
         _reviewedNames = {};
+        _history.clear();
       }
       _stage = _FormStage.edit;
     });
@@ -1486,6 +1626,11 @@ class _MetadataFormState extends State<MetadataForm>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.fillAvailableSpace &&
+        _stage == _FormStage.edit &&
+        !_preparingDraft) {
+      _history.observe(_snapshot());
+    }
     final content = _stageContent(context);
     if (!widget.fillAvailableSpace) return content;
     return Column(
@@ -1520,25 +1665,55 @@ class _MetadataFormState extends State<MetadataForm>
             children: switch (_stage) {
               _FormStage.result => _resultFooterActions(),
               _FormStage.edit => [
-                FilledButton(
-                  key: const Key('primaryeditAction'),
-                  style: FilledButton.styleFrom(
-                    foregroundColor: colors.accent,
-                    backgroundColor: Colors.transparent,
-                    disabledBackgroundColor: Colors.transparent,
-                    minimumSize: const Size(0, 44),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 5,
+                Row(
+                  children: [
+                    IconButton(
+                      key: const Key('undoEdit'),
+                      tooltip: 'Undo edit',
+                      onPressed: !busy && _history.canUndo
+                          ? () => _step(false)
+                          : null,
+                      icon: const Icon(
+                        CupertinoIcons.arrow_uturn_left,
+                        size: 20,
+                      ),
                     ),
-                  ),
-                  onPressed: !busy && !_preparingDraft ? _reviewChanges : null,
-                  child: Text(
-                    widget.batch
-                        ? 'Review ${c.batchSelection.length} files'
-                        : 'Review changes',
-                    textAlign: TextAlign.center,
-                  ),
+                    Expanded(
+                      child: FilledButton(
+                        key: const Key('primaryeditAction'),
+                        style: FilledButton.styleFrom(
+                          foregroundColor: colors.accent,
+                          backgroundColor: Colors.transparent,
+                          disabledBackgroundColor: Colors.transparent,
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                        ),
+                        onPressed: !busy && !_preparingDraft
+                            ? _reviewChanges
+                            : null,
+                        child: Text(
+                          widget.batch
+                              ? 'Review ${c.batchSelection.length} files'
+                              : 'Review changes',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('redoEdit'),
+                      tooltip: 'Redo edit',
+                      onPressed: !busy && _history.canRedo
+                          ? () => _step(true)
+                          : null,
+                      icon: const Icon(
+                        CupertinoIcons.arrow_uturn_right,
+                        size: 20,
+                      ),
+                    ),
+                  ],
                 ),
                 MainAction(
                   key: const Key('processCopy'),
@@ -2105,7 +2280,7 @@ class _MetadataFormState extends State<MetadataForm>
       if (_reviewedNames.isNotEmpty)
         widget.batch
             ? '${_sources.length} filenames'
-            : _reviewedNames.values.first.split('.').first,
+            : _reviewedNames.values.first.replaceFirst(RegExp(r'\.[^.]+$'), ''),
       if (modes['iso'] == 'set' && inputs['iso']!.text.isNotEmpty)
         'ISO ${inputs['iso']!.text}',
       if (t != null) t.format(context),
@@ -2220,6 +2395,18 @@ class _MetadataFormState extends State<MetadataForm>
             enabled: enabled,
             childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             children: [
+              if (controller.bridge is NamedCopies)
+                ActionRow(
+                  key: const Key('editFilenames'),
+                  icon: CupertinoIcons.doc,
+                  title: 'Filenames',
+                  detail: widget.batch
+                      ? _nameOptions.style.label
+                      : _reviewedNames[widget.session.id],
+                  onTap: enabled && !controller.hasWorkToResume
+                      ? _editNames
+                      : null,
+                ),
               _presets(context),
               const SizedBox(height: 12),
               _manual(context),
@@ -3285,6 +3472,16 @@ class _MetadataFormState extends State<MetadataForm>
         _profileSummary(context),
         if (widget.fillAvailableSpace) ...[
           _automaticDates(),
+          if (supported.any(linkedDateFields.contains))
+            ActionRow(
+              key: const Key('shiftTime'),
+              title: 'Shift original times',
+              icon: CupertinoIcons.clock,
+              detail: _relativeShift == null
+                  ? 'Apply an offset to each original'
+                  : '${_relativeShift!.inSeconds} seconds',
+              onTap: widget.controller.busy ? null : _shiftTime,
+            ),
           const SizedBox(height: 12),
           if (supported.contains('software'))
             SwitchListTile(
@@ -3356,6 +3553,17 @@ class _MetadataFormState extends State<MetadataForm>
               Row(
                 children: [
                   Expanded(child: Text(field.label)),
+                  IconButton(
+                    key: Key('restore-${field.key}'),
+                    tooltip: 'Restore original ${field.label}',
+                    onPressed: widget.controller.busy
+                        ? null
+                        : () => _restoreOriginal(field.key),
+                    icon: const Icon(
+                      CupertinoIcons.arrow_counterclockwise,
+                      size: 18,
+                    ),
+                  ),
                   DropdownButton<String>(
                     key: Key('${field.key}Mode'),
                     value: modes[field.key],
@@ -3381,6 +3589,9 @@ class _MetadataFormState extends State<MetadataForm>
                             if (_dateFieldKeys.contains(field.key)) {
                               _quickDateSelected = false;
                             }
+                            if (linkedDateFields.contains(field.key)) {
+                              _relativeShift = null;
+                            }
                             modes[field.key] = mode!;
                             explicitOverrides.add(field.key);
                           }),
@@ -3398,7 +3609,10 @@ class _MetadataFormState extends State<MetadataForm>
                       if (_dateFieldKeys.contains(field.key)) {
                         _quickDateSelected = false;
                       }
-                      explicitOverrides.add(field.key);
+                      if (linkedDateFields.contains(field.key)) {
+                        _relativeShift = null;
+                      }
+                      setState(() => explicitOverrides.add(field.key));
                     },
                     enabled: !widget.controller.busy,
                     decoration: InputDecoration(
@@ -3432,89 +3646,103 @@ class _MetadataFormState extends State<MetadataForm>
 
   Future<void> _loadPreset(SavedPreset preset) async {
     try {
-      if (preset.recipe == null) {
-        settings = settings.withAutomaticDates(false);
-        _quickDateSelected = false;
-        setState(() {
-          profile = null;
-          camera = null;
-          brand = null;
-        });
-        widget.controller.rememberSelectedProfile(
-          brand: null,
-          profileId: null,
-          cameraId: null,
-        );
-        _apply(
-          widget.batch
-              ? preset.patch
-              : datesForMedia(
-                  preset.patch,
-                  image: widget.session.inspection.kind.isImage,
-                  keptOffsets: widget.session.inspection.metadata,
-                ),
-        );
-        return;
-      }
-      final profiles = widget.controller.cameras.all(await catalog);
-      final recipe = preset.recipe!;
-      final match = profiles.where((p) => p.id == recipe.profileId);
-      if (match.isEmpty) {
+      final recipe = preset.recipe;
+      final profiles = recipe == null
+          ? <CameraProfile>[]
+          : widget.controller.cameras.all(await catalog);
+      if (!mounted || widget.controller.busy) return;
+      final choice = recipe == null
+          ? null
+          : resolveProfileRecipe(recipe, cameraChoices(profiles), random);
+      final config =
+          recipe?.settings ??
+          const RandomizationSettings(randomizeDates: false);
+      if (config.latitude != null && _hasTimedMetadata) {
         throw const FormatException(
-          'This preset refers to an unavailable phone profile.',
+          'A location track prevents a static location change.',
         );
       }
-      final model = match.single;
-      final cameras = model.cameras.where((c) => c.id == recipe.cameraId);
-      if (cameras.isEmpty) {
-        throw const FormatException(
-          'This preset refers to an unavailable camera.',
-        );
-      }
-      if (!mounted) return;
-      profile = model;
-      camera = cameras.single;
-      brand = model.brand;
-      settings = recipe.settings;
-      widget.controller.rememberSelectedProfile(
-        brand: model.brand,
-        profileId: model.id,
-        cameraId: cameras.single.id,
-      );
-      final generated = _profilePatch(widget.session);
-      final values = {...generated.values};
-      final removals = {...generated.removals};
-      final overrides = widget.batch
-          ? recipe.overrides
-          : recipe.overrides == null
+      final generated = choice == null
+          ? null
+          : _generateProfile(widget.session, choice.model, choice.lens, config);
+      final override = recipe?.overrides == null
           ? null
           : datesForMedia(
-              recipe.overrides!,
+              recipe!.overrides!,
               image: widget.session.inspection.kind.isImage,
               keptOffsets: widget.session.inspection.metadata,
               keepFields: recipe.keepFields,
             );
-      for (final key in recipe.keepFields) {
-        values.remove(key);
-        removals.remove(key);
+      final patch = generated == null
+          ? preset.patch
+          : overridePatch(
+              generated.patch,
+              widget.batch
+                  ? MetadataPatch(
+                      values: {
+                        ...?recipe!.overrides?.values,
+                        ...?override?.values,
+                      },
+                      removals: {
+                        ...?recipe.overrides?.removals,
+                        ...?override?.removals,
+                      },
+                    )
+                  : override ?? MetadataPatch(),
+              keep: recipe!.keepFields,
+            );
+      final resolved = widget.batch
+          ? patch
+          : datesForMedia(
+              patch,
+              image: widget.session.inspection.kind.isImage,
+              keptOffsets: widget.session.inspection.metadata,
+              keepFields: recipe?.keepFields ?? const {},
+            );
+      if (!{
+        ...resolved.values.keys,
+        ...resolved.removals,
+      }.any(supported.contains)) {
+        throw const FormatException(
+          'This preset has no compatible fields for the current selection.',
+        );
       }
-      for (final e
-          in overrides?.values.entries ?? <MapEntry<String, Object>>[]) {
-        values[e.key] = e.value;
-        removals.remove(e.key);
+      final problem = resolved.validate();
+      if (problem != null) throw FormatException(problem);
+      setState(() {
+        _locks.clear();
+        _exceptions.clear();
+        _batchStaggerSeconds = 0;
+        _relativeShift = null;
+        _generatedDateFamily = generated?.dates;
+        _autoMatched = false;
+        profile = choice?.model;
+        camera = choice?.lens;
+        brand = choice?.model.brand;
+        settings = config;
+        _apply(resolved, notify: false, fromProfile: choice != null);
+        profileBaseline = generated?.patch;
+        if (recipe != null) {
+          explicitOverrides.addAll(recipe.overrides?.values.keys ?? const []);
+          explicitOverrides.addAll(recipe.overrides?.removals ?? const []);
+          explicitOverrides.addAll(recipe.keepFields);
+          explicitOverrides.addAll(override?.values.keys ?? const []);
+          explicitOverrides.addAll(override?.removals ?? const []);
+        } else {
+          explicitOverrides.addAll({
+            ...resolved.values.keys,
+            ...resolved.removals,
+          });
+        }
+        formError = null;
+      });
+      if (choice != null) {
+        await widget.controller.rememberSelectedProfile(
+          brand: brand,
+          profileId: profile!.id,
+          cameraId: camera!.id,
+        );
       }
-      for (final key in overrides?.removals ?? <String>{}) {
-        values.remove(key);
-        removals.add(key);
-      }
-      _apply(
-        MetadataPatch(values: values, removals: removals),
-        fromProfile: true,
-      );
-      profileBaseline = generated;
-      explicitOverrides.addAll(overrides?.values.keys ?? <String>[]);
-      explicitOverrides.addAll(overrides?.removals ?? <String>{});
-      explicitOverrides.addAll(recipe.keepFields);
     } on FormatException catch (e) {
       widget.controller.recordError(e.message);
       if (mounted) setState(() => formError = e.message);
@@ -3529,7 +3757,8 @@ class _MetadataFormState extends State<MetadataForm>
     final keep = <String>{};
     for (final e in patch.values.entries) {
       if (baseline.values[e.key] != e.value ||
-          explicitOverrides.contains(e.key)) {
+          explicitOverrides.contains(e.key) ||
+          _locks.contains(e.key)) {
         overrides[e.key] = e.value;
       }
     }
@@ -3614,146 +3843,80 @@ class _MetadataFormState extends State<MetadataForm>
     }
   }
 
+  void _updateDraft(VoidCallback change) => setState(change);
   Future<void> _configureRandomization() async {
-    final isoMin = TextEditingController(text: settings.isoMin.toString()),
-        isoMax = TextEditingController(text: settings.isoMax.toString()),
-        days = TextEditingController(text: settings.pastDays.toString()),
-        shutters = TextEditingController(
-          text: settings.shutters.map((s) => s.toString()).join(', '),
-        ),
-        lat = TextEditingController(text: settings.latitude?.toString() ?? ''),
-        lon = TextEditingController(text: settings.longitude?.toString() ?? ''),
-        alt = TextEditingController(text: settings.altitude?.toString() ?? ''),
-        radius = TextEditingController(
-          text: settings.locationRadiusMeters.toString(),
-        );
-    var exposure = settings.randomizeExposure,
-        dates = settings.randomizeDates,
-        software = settings.randomizeSoftware;
-    String? dialogError;
-    final result = await _ownedControllerDialog<RandomizationSettings>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: const Text('Randomization'),
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SwitchListTile(
-                    title: const Text('Randomize ISO and shutter'),
-                    value: exposure,
-                    onChanged: (v) => update(() => exposure = v),
-                  ),
-                  for (final e in [
-                    (isoMin, 'Minimum ISO'),
-                    (isoMax, 'Maximum ISO'),
-                    (shutters, 'Shutter seconds / fractions, comma separated'),
-                  ])
-                    TextField(
-                      controller: e.$1,
-                      decoration: InputDecoration(labelText: e.$2),
-                    ),
-                  SwitchListTile(
-                    title: const Text('Randomize dates'),
-                    value: dates,
-                    onChanged: (v) => update(() => dates = v),
-                  ),
-                  TextField(
-                    controller: days,
-                    decoration: const InputDecoration(
-                      labelText: 'Within the past days',
-                    ),
-                  ),
-                  SwitchListTile(
-                    title: const Text('Randomize software when catalogued'),
-                    value: software,
-                    onChanged: (v) => update(() => software = v),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      'Optional location anchor. Leave both coordinates blank to preserve location.',
-                    ),
-                  ),
-                  for (final e in [
-                    (lat, 'Latitude'),
-                    (lon, 'Longitude'),
-                    (alt, 'Altitude (optional)'),
-                    (radius, 'Radius (meters)'),
-                  ])
-                    TextField(
-                      controller: e.$1,
-                      decoration: InputDecoration(labelText: e.$2),
-                    ),
-                  if (dialogError != null)
-                    Text(
-                      dialogError!,
-                      style: TextStyle(color: AppTheme.of(context).error),
-                    ),
-                ],
-              ),
-            ),
+    final catalogItems = widget.controller.cameras.all(await catalog);
+    if (!mounted || widget.controller.busy) return;
+    try {
+      final manual = {
+        ...explicitOverrides,
+        if (_relativeShift != null) ...linkedDateFields,
+      };
+      final model = profile, lens = camera;
+      final draft = GeneratedEdit(
+        model == null || lens == null ? null : (model: model, lens: lens),
+        _patch(allowEmpty: true),
+        settings,
+        _locks,
+      );
+      final generator = DraftGenerator(
+        catalog: cameraChoices(catalogItems),
+        source: widget.session.inspection.kind,
+        writable: supported,
+        present: _sources.expand((e) => e.inspection.metadata.keys).toSet(),
+        canRemove: !_hasCompetingMetadata,
+        hasTrack: _hasTimedMetadata,
+        manual: manual,
+      );
+      final result = await Navigator.push<GeneratedEdit>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => GenerationScreen(
+            draft: draft,
+            engine: generator,
+            last: widget.controller.lastGeneration,
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () {
-                try {
-                  final shutterField = metadataFields.firstWhere(
-                    (f) => f.key == 'exposureTime',
-                  );
-                  final next = RandomizationSettings(
-                    isoMin: int.parse(isoMin.text),
-                    isoMax: int.parse(isoMax.text),
-                    pastDays: int.parse(days.text),
-                    shutters: shutters.text
-                        .split(',')
-                        .map(
-                          (v) =>
-                              (MetadataPatch.parseField(shutterField, v) as num)
-                                  .toDouble(),
-                        )
-                        .toList(),
-                    randomizeExposure: exposure,
-                    randomizeDates: dates,
-                    randomizeSoftware: software,
-                    latitude: lat.text.trim().isEmpty
-                        ? null
-                        : double.parse(lat.text),
-                    longitude: lon.text.trim().isEmpty
-                        ? null
-                        : double.parse(lon.text),
-                    altitude: alt.text.trim().isEmpty
-                        ? null
-                        : double.parse(alt.text),
-                    locationRadiusMeters: double.parse(radius.text),
-                  );
-                  final invalid = next.validate();
-                  if (invalid != null) {
-                    throw FormatException(invalid);
-                  }
-                  Navigator.pop(context, next);
-                } on FormatException catch (e) {
-                  update(() => dialogError = e.message);
-                }
-              },
-              child: const Text('Use settings'),
-            ),
-          ],
         ),
-      ),
-    );
-    for (final c in [isoMin, isoMax, days, shutters, lat, lon, alt, radius]) {
-      c.dispose();
-    }
-    if (result != null && mounted) {
-      _settingsChanged(result);
+      );
+      if (result == null || !mounted || widget.controller.busy) return;
+      final priorDate = _quickDateSelected;
+      final base = result.values;
+      final fullDates = _completeGeneratedDateFamily(
+        MetadataPatch(
+          values: {
+            for (final e in base.values.entries)
+              if (linkedDateFields.contains(e.key)) e.key: e.value,
+          },
+        ),
+      );
+      final filtered = MetadataPatch(
+        values: {
+          for (final e in {...fullDates.values, ...base.values}.entries)
+            if (supported.contains(e.key) &&
+                !base.removals.contains(e.key) &&
+                !(explicitOverrides.contains(e.key) && modes[e.key] == 'keep'))
+              e.key: e.value,
+        },
+        removals: base.removals,
+      );
+      setState(() {
+        settings = result.settings;
+        _autoMatched = _autoMatched && profile?.id == result.choice?.model.id;
+        profile = result.choice?.model;
+        brand = profile?.brand;
+        camera = result.choice?.lens;
+        _locks
+          ..clear()
+          ..addAll(result.locked);
+        _generatedDateFamily = fullDates;
+        _apply(filtered, fromProfile: profile != null, notify: false);
+        _quickDateSelected = priorDate;
+        explicitOverrides.addAll(manual);
+        formError = null;
+      });
+      await widget.controller.rememberGeneration(settings);
+    } on FormatException catch (e) {
+      if (mounted) setState(() => formError = e.message);
     }
   }
 

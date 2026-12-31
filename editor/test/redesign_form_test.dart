@@ -276,6 +276,7 @@ void main() {
         };
       final controller = await mount(tester, bridge);
       expect(find.textContaining('Apple · iPhone 15 Pro Max'), findsOneWidget);
+      final display = tester.widget<Text>(find.textContaining('ISO ')).data;
       await tap(tester, 'chooseMainCamera');
       final profiles = await loadCameraProfiles();
       final profile = profiles.firstWhere(
@@ -285,6 +286,7 @@ void main() {
       await tester.tap(find.text(alternate.name).last);
       await tester.pumpAndSettle();
       await tap(tester, 'useCamera');
+      expect(find.text(display!), findsOneWidget);
       await tap(tester, 'primaryeditAction');
       await tap(tester, 'primaryreviewAction');
       final patch = controller.sessions.single.processing!.metadataPatch!;

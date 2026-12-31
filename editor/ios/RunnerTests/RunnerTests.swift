@@ -958,7 +958,7 @@ class RunnerTests: XCTestCase {
   }
 
   func testFilenameValidationRejectsTraversalAndInvalidExtensions() throws {
-    for name in ["../IMG_1234.JPG", "IMG_1234.EXE", "IMG_123.JPG", "IMG_1234.JPG/other", "output-uuid.jpg"] {
+    for name in ["../IMG_1234.JPG", "IMG_1234.EXE", "IMG_123..JPG", "IMG_1234.JPG/other", "output-uuid.jpg"] {
       XCTAssertThrowsError(try NativeSessionStore.validateOutputDisplayName(name))
     }
     XCTAssertNoThrow(try NativeSessionStore.validateOutputDisplayName("IMG_4827.HEIC"))

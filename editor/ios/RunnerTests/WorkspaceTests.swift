@@ -30,6 +30,40 @@ final class WorkspaceTests: XCTestCase {
         NativeSessionStore(authorize: {}, root: root, previousRoot: old, autoExportRoot: published)
     }
 
+    func testNameTemplatesReserveOnceWithoutReplacingSavedCopiesOrInterruptedWork() async throws {
+        let store = workspace()
+        let first = try await store.importFile(image)
+        let second = try await store.importFile(image)
+        let ids = [first.id, second.id]
+        let key = first.id.uuidString
+        let alt = second.id.uuidString
+        let file = published.appendingPathComponent("Studio 2026.JPG")
+        try FileManager.default.createDirectory(at: published, withIntermediateDirectories: true)
+        let bytes = Data([0x01,0x02,0x03])
+        try bytes.write(to: file)
+        let selection = ["files":[["id":key,"stem":"Studio 2026"],["id":alt,"stem":"studio 2026"]]]
+        let names = try await store.reserveFilenames(selection)
+        XCTAssertEqual(names[key], "Studio 2026-2.JPG")
+        XCTAssertEqual(names[alt], "studio 2026-3.JPG")
+        let fresh = workspace()
+        let again = try await fresh.reserveOutputNames(sessionIDs: Array(ids.reversed()))
+        XCTAssertEqual(names, again)
+        for unsafe in ["../other", ".hidden", "A:B", "a\u{0}", "aux", "a\n", String(repeating: "x", count: 146)] {
+            do {
+                _ = try await fresh.reserveFilenames(["files":[["id":key,"stem":"Other"],["id":alt,"stem":unsafe]]])
+                XCTFail("Invalid stem")
+            } catch NativeMediaError.invalidArgument { }
+        }
+        try await fresh.saveEditorState(["schemaVersion":1,"queue":[["sessionId":key,"status":"failed"]]])
+        do {
+            _ = try await fresh.reserveFilenames(selection)
+            XCTFail("Changed a pending recovery name")
+        } catch NativeMediaError.unsupported { }
+        let intact = try await fresh.reserveOutputNames(sessionIDs: ids)
+        XCTAssertEqual(intact, names)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
     func testReportsUseTheSelectedSourceWithoutEmbeddingPathOrBinaryData() async throws {
         let store = workspace()
         let imported = try await store.importFile(image)

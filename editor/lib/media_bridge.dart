@@ -5,6 +5,7 @@ import 'media_models.dart';
 import 'metadata_patch.dart';
 import 'workspace/job_executor.dart';
 import 'workspace/documents.dart';
+import 'workspace/filenames.dart';
 import 'workspace/workspace_wire.dart';
 
 abstract interface class MediaBridge {
@@ -49,7 +50,8 @@ abstract interface class MediaBridge {
   Future<Map<String, String>?> getHostDevice();
 }
 
-class NativeMediaBridge implements MediaBridge, JobExecutor, DocumentExchange {
+class NativeMediaBridge
+    implements MediaBridge, JobExecutor, DocumentExchange, NamedCopies {
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
   final MethodChannel _channel;
@@ -186,20 +188,45 @@ class NativeMediaBridge implements MediaBridge, JobExecutor, DocumentExchange {
         'sessionIds': sessionIds,
       }),
     );
+    return _reservation(raw, sessionIds);
+  }
+
+  @override
+  Future<Map<String, String>> reserveFilenames(
+    Map<String, String> stems,
+  ) async {
+    if (stems.isEmpty ||
+        stems.length > 100 ||
+        stems.values.any((v) => !validStem(v, maxBytes: 136))) {
+      throw const FormatException('Check your filename preview.');
+    }
+    final result = await _workspace.reserveFilenames(
+      selection: {
+        'files': [
+          for (final e in stems.entries) {'id': e.key, 'stem': e.value},
+        ],
+      },
+    );
+    return _reservation(objectMap(result['names']), stems.keys.toList());
+  }
+
+  Map<String, String> _reservation(
+    Map<String, Object?> raw,
+    List<String> sessionIds,
+  ) {
     if (raw.length != sessionIds.length || !sessionIds.every(raw.containsKey)) {
       throw const FormatException('Invalid output name reservation.');
     }
     final names = <String, String>{};
     for (final id in sessionIds) {
       final name = raw[id];
-      if (name is! String ||
-          !RegExp(r'^IMG_[0-9]{4}\.(JPG|JPEG|HEIC|HEIF|PNG|MP4|MOV)$')
-              .hasMatch(name)) {
+      if (name is! String || !validOutputName(name)) {
         throw const FormatException('Invalid output name reservation.');
       }
       names[id] = name;
     }
-    if (names.values.toSet().length != names.length) {
+    if (names.values.map((e) => e.toUpperCase()).toSet().length !=
+        names.length) {
       throw const FormatException('Invalid output name reservation.');
     }
     return names;

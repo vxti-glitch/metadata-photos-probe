@@ -132,6 +132,12 @@ final class NativeMediaBridge: NSObject {
                     let payload = try await document.read(url)
                     return WorkspaceWire.reply(["document": payload])
                 }
+            case WorkspaceWire.ReserveFilenames.method:
+                let request = try WorkspaceWire.ReserveFilenames(call.arguments)
+                try perform(result: result) {
+                    let names = try await self.store.reserveFilenames(request.selection)
+                    return WorkspaceWire.reply(["names": names])
+                }
             case WorkspaceWire.ExecutePlan.method:
                 let plan = try WorkspaceWire.ExecutePlan(call.arguments)
                 try perform(result: result) {

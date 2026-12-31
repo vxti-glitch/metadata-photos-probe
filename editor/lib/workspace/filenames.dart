@@ -1,0 +1,236 @@
+// Dart · filenames.dart · Flutter · bounded copy names, independent of original paths
+import 'dart:convert';
+import 'dart:math';
+
+import '../media_models.dart';
+
+abstract interface class NamedCopies {
+  Future<Map<String, String>> reserveFilenames(Map<String, String> stems);
+}
+
+enum NamingStyle {
+  camera('IMG_####'),
+  original('Keep original'),
+  counter('Sequential'),
+  digits('Random numbers'),
+  date('Date'),
+  timestamp('Timestamp'),
+  custom('Custom template');
+
+  const NamingStyle(this.label);
+  final String label;
+}
+
+final _allowed = RegExp(
+  r'^[\p{L}\p{N}_()\-][\p{L}\p{M}\p{N} _().\-]*$',
+  unicode: true,
+);
+final _reserved = RegExp(
+  r'^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
+  caseSensitive: false,
+);
+
+bool validStem(String stem, {int maxBytes = 144}) =>
+    stem.length <= maxBytes &&
+    utf8.encode(stem).length <= maxBytes &&
+    _allowed.hasMatch(stem) &&
+    !_reserved.hasMatch(stem) &&
+    !stem.endsWith('.') &&
+    !stem.endsWith(' ') &&
+    !stem.contains('..');
+
+bool validOutputName(String name) {
+  final i = name.lastIndexOf('.');
+  return i > 0 &&
+      const {
+        'JPG',
+        'JPEG',
+        'HEIC',
+        'HEIF',
+        'PNG',
+        'MP4',
+        'MOV',
+      }.contains(name.substring(i + 1)) &&
+      validStem(name.substring(0, i));
+}
+
+String extensionFor(MediaSession source) {
+  final ext = source.displayName.split('.').last.toUpperCase();
+  return switch (source.inspection.kind) {
+    MediaKind.jpeg => ext == 'JPEG' ? 'JPEG' : 'JPG',
+    MediaKind.heic => ext == 'HEIF' ? 'HEIF' : 'HEIC',
+    final kind => kind.name.toUpperCase(),
+  };
+}
+
+class NameOptions {
+  const NameOptions({
+    this.style = NamingStyle.camera,
+    this.prefix = '',
+    this.suffix = '',
+    this.template = '{prefix}{date}_{counter}{suffix}',
+    this.start = 1,
+    this.padding = 4,
+  });
+  final NamingStyle style;
+  final String prefix, suffix, template;
+  final int start, padding;
+  Map<String, Object> toMap() => {
+    'style': style.name,
+    'prefix': prefix,
+    'suffix': suffix,
+    'template': template,
+    'start': start,
+    'padding': padding,
+  };
+  factory NameOptions.decode(Object? raw) {
+    final m = objectMap(raw);
+    final type = NamingStyle.values
+        .where((value) => value.name == m['style'])
+        .firstOrNull;
+    if (type == null || m['start'] is! int || m['padding'] is! int) {
+      throw const FormatException('Check the name pattern.');
+    }
+    final o = NameOptions(
+      style: type,
+      prefix: requiredString(m, 'prefix'),
+      suffix: requiredString(m, 'suffix'),
+      template: requiredString(m, 'template'),
+      start: m['start'] as int,
+      padding: m['padding'] as int,
+    );
+    o.validate();
+    return o;
+  }
+
+  static final slot = RegExp(r'\{([a-z]+)\}');
+  static const tokens = [
+    'prefix',
+    'suffix',
+    'original',
+    'year',
+    'month',
+    'day',
+    'date',
+    'time',
+    'timestamp',
+    'number',
+    'counter',
+  ];
+  void validate() {
+    if (start < 0 || start > 999999999 || padding < 1 || padding > 9) {
+      throw const FormatException(
+        'Use a start from 0 to 999999999 and 1–9 digits.',
+      );
+    }
+    if (template.isEmpty ||
+        template.length > 160 ||
+        prefix.length > 48 ||
+        suffix.length > 48 ||
+        (style == NamingStyle.custom &&
+            slot.allMatches(template).any((m) => !tokens.contains(m[1])))) {
+      throw const FormatException(
+        'Check the template and use supported fields.',
+      );
+    }
+    if (style == NamingStyle.custom &&
+        template.replaceAll(slot, 'x').contains(RegExp('[{}]'))) {
+      throw const FormatException('Close each field with a matching brace.');
+    }
+    for (final token in [
+      prefix,
+      suffix,
+      if (style == NamingStyle.custom) template.replaceAll(slot, 'x'),
+    ]) {
+      if (!validStem('A${token}A', maxBytes: 162)) {
+        throw const FormatException(
+          'Use letters, numbers, spaces, periods, dashes, parentheses or underscores.',
+        );
+      }
+    }
+  }
+
+  /// Reserve against other members of this preview first. The native store
+  /// also checks private reservations, receipts and public copies atomically.
+  Map<String, String> plan(
+    List<MediaSession> sources,
+    Random random,
+    DateTime date,
+  ) {
+    validate();
+    if (sources.isEmpty ||
+        sources.length > 100 ||
+        sources.map((e) => e.id).toSet().length != sources.length) {
+      throw const FormatException('Select 1 to 100 different files.');
+    }
+    String pad(int value) => value.toString().padLeft(2, '0');
+    final y = date.year.toString().padLeft(4, '0'),
+        m = pad(date.month),
+        d = pad(date.day);
+    final day = '$y$m$d',
+        time = '${pad(date.hour)}${pad(date.minute)}${pad(date.second)}';
+    final used = <String>{};
+    final result = <String, String>{};
+    for (final (index, source) in sources.indexed) {
+      final split = source.displayName.lastIndexOf('.');
+      final original = split < 0
+          ? source.displayName
+          : source.displayName.substring(0, split);
+      final ext = extensionFor(source);
+      final counter = (start + index).toString().padLeft(padding, '0');
+      final number = style == NamingStyle.camera
+          ? (1000 + random.nextInt(9000)).toString()
+          : random
+                .nextInt(pow(10, padding).toInt())
+                .toString()
+                .padLeft(padding, '0');
+      final tokens = {
+        'prefix': prefix,
+        'suffix': suffix,
+        'original': original,
+        'year': y,
+        'month': m,
+        'day': d,
+        'date': day,
+        'time': time,
+        'timestamp': '${day}_$time',
+        'number': number,
+        'counter': counter,
+      };
+      final core = switch (style) {
+        NamingStyle.original => original,
+        NamingStyle.camera => 'IMG_$number',
+        NamingStyle.counter => counter,
+        NamingStyle.digits => number,
+        NamingStyle.date => '${day}_$counter',
+        NamingStyle.timestamp => '${day}_$time',
+        NamingStyle.custom => template.replaceAllMapped(
+          slot,
+          (match) => tokens[match[1]]!,
+        ),
+      };
+      final proposed = style == NamingStyle.custom
+          ? core
+          : '$prefix$core$suffix';
+      if (!validStem(proposed, maxBytes: 136)) {
+        throw const FormatException(
+          'Use a shorter name without paths, trailing spaces, double dots or reserved names. Try IMG_#### for unusual originals.',
+        );
+      }
+      var candidate = proposed;
+      var collision = 1;
+      while (!used.add('${candidate.toUpperCase()}.$ext')) {
+        collision++;
+        if (style == NamingStyle.camera) {
+          final value =
+              1000 + ((int.parse(number) - 1000 + collision - 1) % 9000);
+          candidate = '${prefix}IMG_$value$suffix';
+        } else {
+          candidate = '$proposed-$collision';
+        }
+      }
+      result[source.id] = candidate;
+    }
+    return result;
+  }
+}

@@ -9,6 +9,7 @@ import 'camera_profiles.dart';
 import 'camera/library.dart';
 import 'metadata_patch.dart';
 import 'workspace/recovery.dart';
+import 'workspace/filenames.dart';
 import 'workspace/job_executor.dart';
 export 'workspace/recovery.dart' show QueueItem, WorkStage;
 
@@ -32,6 +33,19 @@ class EditorController extends ChangeNotifier {
   final MediaBridge bridge;
   List<SavedPreset> presets = [];
   CameraLibrary cameras = const CameraLibrary();
+  RandomizationSettings? lastGeneration;
+  Object? _unreadableGeneration;
+  Future<void> rememberGeneration(RandomizationSettings settings) async {
+    final previous = lastGeneration;
+    lastGeneration = settings.withoutLocation();
+    try {
+      await _persist();
+    } catch (failure) {
+      lastGeneration = previous;
+      if (!_disposed) recordError(readableError(failure));
+    }
+  }
+
   final Set<String> batchSelection = {};
   List<QueueItem> queue = [];
   List<Object?> _isolatedPresets = [];
@@ -89,6 +103,10 @@ class EditorController extends ChangeNotifier {
       ..._editorState,
       if (_stateRestored) 'automaticSave': automaticSave,
       if (_stateRestored) 'cameras': cameras.toMap(),
+      if (_stateRestored && lastGeneration != null)
+        'generation': lastGeneration!.withoutLocation().toMap(),
+      if (_unreadableGeneration != null)
+        'unreadableGeneration': _unreadableGeneration,
       'schemaVersion': 1,
       if (_stateRestored) 'rejectedPresets': List.of(_isolatedPresets),
       if (_stateRestored) 'rejectedJobs': List.of(_isolatedJobs),
@@ -573,6 +591,7 @@ class EditorController extends ChangeNotifier {
   Future<Map<String, String>> reserveOutputNames(
     List<String> sessionIds, {
     bool background = false,
+    Map<String, String>? stems,
   }) async {
     final previousNotice = notice;
     var names = <String, String>{};
@@ -585,9 +604,23 @@ class EditorController extends ChangeNotifier {
           'Select existing files to prepare their copies.',
         );
       }
-      final reserved = await bridge.reserveOutputNames(List.of(sessionIds));
+      if (stems != null &&
+          (bridge is! NamedCopies ||
+              stems.length != sessionIds.length ||
+              !sessionIds.every(stems.containsKey) ||
+              queue.any(
+                (q) => !q.finished && stems.containsKey(q.sessionId),
+              ))) {
+        throw const FormatException(
+          'Finish the current batch before renaming copies.',
+        );
+      }
+      final reserved = stems == null
+          ? await bridge.reserveOutputNames(List.of(sessionIds))
+          : await (bridge as NamedCopies).reserveFilenames(stems);
       if (reserved.length != sessionIds.length ||
-          reserved.values.toSet().length != reserved.length) {
+          reserved.values.map((v) => v.toUpperCase()).toSet().length !=
+              reserved.length) {
         throw const FormatException('Invalid output name reservation.');
       }
       for (final id in sessionIds) {
@@ -599,8 +632,7 @@ class EditorController extends ChangeNotifier {
         };
         final name = reserved[id];
         if (name == null ||
-            !RegExp(r'^IMG_[0-9]{4}\.(JPG|JPEG|HEIC|HEIF|PNG|MP4|MOV)$')
-                .hasMatch(name) ||
+            !validOutputName(name) ||
             !extensions.any((ext) => name.endsWith('.$ext'))) {
           throw const FormatException('Invalid output name reservation.');
         }
@@ -668,6 +700,15 @@ class EditorController extends ChangeNotifier {
     _isolatedJobs = restored.rejectedJobs;
     automaticSave = state['automaticSave'] != false;
     cameras = CameraLibrary.restore(state['cameras']);
+    lastGeneration = null;
+    if (state['generation'] != null) {
+      try {
+        lastGeneration = RandomizationSettings.decode(state['generation'])
+            .withoutLocation();
+      } on FormatException {
+        _unreadableGeneration = state['generation'];
+      }
+    }
     final isolated = state['isolatedNativeRecords'];
     isolatedSessions = isolated is int && isolated > 0 ? isolated : 0;
     if (restored.isolated > 0 ||

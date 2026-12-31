@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'media_models.dart';
 import 'metadata_patch.dart';
+import 'workspace/generation.dart';
 
 class CameraProfile {
   CameraProfile(
@@ -113,12 +114,14 @@ class RandomizationSettings {
     this.longitude,
     this.altitude,
     this.locationRadiusMeters = 50,
+    this.sampling = const SamplingOptions(),
   });
   final int isoMin, isoMax, pastDays;
   final List<double> shutters;
   final bool randomizeExposure, randomizeDates, randomizeSoftware;
   final double? latitude, longitude, altitude;
   final double locationRadiusMeters;
+  final SamplingOptions sampling;
   String? validate() {
     if (isoMin < 1 ||
         isoMax > 65535 ||
@@ -126,6 +129,7 @@ class RandomizationSettings {
         pastDays < 0 ||
         pastDays > 36500 ||
         shutters.isEmpty ||
+        shutters.length > 100 ||
         shutters.any((s) => !s.isFinite || s < 1e-9 || s > 86400)) {
       return 'Check the ISO, shutter and date ranges.';
     }
@@ -142,8 +146,25 @@ class RandomizationSettings {
             (!altitude!.isFinite || altitude!.abs() > 100000))) {
       return 'Check the location and radius.';
     }
-    return null;
+    if (latitude == null && (altitude != null || sampling.direction != null)) {
+      return 'Choose a location before adding altitude or direction.';
+    }
+    return sampling.validate();
   }
+
+  RandomizationSettings withoutLocation() => RandomizationSettings.decode({
+    ...toMap(),
+    'latitude': null,
+    'longitude': null,
+    'altitude': null,
+    'locationRadiusMeters': 50,
+    'sampling': {...sampling.toMap(), 'direction': null},
+  });
+  DateTime selectDate(Random random, DateTime now) =>
+      sampling.window?.sample(random) ??
+      now.subtract(
+        Duration(seconds: random.nextInt(max(1, pastDays * 86400 + 1))),
+      );
 
   RandomizationSettings withAutomaticDates(bool enabled) =>
       RandomizationSettings.decode({...toMap(), 'randomizeDates': enabled});
@@ -159,6 +180,7 @@ class RandomizationSettings {
     'longitude': longitude,
     'altitude': altitude,
     'locationRadiusMeters': locationRadiusMeters,
+    'sampling': sampling.toMap(),
   };
   factory RandomizationSettings.decode(Object? raw) {
     final m = objectMap(raw);
@@ -206,6 +228,9 @@ class RandomizationSettings {
       longitude: optional('longitude'),
       altitude: optional('altitude'),
       locationRadiusMeters: number('locationRadiusMeters').toDouble(),
+      sampling: m['sampling'] == null
+          ? const SamplingOptions()
+          : SamplingOptions.decode(m['sampling']),
     );
     final invalid = settings.validate();
     if (invalid != null) throw FormatException(invalid);
@@ -227,7 +252,29 @@ class RandomizationSettings {
       'lensMake': profile.lensMake,
       ...camera.fields,
     };
-    if (profile.brand == 'Apple') values['hostComputer'] = 'iPhone';
+    if (!profile.id.startsWith('custom-') &&
+        profile.brand == 'Apple' &&
+        profile.model.startsWith('iPhone')) {
+      values['hostComputer'] = 'iPhone';
+    }
+    values.addAll(independent(kind, random, now).values);
+    if (randomizeSoftware && sampling.software.isEmpty) {
+      final versions = profile.randomization['software'];
+      if (versions is List && versions.isNotEmpty) {
+        values['software'] =
+            versions[random.nextInt(versions.length)] as String;
+      }
+    }
+    if (supportedFields != null) {
+      values.removeWhere((key, value) => !supportedFields.contains(key));
+    }
+    return MetadataPatch(values: values);
+  }
+
+  MetadataPatch independent(MediaKind kind, Random random, DateTime now) {
+    final invalid = validate();
+    if (invalid != null) throw FormatException(invalid);
+    final values = <String, Object>{};
     if (randomizeExposure) {
       values.addAll({
         'iso': isoMin + random.nextInt(isoMax - isoMin + 1),
@@ -238,16 +285,13 @@ class RandomizationSettings {
       });
     }
     if (randomizeSoftware) {
-      final versions = profile.randomization['software'];
-      if (versions is List && versions.isNotEmpty) {
-        values['software'] =
-            versions[random.nextInt(versions.length)] as String;
+      final versions = sampling.software;
+      if (versions.isNotEmpty) {
+        values['software'] = versions[random.nextInt(versions.length)];
       }
     }
     if (randomizeDates) {
-      final date = now.subtract(
-        Duration(seconds: random.nextInt(max(1, pastDays * 86400 + 1))),
-      );
+      final date = selectDate(random, now);
       String two(int v) => v.toString().padLeft(2, '0');
       final dateText =
           '${date.year}:${two(date.month)}:${two(date.day)} ${two(date.hour)}:${two(date.minute)}:${two(date.second)}';
@@ -283,33 +327,28 @@ class RandomizationSettings {
       }
     }
     if (latitude != null && longitude != null) {
-      final distance = sqrt(random.nextDouble()) * locationRadiusMeters;
+      // Follow a great circle so a radius remains bounded near the poles.
+      final arc = sqrt(random.nextDouble()) * locationRadiusMeters / 6371008.8;
       final angle = random.nextDouble() * 2 * pi;
-      final lat = (latitude! + cos(angle) * distance / 111320).clamp(
-        -90.0,
-        90.0,
+      final start = latitude! * pi / 180;
+      final end = asin(
+        (sin(start) * cos(arc) + cos(start) * sin(arc) * cos(angle)).clamp(
+          -1.0,
+          1.0,
+        ),
       );
-      final lon =
-          longitude! +
-          sin(angle) *
-              distance /
-              max(1, 111320 * cos(latitude! * pi / 180).abs());
-      values.addAll({'latitude': lat, 'longitude': ((lon + 180) % 360) - 180});
-      if (altitude != null) {
-        values['altitude'] = (altitude! + (random.nextDouble() * 10 - 5)).clamp(
-          -100000.0,
-          100000.0,
-        );
+      final delta = atan2(
+        sin(angle) * sin(arc) * cos(start),
+        cos(arc) - sin(start) * sin(end),
+      );
+      values['latitude'] = arc == 0 ? latitude! : end * 180 / pi;
+      values['longitude'] = arc == 0
+          ? longitude!
+          : ((longitude! + delta * 180 / pi + 540) % 360) - 180;
+      if (altitude != null) values['altitude'] = altitude!;
+      if (sampling.direction != null && kind.isImage) {
+        values['imageDirection'] = sampling.direction!;
       }
-      if (kind.isImage) {
-        values['imageDirection'] = (random.nextDouble() * 360).clamp(
-          0.0,
-          359.999999,
-        );
-      }
-    }
-    if (supportedFields != null) {
-      values.removeWhere((key, value) => !supportedFields.contains(key));
     }
     return MetadataPatch(values: values);
   }

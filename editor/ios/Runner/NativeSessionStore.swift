@@ -85,7 +85,7 @@ enum NativeFileSystem {
 }
 
 /// Serializes the local journal. Native-only generated relative names are the
-/// sole authority for disk access; Flutter never supplies a URL or filename.
+/// sole authority for disk access. Flutter can request a validated name stem.
 actor NativeSessionStore {
     private struct QualificationKey: Hashable { let session: UUID; let processing: UUID }
     static let maximumSessions = 100
@@ -253,31 +253,84 @@ actor NativeSessionStore {
         return try await processInternal(sessionID: sessionID, cameraPatch: patch, metadataPatch: nil)
     }
 
-    /// Freeze native-generated consumer names before Flutter displays a review.
-    /// This journal transaction accepts identifiers only, never supplied paths.
+    /// Extensions and destinations are always native decisions. Explicit stems
+    /// have a separate route so reviewing a plan can never accidentally rename it.
     func reserveOutputNames(sessionIDs: [UUID]) throws -> [String: String] {
+        try allocate(sessionIDs: sessionIDs, stems: nil)
+    }
+
+    func reserveFilenames(_ selection: [String: Any]) throws -> [String: String] {
+        try load()
+        guard activePlan == nil, selection.count == 1,
+              let rows = selection["files"] as? [[String: String]], !rows.isEmpty,
+              rows.count <= Self.maximumSessions else { throw NativeMediaError.invalidArgument }
+        var ids: [UUID] = []
+        var stems: [UUID: String] = [:]
+        for row in rows {
+            guard row.count == 2, let raw = row["id"], let id = UUID(uuidString: raw), id.uuidString == raw,
+                  let stem = row["stem"], Self.validStem(stem), stems[id] == nil else { throw NativeMediaError.invalidArgument }
+            ids.append(id)
+            stems[id] = stem
+        }
+        if let ledger {
+            for row in try ledger.entries(.jobs) {
+                guard let job = try JSONSerialization.jsonObject(with: row.bytes) as? [String: Any],
+                      let id = job["sessionId"] as? String, let key = UUID(uuidString: id),
+                      let status = job["status"] as? String else { throw NativeMediaError.storage }
+                if stems[key] != nil && !["completed", "skipped"].contains(status) {
+                    throw NativeMediaError.unsupported("Resume or finish the earlier job before renaming its copies.")
+                }
+            }
+        }
+        return try allocate(sessionIDs: ids, stems: stems)
+    }
+
+    private func allocate(sessionIDs: [UUID], stems: [UUID: String]?) throws -> [String: String] {
         try load()
         guard !sessionIDs.isEmpty, sessionIDs.count <= Self.maximumSessions,
               Set(sessionIDs).count == sessionIDs.count else { throw NativeMediaError.invalidArgument }
         var replacement = sessions
         var names = [String: String]()
-        var allocated = Set<String>()
-        for id in sessionIDs {
-            guard let index = replacement.firstIndex(where: { $0.id == id }) else { throw NativeMediaError.notFound }
-            let session = replacement[index]
-            let ext = Self.outputExtension(kind: session.inspection.kind, original: URL(fileURLWithPath: session.sourceName).pathExtension)
-            let name: String
-            if let reserved = session.reservedOutputDisplayName {
-                try requireAvailableReservation(reserved, sessionID: id)
-                name = reserved
-            } else {
-                name = try nextOutputDisplayName(extension: ext, additionallyUsed: allocated)
-                replacement[index].reservedOutputDisplayName = name
+        var used = try usedOutputNames(omitting: Set(sessionIDs))
+        let indexes = Dictionary(uniqueKeysWithValues: sessions.enumerated().map { ($0.element.id, $0.offset) })
+        // Recheck all held names before generating new ones, regardless of order.
+        if stems == nil {
+            for id in sessionIDs {
+                guard let index = indexes[id] else { throw NativeMediaError.notFound }
+                if let existing = replacement[index].reservedOutputDisplayName {
+                    try Self.validateOutputDisplayName(existing)
+                    guard used.insert(existing.uppercased()).inserted else { throw NativeMediaError.storage }
+                    names[id.uuidString] = existing
+                }
             }
-            allocated.insert(name)
+        }
+        var changed = false
+        for id in sessionIDs where names[id.uuidString] == nil {
+            guard let index = indexes[id] else { throw NativeMediaError.notFound }
+            let session = replacement[index]
+            let ext = Self.outputExtension(kind: session.inspection.kind, original: (session.sourceName as NSString).pathExtension).uppercased()
+            let name: String
+            if let stem = stems?[id] {
+                var candidate = "\(stem).\(ext)"
+                var n = 1
+                while used.contains(candidate.uppercased()) {
+                    n += 1
+                    guard n <= 99_999 else { throw NativeMediaError.storage }
+                    candidate = "\(stem)-\(n).\(ext)"
+                }
+                try Self.validateOutputDisplayName(candidate)
+                name = candidate
+            } else {
+                name = try nextOutputDisplayName(extension: ext, excluding: used)
+            }
+            if session.reservedOutputDisplayName != name {
+                replacement[index].reservedOutputDisplayName = name
+                changed = true
+            }
+            used.insert(name.uppercased())
             names[id.uuidString] = name
         }
-        try persist(replacement)
+        if changed { try persist(replacement) }
         return names
     }
 
@@ -584,9 +637,9 @@ actor NativeSessionStore {
         return folder
     }
 
-    private func usedOutputNames(excludingReservation sessionID: UUID? = nil) throws -> Set<String> {
+    private func usedOutputNames(omitting: Set<UUID> = []) throws -> Set<String> {
         var used = Set(sessions.flatMap { $0.history + ($0.processing.map { [$0] } ?? []) }.compactMap(\.outputDisplayName).map { $0.uppercased() })
-        used.formUnion(sessions.filter { $0.id != sessionID }.compactMap(\.reservedOutputDisplayName).map { $0.uppercased() })
+        used.formUnion(sessions.filter { !omitting.contains($0.id) }.compactMap(\.reservedOutputDisplayName).map { $0.uppercased() })
         let names = try FileManager.default.contentsOfDirectory(atPath: exportsDirectory().path)
         guard names.count <= 1200 else { throw NativeMediaError.storage }
         used.formUnion(names.map { $0.uppercased() })
@@ -599,15 +652,14 @@ actor NativeSessionStore {
 
     func requireAvailableReservation(_ name: String, sessionID: UUID) throws {
         try Self.validateOutputDisplayName(name)
-        guard !(try usedOutputNames(excludingReservation: sessionID)).contains(name.uppercased()) else {
+        guard !(try usedOutputNames(omitting: [sessionID])).contains(name.uppercased()) else {
             throw NativeMediaError.storage
         }
     }
 
-    private func nextOutputDisplayName(extension ext: String, additionallyUsed: Set<String> = []) throws -> String {
+    private func nextOutputDisplayName(extension ext: String, excluding names: Set<String>? = nil) throws -> String {
         let safe = try allowedExtension(ext).uppercased()
-        var used = try usedOutputNames()
-        used.formUnion(additionallyUsed.map { $0.uppercased() })
+        let used = try names ?? usedOutputNames()
         let start = Int.random(in: 1000...9999)
         for offset in 0..<9000 {
             let digits = 1000 + (start - 1000 + offset) % 9000
@@ -660,8 +712,16 @@ actor NativeSessionStore {
         return target
     }
 
+    static func validStem(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 144, !value.contains(".."),
+              !value.hasSuffix("."), !value.hasSuffix(" "),
+              value.range(of: #"\A[\p{L}\p{N}_()\-][\p{L}\p{M}\p{N} _().\-]*\z"#, options: .regularExpression) != nil else { return false }
+        return value.range(of: #"\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|\z)"#, options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
     static func validateOutputDisplayName(_ name: String) throws {
-        guard name.range(of: "^IMG_[0-9]{4}\\.(JPG|JPEG|HEIC|HEIF|PNG|MP4|MOV)$", options: .regularExpression) != nil else {
+        guard let dot = name.lastIndex(of: "."), validStem(String(name[..<dot])),
+              ["JPG","JPEG","HEIC","HEIF","PNG","MP4","MOV"].contains(String(name[name.index(after: dot)...])) else {
             throw NativeMediaError.storage
         }
     }
@@ -741,7 +801,7 @@ actor NativeSessionStore {
             guard manifest.schemaVersion == 1, manifest.sessions.count <= Self.maximumSessions,
                   Set(manifest.sessions.map(\.id)).count == manifest.sessions.count else { throw NativeMediaError.storage }
             var reservedNames = Set<String>()
-            let outputNames = Set(manifest.sessions.flatMap { $0.history + ($0.processing.map { [$0] } ?? []) }.compactMap(\.outputDisplayName))
+            let outputNames = Set(manifest.sessions.flatMap { $0.history + ($0.processing.map { [$0] } ?? []) }.compactMap(\.outputDisplayName).map { $0.uppercased() })
             for session in manifest.sessions {
                 guard session.history.count <= 10, session.notes.count <= 100 else { throw NativeMediaError.storage }
                 _ = try ownedFile(session.id, name: session.sourceName)
@@ -749,8 +809,8 @@ actor NativeSessionStore {
                 if let name = session.reservedOutputDisplayName {
                     try Self.validateOutputDisplayName(name)
                     let ext = Self.outputExtension(kind: session.inspection.kind, original: URL(fileURLWithPath: session.sourceName).pathExtension).uppercased()
-                    guard name.hasSuffix(".\(ext)"), reservedNames.insert(name).inserted,
-                          !outputNames.contains(name) else { throw NativeMediaError.storage }
+                    guard name.hasSuffix(".\(ext)"), reservedNames.insert(name.uppercased()).inserted,
+                          !outputNames.contains(name.uppercased()) else { throw NativeMediaError.storage }
                 }
                 for processing in session.history + (session.processing.map { [$0] } ?? []) {
                     guard (processing.patch != nil) != (processing.metadataPatch != nil) else { throw NativeMediaError.storage }
