@@ -105,6 +105,8 @@ class QueueItem {
         : null;
   }
 
+  bool recoveredCommit = false;
+
   /// Restore never starts a second write. Only an exact receipt can repair
   /// a running checkpoint. A 1.x checkpoint has no reliable operation ID.
   void restore(MediaSession? session) {
@@ -125,6 +127,7 @@ class QueueItem {
         stage == WorkStage.failed) {
       if (planId != null && matches(session)) {
         complete(session.processing!);
+        recoveredCommit = true;
         return;
       }
       if (session.processing != null &&

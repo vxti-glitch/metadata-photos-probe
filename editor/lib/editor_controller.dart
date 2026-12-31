@@ -36,6 +36,7 @@ enum EditorOperation {
   loading,
   importing,
   preparingCopies,
+  checkingCopies,
   processing,
   exporting,
   deleting,
@@ -277,6 +278,8 @@ class EditorController extends ChangeNotifier {
   }
 
   bool cancellationRequested = false;
+  int _checkingIndex = 0;
+  int _checkingTotal = 0;
   bool _disposed = false;
   int _generation = 0;
   bool get busy => operation != null;
@@ -290,6 +293,7 @@ class EditorController extends ChangeNotifier {
         !busy &&
         processing != null &&
         !processing.integrity.hasMismatch &&
+        !processing.needsRecheck &&
         (!processing.integrity.needsAcknowledgment || acknowledged);
   }
 
@@ -312,6 +316,10 @@ class EditorController extends ChangeNotifier {
               null => 'Importing and inspecting the original…',
             },
       EditorOperation.preparingCopies => 'Preparing names for your copies…',
+      EditorOperation.checkingCopies =>
+        _checkingIndex == 0
+            ? 'Checking your selection…'
+            : 'Checking copy $_checkingIndex of $_checkingTotal…',
       EditorOperation.processing =>
         'Writing metadata and checking media integrity…',
       EditorOperation.exporting => 'Choose where to save the processed copy…',
@@ -593,10 +601,9 @@ class EditorController extends ChangeNotifier {
 
   bool _reconcileCompletedQueueRows() {
     var changed = false;
+    final byId = {for (final s in _sessions) s.id: s};
     for (final item in queue.where((row) => row.status == 'completed')) {
-      final session = sessions
-          .where((candidate) => candidate.id == item.sessionId)
-          .firstOrNull;
+      final session = byId[item.sessionId];
       final output = session?.processing;
       if (session == null || output == null || !item.matches(session)) {
         item.stage = item.planId == null
@@ -1146,24 +1153,31 @@ class EditorController extends ChangeNotifier {
   Future<void> _verifyRecoveredRows(int generation) async {
     final executor = bridge;
     if (executor is! JobExecutor) return;
+    final byId = {for (final s in _sessions) s.id: s};
     for (final row in queue) {
       if (!_current(generation)) return;
       if (row.stage != WorkStage.completed) continue;
-      final source = _sessions.where((s) => s.id == row.sessionId).firstOrNull;
+      final source = byId[row.sessionId];
       if (source?.processing == null || !row.matches(source!)) continue;
+      // Never open an entire library at startup. A recovered mid-write
+      // commit still gets immediate readback before being marked complete.
+      if (source.processing!.needsRecheck && !row.recoveredCommit) {
+        row.message = 'Check before saving.';
+        continue;
+      }
       try {
         final result = await (executor as JobExecutor).verifyReceipt(
           source.id,
           source.processing!.id,
         );
         if (!_current(generation)) return;
-        if (!row.matches(result) ||
-            result.processing!.id != source.processing!.id) {
+        if (!row.matches(result) || !_sameVerifiedCopy(source, result)) {
           throw const FormatException('The previous copy did not match.');
         }
         _rememberInPlace(result);
         row.complete(result.processing!);
       } catch (_) {
+        if (!_current(generation)) return;
         row.stage = WorkStage.review;
         row.message = 'This copy needs another check before saving.';
       }
@@ -1185,8 +1199,7 @@ class EditorController extends ChangeNotifier {
             )
           : source;
       if (!_current(generation)) return;
-      if (!row.matches(result) ||
-          result.processing!.id != source.processing!.id) {
+      if (!row.matches(result) || !_sameVerifiedCopy(source, result)) {
         throw const FormatException('The saved copy did not match.');
       }
       _rememberInPlace(result);

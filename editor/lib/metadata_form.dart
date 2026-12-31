@@ -1580,6 +1580,14 @@ class _MetadataFormState extends State<MetadataForm>
 
   Widget _buildProcessingResults(BuildContext context, Processing output) {
     final controller = widget.controller;
+    if (output.needsRecheck && !output.integrity.hasMismatch) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text(
+          'Open Save options to check this copy again before saving.',
+        ),
+      );
+    }
     final isMismatch = output.integrity.hasMismatch;
     final needsAck = output.integrity.needsAcknowledgment && !isMismatch;
     final hasWarning = output.integrity.hasAdditionalDetailsWarning;
@@ -1984,7 +1992,13 @@ class _MetadataFormState extends State<MetadataForm>
       final isNew =
           output != null &&
           output.id != _processingIdsBefore[widget.session.id];
-      final canExport = isNew && widget.controller.canExport;
+      final canExport =
+          isNew &&
+          (widget.controller.canExport ||
+              (showOptions &&
+                  output.needsRecheck &&
+                  !output.integrity.hasMismatch &&
+                  !c.busy));
       return [
         FilledButton.icon(
           key: const Key('exportFiles'),
@@ -2042,7 +2056,8 @@ class _MetadataFormState extends State<MetadataForm>
         outputs.every(
           (session) =>
               !session.processing!.integrity.hasMismatch &&
-              (!session.processing!.integrity.needsAcknowledgment ||
+              ((showOptions && session.processing!.needsRecheck) ||
+                  !session.processing!.integrity.needsAcknowledgment ||
                   _acknowledgeBatchExport),
         ) &&
         !widget.controller.busy;

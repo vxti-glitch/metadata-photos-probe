@@ -470,6 +470,18 @@ final class WorkspaceTests: XCTestCase {
         let duplicate = try await restarted.execute(request)
         XCTAssertEqual(duplicate.processing?.id, receipt.id)
         XCTAssertEqual(duplicate.history.count,0)
+        // A warm cached comparison never substitutes for a durable receipt.
+        let db = try WorkspaceLedger(root: root)
+        let key = request.planId.uuidString
+        let saved = try XCTUnwrap(db.read(.prepared, key))
+        try db.transaction { try db.remove(.prepared, key) }
+        do {
+            _ = try await restarted.exportCopyURL(sessionID: source.id, processingID: receipt.id, acknowledgeIncomplete: true)
+            XCTFail("Delivered without the committed job receipt")
+        } catch NativeMediaError.storage {}
+        try db.transaction { try db.set(.prepared, key, saved) }
+        let restored = try await restarted.exportCopyURL(sessionID: source.id, processingID: receipt.id, acknowledgeIncomplete: true)
+        XCTAssertEqual(try WholeFileDigest.sha256(restored), receipt.outputSHA256)
         fields["automaticSave"] = true
         do { _ = try await restarted.execute(WorkspaceWire.ExecutePlan(fields)); XCTFail("Accepted changed plan") }
         catch NativeMediaError.invalidArgument {}

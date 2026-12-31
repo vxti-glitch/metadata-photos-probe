@@ -37,7 +37,7 @@ struct NativeSession: Codable, Sendable {
     var processing: NativeProcessing?
     var history: [NativeProcessing]
 
-    func bridgeMap(previewPath: String? = nil) throws -> [String: Any] {
+    func bridgeMap(previewPath: String? = nil, needsRecheck: Bool = false) throws -> [String: Any] {
         var map: [String: Any] = ["id": id.uuidString, "displayName": displayName,
             "sourceDigest": sourceSHA256, "origin": origin, "createdAt": NativeJSON.timestamp(createdAt),
             "inspection": try NativeJSON.object(inspection), "details": details, "notes": notes]
@@ -51,6 +51,7 @@ struct NativeSession: Codable, Sendable {
                 "patch": patchObject, "outputDigest": processing.outputSHA256,
                 "outputInspection": try NativeJSON.object(processing.outputInspection),
                 "integrity": try NativeJSON.object(processing.integrity)]
+            if needsRecheck { processed["needsRecheck"] = true }
             if let planID = processing.planID { processed["planId"] = planID.uuidString }
             if let name = processing.outputDisplayName { processed["outputDisplayName"] = name }
             if let folder = processing.autoExportFolder { processed["autoExportFolder"] = folder }
@@ -148,14 +149,17 @@ actor NativeSessionStore {
 
     func bridgeMap(_ session: NativeSession) throws -> [String: Any] {
         var previewPath: String?
-        if let name = session.previewName {
-            let url = try confinedPreview(session.id, name: name)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try Self.requireRegularFile(url, maximumBytes: 2 * 1_048_576)
-                previewPath = url.path
-            }
+        // Previews are optional cached derivatives. Never forward
+        // an invalid path or let one stale thumbnail block project recovery.
+        if let name = session.previewName,
+           let url = try? confinedPreview(session.id, name: name),
+           (try? Self.requireRegularFile(url, maximumBytes: 2 * 1_048_576)) != nil {
+            previewPath = url.path
         }
-        return try session.bridgeMap(previewPath: previewPath)
+        let needsRecheck = session.processing.map {
+            qualifiedComparisons[QualificationKey(session: session.id, processing: $0.id)] == nil
+        } ?? false
+        return try session.bridgeMap(previewPath: previewPath, needsRecheck: needsRecheck)
     }
 
     func importFile(_ providerURL: URL, progress: ImportFeedback? = nil) async throws -> NativeSession {
@@ -455,6 +459,8 @@ actor NativeSessionStore {
         try load()
         guard let session = sessions.first(where: { $0.id == sessionID }), let output = session.processing else { throw NativeMediaError.notFound }
         guard output.id == processingID else { throw NativeMediaError.invalidArgument }
+        try validatePlan(session, output: output)
+        try Task.checkCancellation()
         let qualificationKey = QualificationKey(session: sessionID, processing: output.id)
         var comparison = qualifiedComparisons[qualificationKey] ?? output.integrity
         guard !comparison.checks.isEmpty, comparison.status != .mismatch,
@@ -469,15 +475,22 @@ actor NativeSessionStore {
         guard try WholeFileDigest.sha256(url) == output.outputSHA256 else { throw NativeMediaError.processing }
         let source = try ownedFile(sessionID, name: session.sourceName)
         guard try WholeFileDigest.sha256(source) == session.sourceSHA256 else { throw NativeMediaError.processing }
+        try Task.checkCancellation()
         if qualifiedComparisons[qualificationKey] == nil {
             let checked = try await verifyContents(session: session, output: output, source: source, url: url)
             comparison = checked.integrity
-            if let index = sessions.firstIndex(where: { $0.id == sessionID && $0.processing?.id == processingID }) {
+            try Task.checkCancellation()
+            guard let index = sessions.firstIndex(where: {
+                $0.id == sessionID && $0.sourceSHA256 == session.sourceSHA256 &&
+                $0.processing?.id == processingID && $0.processing?.outputSHA256 == output.outputSHA256
+            }) else { throw NativeMediaError.processing }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            if try encoder.encode(checked) != encoder.encode(output) {
                 var replacement = sessions
                 replacement[index].processing = checked
                 try persist(replacement)
             }
-            guard sessions.contains(where: { $0.id == sessionID && $0.processing?.id == processingID }) else { throw NativeMediaError.processing }
             qualifiedComparisons[qualificationKey] = comparison
             guard comparison.status != .mismatch, !comparison.checks.isEmpty,
                   !comparison.checks.contains(where: { $0.status == .failed }) else { throw NativeMediaError.processing }
@@ -489,6 +502,11 @@ actor NativeSessionStore {
             }
         }
         try await authorize()
+        try Task.checkCancellation()
+        guard sessions.contains(where: {
+            $0.id == sessionID && $0.sourceSHA256 == session.sourceSHA256 &&
+            $0.processing?.id == processingID && $0.processing?.outputSHA256 == output.outputSHA256
+        }) else { throw NativeMediaError.processing }
         return url
     }
 

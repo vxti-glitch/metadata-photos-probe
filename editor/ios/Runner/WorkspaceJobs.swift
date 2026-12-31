@@ -76,8 +76,7 @@ extension NativeSessionStore {
         _ = try await exportURL(sessionID: sessionID, processingID: processingID, acknowledgeIncomplete: true)
         guard let item = sessions.first(where: { $0.id == sessionID }),
               let output = item.processing, output.id == processingID else { throw NativeMediaError.notFound }
-        try validatePlan(item, output: output)
-        return item
+    return item
     }
 
     func validatePlan(_ item: NativeSession, output: NativeProcessing) throws {

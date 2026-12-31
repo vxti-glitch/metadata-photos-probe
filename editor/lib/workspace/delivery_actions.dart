@@ -59,6 +59,104 @@ extension DeliveryActions on EditorController {
             ? 'Marked as found by you.'
             : 'Marked as missing. Save again when ready.';
       });
+  bool _sameVerifiedCopy(MediaSession original, MediaSession current) {
+    final before = original.processing;
+    final after = current.processing;
+    final patch = before?.metadataPatch;
+    return before != null &&
+        after != null &&
+        !after.needsRecheck &&
+        readyToSave(current) &&
+        current.id == original.id &&
+        current.sourceDigest == original.sourceDigest &&
+        current.inspection.kind == original.inspection.kind &&
+        after.inspection.kind == current.inspection.kind &&
+        before.id == after.id &&
+        before.outputDigest == after.outputDigest &&
+        before.planId == after.planId &&
+        before.outputDisplayName == after.outputDisplayName &&
+        (patch == null
+            ? after.metadataPatch == null &&
+                  mapEquals(before.patch.toMap(), after.patch.toMap())
+            : after.metadataPatch?.equivalent(patch) == true);
+  }
+
+  /// Refresh only selected results. This operation cannot deliver a file.
+  /// Changes to warnings require a fresh review on the same screen.
+  Future<void> checkRecoveredCopies(List<MediaSession> chosen) {
+    final pending = chosen
+        .where((s) => s.processing?.needsRecheck == true)
+        .toList(growable: false);
+    return _run(EditorOperation.checkingCopies, (generation) async {
+      final api = bridge;
+      final byId = {for (final s in _sessions) s.id: s};
+      final jobs = {for (final row in queue) row.sessionId: row};
+      if (api is! JobExecutor ||
+          pending.isEmpty ||
+          chosen.length > 100 ||
+          chosen.map((e) => e.id).toSet().length != chosen.length ||
+          chosen.map((e) => e.processing?.id).toSet().length != chosen.length ||
+          chosen.any((s) => !identical(s, byId[s.id]) || !readyToSave(s))) {
+        throw const FormatException(
+          'These results changed. Review your copies again.',
+        );
+      }
+      _checkingTotal = pending.length;
+      var failed = 0;
+      try {
+        for (final original in pending) {
+          if (!_current(generation)) return;
+          ++_checkingIndex;
+          _emit();
+          final copy = original.processing!;
+          if (acknowledgedProcessingId == copy.id) {
+            acknowledgedProcessingId = null;
+          }
+          final row = jobs[original.id];
+          final matching = row != null && row.matches(original);
+          try {
+            final result = await (api as JobExecutor).verifyReceipt(
+              original.id,
+              copy.id,
+            );
+            if (!_current(generation)) return;
+            final index = _sessions.indexOf(original);
+            if (index < 0 ||
+                !_sameVerifiedCopy(original, result) ||
+                matching && !row.matches(result)) {
+              throw const FormatException('Recovered copy changed.');
+            }
+            _sessions = List.of(_sessions)..[index] = result;
+            if (selected?.id == original.id) selected = result;
+            if (matching && row.stage != WorkStage.skipped) {
+              row.complete(result.processing!);
+            }
+          } catch (_) {
+            if (!_current(generation)) return;
+            failed++;
+            if (matching && row.stage != WorkStage.skipped) {
+              row.stage = WorkStage.review;
+              row.message =
+                  'Could not verify this copy. Check the original or retry.';
+            }
+          }
+        }
+        if (!_current(generation)) return;
+        await _persist();
+        if (!_current(generation)) return;
+        if (failed > 0) {
+          throw FormatException(
+            'Could not verify $failed of $_checkingTotal. Retry or deselect the unchecked copies.',
+          );
+        }
+        notice = 'Checks finished. Review your selection before saving.';
+      } finally {
+        _checkingIndex = 0;
+        _checkingTotal = 0;
+      }
+    });
+  }
+
   Future<void> deliverCopies(
     Destination where,
     List<MediaSession> chosen, {

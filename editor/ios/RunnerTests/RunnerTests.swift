@@ -573,6 +573,11 @@ class RunnerTests: XCTestCase {
     XCTAssertLessThanOrEqual((properties[kCGImagePropertyPixelWidth as String] as! NSNumber).intValue, 512)
     XCTAssertLessThanOrEqual((properties[kCGImagePropertyPixelHeight as String] as! NSNumber).intValue, 512)
     XCTAssertEqual(try WholeFileDigest.sha256(provider), originalHash)
+    try Data().write(to: preview)
+    let recovered = try await store.bridgeMap(session)
+    XCTAssertNil(recovered["previewPath"])
+    XCTAssertEqual(recovered["sourceDigest"] as? String, originalHash)
+    try bytes.write(to: preview)
     try await store.clear()
     XCTAssertFalse(FileManager.default.fileExists(atPath: preview.path))
     XCTAssertEqual(try WholeFileDigest.sha256(provider), originalHash)
@@ -861,7 +866,15 @@ class RunnerTests: XCTestCase {
     let saved = autosave.appendingPathComponent(try XCTUnwrap(first.outputDisplayName))
     XCTAssertEqual(try WholeFileDigest.sha256(saved), first.outputSHA256)
     let recovered = NativeSessionStore(authorize: {}, root: root, autoExportRoot: autosave)
+    let cold = try await recovered.bridgeList()
+    let coldCount = await recovered.cachedQualificationCount
+    XCTAssertEqual(coldCount, 0)
+    XCTAssertEqual((cold.first?["processing"] as? [String: Any])?["needsRecheck"] as? Bool, true)
     let copy = try await recovered.exportURL(sessionID: item.id, processingID: first.id, acknowledgeIncomplete: false)
+    let warm = try await recovered.bridgeList()
+    let warmCount = await recovered.cachedQualificationCount
+    XCTAssertEqual(warmCount, 1)
+    XCTAssertNil((warm.first?["processing"] as? [String: Any])?["needsRecheck"])
     XCTAssertEqual(try WholeFileDigest.sha256(copy), first.outputSHA256)
     let importedAgain = try await recovered.importFile(saved)
     let second = try await recovered.processMetadata(sessionID: importedAgain.id, patch: MetadataPatch(values: ["iso": .number(500)]))
@@ -920,31 +933,35 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: provider), original)
   }
 
-  private func syntheticMP4(_ url: URL, fileType: AVFileType = .mp4) async throws {
+  func testMeasuredMixedMediaAndDeferredRecovery() async throws {
+    try await measureMixedMediaAndDeferredRecovery()
+  }
+
+  func syntheticMP4(_ url: URL, fileType: AVFileType = .mp4, side: Int = 32, frames: Int = 3) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
     var finished = false
     defer { if !finished { writer.cancelWriting() } }
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
-      AVVideoWidthKey: 32, AVVideoHeightKey: 32])
+      AVVideoWidthKey: side, AVVideoHeightKey: side])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
       sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        kCVPixelBufferWidthKey as String: 32, kCVPixelBufferHeightKey as String: 32])
+        kCVPixelBufferWidthKey as String: side, kCVPixelBufferHeightKey as String: side])
     guard writer.canAdd(input) else { throw ProbeError.writeFailed("Synthetic MP4 input unavailable") }
     writer.add(input)
     guard writer.startWriting() else { throw writer.error ?? ProbeError.writeFailed("Synthetic MP4 writer failed") }
     writer.startSession(atSourceTime: .zero)
-    for frame in 0..<3 {
+    for frame in 0..<frames {
       let deadline = Date().addingTimeInterval(10)
       while !input.isReadyForMoreMediaData {
         guard Date() < deadline, writer.status == .writing else { throw ProbeError.writeFailed("Synthetic MP4 writer stalled") }
         try await Task.sleep(nanoseconds: 10_000_000)
       }
       var pixelBuffer: CVPixelBuffer?
-      guard CVPixelBufferCreate(kCFAllocatorDefault, 32, 32, kCVPixelFormatType_32BGRA, nil, &pixelBuffer) == kCVReturnSuccess,
+      guard CVPixelBufferCreate(kCFAllocatorDefault, side, side, kCVPixelFormatType_32BGRA, nil, &pixelBuffer) == kCVReturnSuccess,
         let pixelBuffer else { throw ProbeError.writeFailed("Synthetic MP4 buffer unavailable") }
       CVPixelBufferLockBaseAddress(pixelBuffer, [])
       if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
-        memset(base, Int32(frame * 50), CVPixelBufferGetBytesPerRow(pixelBuffer) * 32)
+        memset(base, Int32((frame * 50) % 256), CVPixelBufferGetBytesPerRow(pixelBuffer) * side)
       }
       CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
       guard adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 30)) else {

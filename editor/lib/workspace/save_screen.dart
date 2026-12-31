@@ -232,6 +232,37 @@ class _SaveScreenState extends State<SaveScreen> {
   Future<void> _submit() async {
     if (busy || chosen.isEmpty) return;
     final send = selected;
+    if (send.any((s) => s.processing!.needsRecheck)) {
+      setState(() {
+        submitted = true;
+        accepted.removeAll(
+          send
+              .where((s) => s.processing!.needsRecheck)
+              .map((s) => s.processing!.id),
+        );
+      });
+      await c.checkRecoveredCopies(send);
+      if (!mounted) return;
+      final current = {for (final s in c.sessions) s.id: s};
+      setState(() {
+        for (var i = 0; i < available.length; i++) {
+          final before = available[i];
+          final after = current[before.id];
+          if (send.contains(before) &&
+              before.processing!.needsRecheck &&
+              after != null &&
+              before.sourceDigest == after.sourceDigest &&
+              before.processing!.id == after.processing?.id &&
+              before.processing!.outputDigest ==
+                  after.processing?.outputDigest &&
+              after.processing?.needsRecheck == false &&
+              readyToSave(after)) {
+            available[i] = after;
+          }
+        }
+      });
+      return;
+    }
     final previous = receipts.where(
       (r) => r.destination == destination && r.duplicateRisk,
     );
@@ -312,14 +343,18 @@ class _SaveScreenState extends State<SaveScreen> {
                 }),
           title: Text(output.outputDisplayName ?? source.displayName),
           subtitle: Text(
-            '${readableSize(output.inspection.byteCount)} · ${needs
+            '${readableSize(output.inspection.byteCount)} · ${output.needsRecheck
+                ? "Check before saving"
+                : needs
                 ? "Partially verified"
                 : warning
                 ? "Review other details"
                 : "Verified"}',
           ),
         ),
-        if (active && (needs || warning || c.preferences.expandChecks))
+        if (active &&
+            !output.needsRecheck &&
+            (needs || warning || c.preferences.expandChecks))
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Column(
@@ -391,6 +426,7 @@ class _SaveScreenState extends State<SaveScreen> {
       final pending = receipts.any(
         (e) => e.pending && e.destination == destination,
       );
+      final recheck = selected.any((s) => s.processing!.needsRecheck);
       final incomplete = selected.any(
         (s) =>
             s.processing!.integrity.needsAcknowledgment &&
@@ -399,10 +435,7 @@ class _SaveScreenState extends State<SaveScreen> {
       final deliver =
           !busy &&
           count > 0 &&
-          !incomplete &&
-          !pending &&
-          !large &&
-          !c.receiptIssue;
+          (recheck || (!incomplete && !pending && !large && !c.receiptIssue));
       final retry = receipts.any(
         (r) => r.destination == destination && r.outcome.mayRetry,
       );
@@ -415,7 +448,11 @@ class _SaveScreenState extends State<SaveScreen> {
                     r.outcome == SaveOutcome.missing),
           )
           .toList();
-      final status = large
+      final status = recheck
+          ? (submitted
+                ? null
+                : 'Check the selected copies again after reopening the app.')
+          : large
           ? 'Choose fewer copies or export files separately. A ZIP must be under 4 GB.'
           : pending
           ? 'Check the previous save below before sending again.'
@@ -552,7 +589,10 @@ class _SaveScreenState extends State<SaveScreen> {
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: Text(
                                   c.busy
-                                      ? 'Preparing your copies…'
+                                      ? (c.operation ==
+                                                EditorOperation.checkingCopies
+                                            ? c.progressLabel
+                                            : 'Preparing your copies…')
                                       : c.error ?? c.notice!,
                                   style: TextStyle(
                                     color: c.error == null
@@ -569,15 +609,23 @@ class _SaveScreenState extends State<SaveScreen> {
                             ),
                           MainAction(
                             key: const Key('deliverSelection'),
-                            label: retry
+                            label: recheck
+                                ? (count == 1
+                                      ? 'Check copy'
+                                      : 'Check selected copies')
+                                : retry
                                 ? 'Retry · ${destination.verb}'
                                 : destination.verb,
-                            icon: destination.symbol,
+                            icon: recheck
+                                ? CupertinoIcons.checkmark_shield
+                                : destination.symbol,
                             onPressed: deliver ? _submit : null,
                             busy: c.busy,
                           ),
                           if (c.busy &&
-                              c.operation == EditorOperation.exporting &&
+                              (c.operation == EditorOperation.exporting ||
+                                  c.operation ==
+                                      EditorOperation.checkingCopies) &&
                               !c.cancellationRequested)
                             TextButton(
                               onPressed: c.cancel,

@@ -247,6 +247,7 @@ class Processing {
     this.autoExportFolder,
     this.planId,
     this.outputDigest,
+    this.needsRecheck = false,
   });
   final String id;
   final DateTime createdAt;
@@ -256,6 +257,9 @@ class Processing {
   final String? autoExportFolder;
   final String? planId;
   final String? outputDigest;
+
+  /// Set by the current native session, never restored from a saved report.
+  final bool needsRecheck;
   final MediaInspection inspection;
   final IntegrityReport integrity;
   factory Processing.decode(Object? data) {
@@ -269,7 +273,8 @@ class Processing {
     }
     final outputDisplayName = value['outputDisplayName'];
     final autoExportFolder = value['autoExportFolder'];
-    if ((outputDisplayName != null && outputDisplayName is! String) ||
+    if ((value.containsKey('needsRecheck') && value['needsRecheck'] is! bool) ||
+        (outputDisplayName != null && outputDisplayName is! String) ||
         (autoExportFolder != null && autoExportFolder is! String)) {
       throw const FormatException('Invalid output display information.');
     }
@@ -290,6 +295,7 @@ class Processing {
       autoExportFolder: autoExportFolder as String?,
       planId: value['planId'] == null ? null : identifier(value, 'planId'),
       outputDigest: optionalDigest(value, 'outputDigest'),
+      needsRecheck: value['needsRecheck'] == true,
       inspection: MediaInspection.decode(value['outputInspection']),
       integrity: IntegrityReport.decode(value['integrity']),
     );

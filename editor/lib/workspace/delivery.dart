@@ -112,6 +112,7 @@ List<Map<String, Object?>> deliveryTargets(
     final copy = source.processing;
     if (copy == null ||
         !readyToSave(source) ||
+        copy.needsRecheck ||
         !seen.add(source.id) ||
         !outputs.add(copy.id)) {
       throw const FormatException(
