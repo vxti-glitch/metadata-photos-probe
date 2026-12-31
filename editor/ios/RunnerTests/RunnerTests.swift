@@ -253,7 +253,11 @@ class RunnerTests: XCTestCase {
     do {
       _ = try await retry.process(sessionID: imported.id, patch: CameraPatch(make: "Same", model: "Same"))
       XCTFail("A reserved-name collision was silently renamed or accepted")
-    } catch NativeMediaError.storage { }
+    } catch NativeMediaError.outputNameTaken { }
+    do {
+      _ = try await retry.reserveOutputNames(sessionIDs: [imported.id])
+      XCTFail("The existing reservation silently changed")
+    } catch NativeMediaError.outputNameTaken { }
     XCTAssertEqual(try Data(contentsOf: collision), bytes)
     let collisionState = try await retry.list()
     XCTAssertEqual(collisionState.first?.reservedOutputDisplayName, name)
@@ -322,7 +326,7 @@ class RunnerTests: XCTestCase {
     do {
       _ = try await store.process(sessionID: imported.id, patch: CameraPatch(make: "Same", model: "Same"))
       XCTFail("Collision during processing was accepted")
-    } catch NativeMediaError.storage { }
+    } catch NativeMediaError.outputNameTaken { }
     let rows = try await store.list()
     XCTAssertNil(rows.first?.processing)
     XCTAssertEqual(rows.first?.reservedOutputDisplayName, names[imported.id.uuidString])

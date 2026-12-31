@@ -717,11 +717,13 @@ final class WorkspaceTests: XCTestCase {
         do {
             _ = try await store.execute(WorkspaceWire.ExecutePlan(plans[1]))
             XCTFail("A filename claimed outside the app was overwritten")
-        } catch NativeMediaError.storage {
-            let error = NativeMediaBridge.flutterError(NativeMediaError.storage)
+        } catch NativeMediaError.outputNameTaken {
+            let error = NativeMediaBridge.flutterError(NativeMediaError.outputNameTaken)
             failure = ["code": error.code, "message": error.message ?? ""]
         }
-        XCTAssertEqual(failure["code"], "storage")
+        XCTAssertEqual(failure["code"], "name_in_use")
+        XCTAssertTrue(failure["message"]?.contains("Processed Media") == true)
+        XCTAssertFalse(failure["message"]?.contains(occupied.lastPathComponent) == true)
         XCTAssertEqual(try Data(contentsOf: occupied), otherFile)
         let pending = try await store.list()
         XCTAssertEqual(pending.compactMap(\.processing).map(\.id), [originalID])
@@ -754,10 +756,17 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertEqual(try WholeFileDigest.sha256(copy), output.outputSHA256)
             XCTAssertEqual(try WholeFileDigest.sha256(sources[i]), inputs[i].sourceSHA256)
             XCTAssertNotEqual(output.outputSHA256, inputs[i].sourceSHA256)
+            let review = try await reopened.inspectOutput(sessionID: results[i].id, processingID: output.id)
+            let preview = try XCTUnwrap(review["preview"] as? Data)
+            let entries = try XCTUnwrap(review["entries"] as? [[String: String]])
+            XCTAssertFalse(entries.isEmpty)
+            XCTAssertNotNil(UIImage(data: preview))
+            XCTAssertLessThanOrEqual(preview.count, 2_097_152)
             samples.append([
                 "original": try inputs[i].bridgeMap(), "result": try results[i].bridgeMap(),
                 "request": plans[i], "sourceBytes": try Data(contentsOf: sources[i]).base64EncodedString(),
-                "outputBytes": try Data(contentsOf: copy).base64EncodedString()
+                "outputBytes": try Data(contentsOf: copy).base64EncodedString(),
+                "inspection": ["entries": entries, "preview": preview.base64EncodedString()] as [String: Any]
             ])
         }
         let fields = Dictionary(uniqueKeysWithValues: MediaKind.allCases.map {

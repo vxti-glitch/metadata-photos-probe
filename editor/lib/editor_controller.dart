@@ -350,6 +350,10 @@ class EditorController extends ChangeNotifier {
 
   static String classifyErrorCode(String message) {
     final text = message.toLowerCase();
+    if (text.contains('err_name_in_use') ||
+        text.contains('filename is taken')) {
+      return 'ERR_NAME_IN_USE';
+    }
     if (RegExp(r'\bdates?\b').hasMatch(text) ||
         text.contains('datetimeoriginal') ||
         text.contains('iso 8601') ||
@@ -419,6 +423,7 @@ class EditorController extends ChangeNotifier {
         'save_uncertain' ||
         'photo_save' ||
         'zip_limit' => 'ERR_EXPORT_UNREADY',
+        'name_in_use' => 'ERR_NAME_IN_USE',
         'storage' || 'cleanup_pending' => 'ERR_STORAGE_FULL',
         'unsupported' || 'inspection' || 'malformed' => 'ERR_UNSUPPORTED_MEDIA',
         'readback' || 'integrity' => 'ERR_MEDIA_INTEGRITY',

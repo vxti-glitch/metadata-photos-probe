@@ -20,6 +20,7 @@ const supportCodes = {
   'ERR_PROCESSING': 'MET-04',
   'ERR_MEDIA_INTEGRITY': 'VER-01',
   'ERR_EXPORT_UNREADY': 'EXP-01',
+  'ERR_NAME_IN_USE': 'EXP-02',
   'ERR_STORAGE_FULL': 'STO-03',
   'batchFailed': 'BAT-01',
   'needsRecovery': 'REC-01',

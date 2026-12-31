@@ -630,6 +630,17 @@ class NativeMediaBridge
   }
 }
 
+// Render the validated name only in this local job. Shared diagnostics use codes.
+String jobError(Object failure, String? reserved) {
+  if (failure is PlatformException &&
+      failure.code == 'name_in_use' &&
+      reserved != null &&
+      validOutputName(reserved)) {
+    return '$reserved is taken. Check Files → Processed Media. Move or rename the existing file before retrying.';
+  }
+  return readableError(failure);
+}
+
 String readableError(Object error) {
   if (error is PlatformException) {
     switch (error.code) {

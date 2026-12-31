@@ -106,6 +106,19 @@ const List<ErrorGuideItem> kErrorGuideCatalog = [
     proTip: 'Limited Photos access works for items you have authorized. Importing from Files does not require Photos access.',
   ),
   ErrorGuideItem(
+    code: 'ERR_NAME_IN_USE',
+    title: 'Filename already in use',
+    category: 'Storage',
+    cause: 'Another file took the planned name. Both the original and the existing file are safe.',
+    steps: [
+      'In Files, open On My iPhone → Metadata Editor → Processed Media.',
+      'Check the file with the matching name. If you want to keep both, move or rename that file after confirming it is yours.',
+      'Return and retry the affected file. To leave the existing file alone, skip the failed item and start a new edit with a different name.',
+    ],
+    proTip:
+        'A retry keeps the same name and edits. Finished files stay finished.',
+  ),
+  ErrorGuideItem(
     code: 'ERR_STORAGE_FULL',
     title: 'Local Storage or File Access Unavailable',
     category: 'Storage',

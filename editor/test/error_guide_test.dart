@@ -208,13 +208,21 @@ void main() {
     },
   );
 
-  testWidgets('Browse reveals all nine codes including the current issue', (
+  testWidgets('Browse reveals every code including the current issue', (
     tester,
   ) async {
     controller.recordError('Processing failed', code: 'ERR_PROCESSING');
     await pumpGuide(tester);
     await openCatalog(tester);
-    expect(kErrorGuideCatalog, hasLength(9));
+    expect(kErrorGuideCatalog, hasLength(10));
+    expect(kErrorGuideCatalog.map((item) => item.code).toSet(), hasLength(10));
+    expect(
+      kErrorGuideCatalog
+          .singleWhere((item) => item.code == 'ERR_NAME_IN_USE')
+          .steps
+          .join(' '),
+      contains('Processed Media'),
+    );
     for (final item in kErrorGuideCatalog) {
       expect(find.byKey(Key('errorTile_${item.code}')), findsOneWidget);
       expect(find.text(item.cause), findsNothing);

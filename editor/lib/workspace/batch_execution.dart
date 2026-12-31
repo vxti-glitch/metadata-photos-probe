@@ -186,7 +186,7 @@ extension _BatchExecution on EditorController {
               break;
             }
             item.stage = WorkStage.failed;
-            item.message = readableError(failure);
+            item.message = jobError(failure, item.reservedName);
             failureCode = EditorController.classifyFailureCode(
               failure,
               item.message!,

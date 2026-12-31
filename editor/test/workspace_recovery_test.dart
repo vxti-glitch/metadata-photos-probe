@@ -155,6 +155,36 @@ Map<String, MetadataPatch> plan(FakeMediaBridge b) => {
 
 void main() {
   test(
+    'a taken filename survives restart, then retries exactly one plan',
+    () async {
+      final b = DurableLab(2)
+        ..reject.add(sourceId)
+        ..rejectedCode = 'name_in_use';
+      final c = await open(b);
+      await c.processBatch(plan(b));
+      expect(c.queueFailedCount, 1);
+      final failed = c.queue.firstWhere((q) => q.sessionId == sourceId);
+      final originalPlan = failed.planId;
+      final name = failed.reservedName;
+      expect(name, isNotNull);
+      expect(failed.message, contains(name!));
+      expect(failed.message, contains('Files'));
+      expect(failed.message, isNot(contains('journal')));
+      expect(c.recentFailures.first, 'ERR_NAME_IN_USE');
+      final restored = await open(b);
+      expect(restored.recentFailures.first, 'ERR_NAME_IN_USE');
+      final held = restored.queue.firstWhere((q) => q.sessionId == sourceId);
+      expect(held.message, failed.message);
+      b.reject.clear();
+      await restored.retryFile(sourceId);
+      expect(restored.queueCompletedCount, 2);
+      expect(held.planId, originalPlan);
+      expect(held.reservedName, name);
+      expect(held.attempt, 2);
+      expect(b.calls, [sourceId, outputId, sourceId]);
+    },
+  );
+  test(
     'batch failures keep the native classification even with neutral text',
     () async {
       final b = DurableLab(2)

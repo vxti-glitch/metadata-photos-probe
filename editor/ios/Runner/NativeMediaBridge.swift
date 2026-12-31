@@ -898,6 +898,9 @@ final class NativeMediaBridge: NSObject {
         case CleanupFailure.pending:
             code = "cleanup_pending"
             message = "Project removed. Open Storage to retry clearing temporary files."
+        case NativeMediaError.outputNameTaken:
+            code = "name_in_use"
+            message = "This filename is taken. Check Processed Media in Files before trying again."
         case NativeMediaError.storage: code = "storage"; message = "The local media copy or session journal could not be accessed safely."
         case NativeMediaError.unsupported(let detail): code = "unsupported"; message = Self.safeUnsupportedMessage(detail)
         case ProbeError.unsupported(let detail): code = "unsupported"; message = Self.safeUnsupportedMessage(detail)

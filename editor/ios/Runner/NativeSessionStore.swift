@@ -6,6 +6,7 @@ import ProbeCore
 
 enum NativeMediaError: Error {
     case busy, canceled, permission, invalidArgument, notFound, storage, unsupported(String), processing
+    case outputNameTaken
 }
 
 struct NativeProcessing: Codable, Sendable {
@@ -317,7 +318,7 @@ actor NativeSessionStore {
                 guard let index = indexes[id] else { throw NativeMediaError.notFound }
                 if let existing = replacement[index].reservedOutputDisplayName {
                     try Self.validateOutputDisplayName(existing)
-                    guard used.insert(existing.uppercased()).inserted else { throw NativeMediaError.storage }
+                    guard used.insert(existing.uppercased()).inserted else { throw NativeMediaError.outputNameTaken }
                     names[id.uuidString] = existing
                 }
             }
@@ -728,7 +729,7 @@ actor NativeSessionStore {
     func requireAvailableReservation(_ name: String, sessionID: UUID) throws {
         try Self.validateOutputDisplayName(name)
         guard !(try usedOutputNames(omitting: [sessionID])).contains(name.uppercased()) else {
-            throw NativeMediaError.storage
+            throw NativeMediaError.outputNameTaken
         }
     }
 
