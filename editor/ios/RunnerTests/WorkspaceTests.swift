@@ -64,6 +64,37 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
+    func testStorageRemovesOnlyTemporaryCopiesAndKeepsTheVerifiedResult() async throws {
+        let store = workspace()
+        let original = try await store.importFile(image)
+        let patch = MetadataPatch(values: ["make":.string("Apple")], removals: [])
+        let edited = try await store.processMetadata(sessionID: original.id, patch: patch)
+        let output = try XCTUnwrap(edited.processing)
+        let name = try XCTUnwrap(output.outputDisplayName)
+        let publicURL = published.appendingPathComponent(name)
+        let publicBytes = try Data(contentsOf: publicURL)
+        let copy = try await store.exportCopyURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: false)
+        let info = try await store.storageSnapshot()
+        XCTAssertEqual(info["count"] as? Int, 1)
+        XCTAssertEqual(info["sources"] as? Int64, original.inspection.byteCount)
+        XCTAssertEqual(info["history"] as? Int64, output.outputInspection.byteCount)
+        let clean = try await store.clearTemporary()
+        XCTAssertEqual(clean["previews"] as? Int64, 0)
+        XCTAssertEqual(clean["temporary"] as? Int64, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertEqual(try Data(contentsOf: publicURL), publicBytes)
+        let details = try await store.inspectOutput(sessionID: original.id, processingID: output.id)
+        let tags = try XCTUnwrap(details["entries"] as? [[String: String]])
+        XCTAssertTrue(tags.contains { $0["value"] == "Apple" })
+        XCTAssertNotNil(details["preview"] as? Data)
+        do {
+            _ = try await store.inspectOutput(sessionID: original.id, processingID: UUID())
+            XCTFail("Accepted an unrelated output")
+        } catch NativeMediaError.notFound { }
+        let available = try await store.exportURL(sessionID: original.id, processingID: output.id, acknowledgeIncomplete: false)
+        XCTAssertEqual(try Data(contentsOf: available), publicBytes)
+    }
+
     func testReportsUseTheSelectedSourceWithoutEmbeddingPathOrBinaryData() async throws {
         let store = workspace()
         let imported = try await store.importFile(image)

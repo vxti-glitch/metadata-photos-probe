@@ -30,6 +30,13 @@ end
       target.source_build_phase.add_file_reference(reference)
     end
   end
+  if directory == 'Runner'
+    manifest = 'PrivacyInfo.xcprivacy'
+    reference = group.files.find { |entry| entry.path == manifest } || group.new_file(manifest)
+    unless target.resources_build_phase.files_references.include?(reference)
+      target.resources_build_phase.add_file_reference(reference)
+    end
+  end
   dependency = target.package_product_dependencies.find { |entry| entry.product_name == 'ProbeCore' }
   unless dependency
     dependency = project.new(Xcodeproj::Project::Object::XCSwiftPackageProductDependency)

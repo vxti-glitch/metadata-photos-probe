@@ -72,7 +72,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tap(tester, 'primaryeditAction');
-    expect(find.textContaining('1 copies planned'), findsOneWidget);
+    expect(find.textContaining('1 copy planned · 0 skipped'), findsOneWidget);
     await tap(tester, 'primaryreviewAction');
     expect(bridge.processes, 1);
     expect(controller.queue.single.sessionId, nextOutputId);

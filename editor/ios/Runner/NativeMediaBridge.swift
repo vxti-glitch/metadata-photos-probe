@@ -103,6 +103,19 @@ final class NativeMediaBridge: NSObject {
                         try presentExport(urls: [url], token: token); task = nil
                     } catch { finish(token, value: Self.flutterError(error)) }
                 }
+            case WorkspaceWire.StorageSnapshot.method:
+                _ = try WorkspaceWire.StorageSnapshot(call.arguments)
+                try perform(result: result) { WorkspaceWire.reply(try await self.store.storageSnapshot()) }
+            case WorkspaceWire.ClearTemporary.method:
+                _ = try WorkspaceWire.ClearTemporary(call.arguments)
+                try perform(result: result) { WorkspaceWire.reply(try await self.store.clearTemporary()) }
+            case WorkspaceWire.InspectOutput.method:
+                let request = try WorkspaceWire.InspectOutput(call.arguments)
+                try perform(result: result) {
+                    var info = try await self.store.inspectOutput(sessionID: request.sessionId, processingID: request.processingId)
+                    if let data = info["preview"] as? Data { info["preview"] = FlutterStandardTypedData(bytes: data) }
+                    return WorkspaceWire.reply(info)
+                }
             case WorkspaceWire.InspectTags.method:
                 let request = try WorkspaceWire.InspectTags(call.arguments)
                 try perform(result: result) {
@@ -826,119 +839,4 @@ private final class NativePickerDelegate: NSObject, UIDocumentPickerDelegate, PH
     }
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { cancel() }
     private func cancel() { guard !completed else { return }; completed = true; onCancel?(token) }
-}
-
-@MainActor
-final class LocationPickerViewController: UIViewController, MKMapViewDelegate {
-    private let initialLat: Double?
-    private let initialLng: Double?
-    private let onSelect: (CLLocationCoordinate2D?) -> Void
-    private var mapView: MKMapView!
-    private var annotation: MKPointAnnotation?
-    private let instructionView = UIView()
-    private let instructionLabel = UILabel()
-
-    init(initialLat: Double?, initialLng: Double?, onSelect: @escaping (CLLocationCoordinate2D?) -> Void) {
-        self.initialLat = initialLat
-        self.initialLng = initialLng
-        self.onSelect = onSelect
-        super.init(nibName: nil, bundle: nil)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "Select Location"
-        view.backgroundColor = .systemBackground
-
-        mapView = MKMapView(frame: view.bounds)
-        mapView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        mapView.delegate = self
-        mapView.accessibilityHint = "Tap the map to place a location pin."
-        view.addSubview(mapView)
-
-        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        mapView.addGestureRecognizer(gesture)
-
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        mapView.addGestureRecognizer(tap)
-
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Cancel", style: .plain, target: self, action: #selector(cancelTapped))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Apply", style: .done, target: self, action: #selector(applyTapped))
-        navigationItem.rightBarButtonItem?.isEnabled = false
-
-        instructionView.backgroundColor = .secondarySystemBackground
-        instructionView.layer.cornerRadius = 12
-        instructionView.translatesAutoresizingMaskIntoConstraints = false
-        instructionView.isAccessibilityElement = true
-        instructionView.accessibilityLabel = "Tap the map to place a location pin."
-        instructionLabel.text = "Tap the map to place a pin"
-        instructionLabel.textColor = .label
-        instructionLabel.font = .preferredFont(forTextStyle: .subheadline)
-        instructionLabel.adjustsFontForContentSizeCategory = true
-        instructionLabel.textAlignment = .center
-        instructionLabel.numberOfLines = 0
-        instructionLabel.isAccessibilityElement = false
-        instructionLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(instructionView)
-        instructionView.addSubview(instructionLabel)
-        NSLayoutConstraint.activate([
-            instructionView.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
-            instructionView.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            instructionView.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            instructionView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            instructionLabel.leadingAnchor.constraint(equalTo: instructionView.leadingAnchor, constant: 14),
-            instructionLabel.trailingAnchor.constraint(equalTo: instructionView.trailingAnchor, constant: -14),
-            instructionLabel.topAnchor.constraint(equalTo: instructionView.topAnchor, constant: 10),
-            instructionLabel.bottomAnchor.constraint(equalTo: instructionView.bottomAnchor, constant: -10)
-        ])
-
-        if let lat = initialLat, let lng = initialLng, abs(lat) <= 90, abs(lng) <= 180 {
-            let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            setPin(at: coord)
-            mapView.setRegion(MKCoordinateRegion(center: coord, latitudinalMeters: 2000, longitudinalMeters: 2000), animated: false)
-        }
-    }
-
-    @objc private func cancelTapped() {
-        dismiss(animated: true) { self.onSelect(nil) }
-    }
-
-    @objc private func applyTapped() {
-        guard let coord = annotation?.coordinate, CLLocationCoordinate2DIsValid(coord) else { return }
-        dismiss(animated: true) { self.onSelect(coord) }
-    }
-
-    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        if gesture.state == .ended {
-            let point = gesture.location(in: mapView)
-            let coord = mapView.convert(point, toCoordinateFrom: mapView)
-            setPin(at: coord)
-        }
-    }
-
-    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        if gesture.state == .began {
-            let point = gesture.location(in: mapView)
-            let coord = mapView.convert(point, toCoordinateFrom: mapView)
-            setPin(at: coord)
-            let generator = UIImpactFeedbackGenerator(style: .medium)
-            generator.impactOccurred()
-        }
-    }
-
-    func setPin(at coord: CLLocationCoordinate2D) {
-        guard CLLocationCoordinate2DIsValid(coord) else { return }
-        if let existing = annotation {
-            existing.coordinate = coord
-        } else {
-            let pin = MKPointAnnotation()
-            pin.coordinate = coord
-            pin.title = "Target Location"
-            mapView.addAnnotation(pin)
-            annotation = pin
-        }
-        navigationItem.rightBarButtonItem?.isEnabled = true
-        instructionView.isHidden = true
-    }
 }

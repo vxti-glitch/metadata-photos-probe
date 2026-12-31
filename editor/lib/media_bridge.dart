@@ -7,6 +7,7 @@ import 'workspace/job_executor.dart';
 import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
 import 'workspace/workspace_wire.dart';
+import 'workspace/storage.dart';
 
 abstract interface class MediaBridge {
   Future<MediaCapabilities> capabilities();
@@ -51,11 +52,33 @@ abstract interface class MediaBridge {
 }
 
 class NativeMediaBridge
-    implements MediaBridge, JobExecutor, DocumentExchange, NamedCopies {
+    implements
+        MediaBridge,
+        JobExecutor,
+        DocumentExchange,
+        NamedCopies,
+        WorkspaceStorage {
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
   final MethodChannel _channel;
   late final _workspace = WorkspaceWire(_channel);
+
+  @override
+  Future<StorageSnapshot> storageSnapshot() async =>
+      StorageSnapshot.decode(await _workspace.storageSnapshot());
+  @override
+  Future<StorageSnapshot> clearTemporary() async =>
+      StorageSnapshot.decode(await _workspace.clearTemporary());
+  @override
+  Future<OutputReview> inspectOutput(
+    String sessionId,
+    String processingId,
+  ) async => OutputReview.from(
+    await _workspace.inspectOutput(
+      sessionId: sessionId,
+      processingId: processingId,
+    ),
+  );
 
   @override
   Future<List<InspectedTag>> inspectTags(String id) async {

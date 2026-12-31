@@ -11,6 +11,13 @@ import 'workspace/documents.dart';
 import 'workspace/filenames.dart';
 import 'workspace/naming_screen.dart';
 import 'workspace/generation.dart';
+import 'workspace/override_editor.dart';
+import 'workspace/selection_editor.dart';
+import 'workspace/storage.dart';
+import 'workspace/places.dart';
+import 'workspace/location_editor.dart';
+import 'workspace/review.dart';
+import 'workspace/post_review.dart';
 import 'workspace/generation_screen.dart';
 import 'workspace/generator.dart';
 import 'workspace/inspector_screen.dart';
@@ -29,6 +36,7 @@ import 'app_theme.dart';
 import 'media_preview.dart';
 
 part 'workspace/draft_history.dart';
+part 'workspace/review_stage.dart';
 
 enum _FormStage { edit, review, result }
 
@@ -51,17 +59,21 @@ Future<T?> _ownedControllerDialog<T>({
 
 /// Editors keep a separate explicit intent for every field. Empty text never
 /// silently deletes metadata; removal is a deliberate operation.
+typedef DraftStatus = ({int count, bool edited, bool preparing});
+
 class MetadataForm extends StatefulWidget {
   const MetadataForm({
     super.key,
     required this.controller,
     required this.session,
     this.batch = false,
+    this.onDraftStatus,
     this.fillAvailableSpace = false,
   });
   final EditorController controller;
   final MediaSession session;
   final bool batch;
+  final ValueChanged<DraftStatus>? onDraftStatus;
   final bool fillAvailableSpace;
   @override
   State<MetadataForm> createState() => _MetadataFormState();
@@ -82,6 +94,26 @@ class _MetadataFormState extends State<MetadataForm>
   NameOptions _nameOptions = const NameOptions();
   bool _preparingDraft = false;
   bool _startingCopy = false;
+  DraftStatus? _lastStatus;
+  bool _named = false;
+  void _publishStatus() {
+    if (widget.onDraftStatus == null) return;
+    final current = (
+      count: _sources.length,
+      edited:
+          _stage == _FormStage.review ||
+          (_stage == _FormStage.edit && (_history.canUndo || _named)),
+      preparing: _updatingReview || _startingCopy,
+    );
+    if (_lastStatus == current) return;
+    _lastStatus = current;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _lastStatus == current) {
+        widget.onDraftStatus?.call(current);
+      }
+    });
+  }
+
   bool _autoMatched = false;
   bool _viewingExistingCopy = false;
   Map<String, String?> _processingIdsBefore = {};
@@ -102,6 +134,12 @@ class _MetadataFormState extends State<MetadataForm>
   final _history = EditHistory<_Snapshot>((s) => s.signature);
   Duration? _relativeShift;
   Map<String, FileOverride> _exceptions = {};
+  Set<String> _excluded = {};
+  bool _showChangesOnly = true;
+  bool _updatingReview = false;
+  int? _capacity;
+  final _expandedReviews = <String>{};
+  int _visibleReviews = 10;
   bool _appliedFeedback = false;
   Timer? _appliedTimer;
   @override
@@ -233,7 +271,11 @@ class _MetadataFormState extends State<MetadataForm>
 
   List<MediaSession> get _sources => widget.batch
       ? widget.controller.sessions
-            .where((s) => widget.controller.batchSelection.contains(s.id))
+            .where(
+              (s) =>
+                  widget.controller.batchSelection.contains(s.id) &&
+                  !_excluded.contains(s.id),
+            )
             .toList()
       : [widget.session];
 
@@ -254,6 +296,7 @@ class _MetadataFormState extends State<MetadataForm>
     setState(() {
       _reviewedNames = Map.unmodifiable(result.names);
       _nameOptions = result.options;
+      _named = true;
       _reviewedPatches = null;
       _reviewedDraftSignature = null;
       formError = null;
@@ -420,7 +463,9 @@ class _MetadataFormState extends State<MetadataForm>
     }
     return widget.controller.sessions
         .where(
-          (session) => widget.controller.batchSelection.contains(session.id),
+          (session) =>
+              widget.controller.batchSelection.contains(session.id) &&
+              !_excluded.contains(session.id),
         )
         .expand((session) => capabilities.fieldsFor(session.inspection.kind))
         .toSet();
@@ -456,7 +501,11 @@ class _MetadataFormState extends State<MetadataForm>
   bool get _hasCompetingMetadata {
     if (widget.batch) {
       return widget.controller.sessions
-          .where((s) => widget.controller.batchSelection.contains(s.id))
+          .where(
+            (s) =>
+                widget.controller.batchSelection.contains(s.id) &&
+                !_excluded.contains(s.id),
+          )
           .any(
             (s) =>
                 s.inspection.structure['competingMetadata'] == 'true' ||
@@ -480,7 +529,11 @@ class _MetadataFormState extends State<MetadataForm>
   bool get _hasTimedMetadata {
     if (widget.batch) {
       return widget.controller.sessions
-          .where((s) => widget.controller.batchSelection.contains(s.id))
+          .where(
+            (s) =>
+                widget.controller.batchSelection.contains(s.id) &&
+                !_excluded.contains(s.id),
+          )
           .any(
             (s) =>
                 s.inspection.structure['trackTypes']?.contains('meta') ==
@@ -610,7 +663,11 @@ class _MetadataFormState extends State<MetadataForm>
     if (!hasCompeting) {
       final presentKeys = widget.batch
           ? widget.controller.sessions
-                .where((s) => widget.controller.batchSelection.contains(s.id))
+                .where(
+                  (s) =>
+                      widget.controller.batchSelection.contains(s.id) &&
+                      !_excluded.contains(s.id),
+                )
                 .expand((s) => s.inspection.metadata.keys)
                 .toSet()
           : source.inspection.metadata.keys.toSet();
@@ -744,7 +801,8 @@ class _MetadataFormState extends State<MetadataForm>
           (widget.controller.sessions
               .where(
                 (session) =>
-                    widget.controller.batchSelection.contains(session.id),
+                    widget.controller.batchSelection.contains(session.id) &&
+                    !_excluded.contains(session.id),
               )
               .map((session) => '${session.id}:${session.inspection.kind.name}')
               .toList()
@@ -946,12 +1004,18 @@ class _MetadataFormState extends State<MetadataForm>
     return true;
   }
 
-  Future<Map<String, MetadataPatch>> _resolvePatches() async {
+  Future<Map<String, MetadataPatch>> _resolvePatches({
+    bool sharedOnly = false,
+  }) async {
     // Values have already been generated into the draft. Resolving a review
     // shapes the same frozen patch for every file; it never draws new values.
     final sources = widget.batch
         ? widget.controller.sessions
-              .where((s) => widget.controller.batchSelection.contains(s.id))
+              .where(
+                (s) =>
+                    widget.controller.batchSelection.contains(s.id) &&
+                    !_excluded.contains(s.id),
+              )
               .toList()
         : [widget.session];
     var manual = _patch(allowEmpty: true, fields: supported);
@@ -1041,13 +1105,15 @@ class _MetadataFormState extends State<MetadataForm>
       patches,
       Duration(seconds: _batchStaggerSeconds),
     );
-    for (final e in _exceptions.entries) {
-      if (staggered[e.key] != null) {
-        staggered[e.key] = overridePatch(
-          staggered[e.key]!,
-          e.value.patch,
-          keep: e.value.keep,
-        );
+    if (!sharedOnly) {
+      for (final e in _exceptions.entries) {
+        if (staggered[e.key] != null) {
+          staggered[e.key] = overridePatch(
+            staggered[e.key]!,
+            e.value.patch,
+            keep: e.value.keep,
+          );
+        }
       }
     }
     for (final item in staggered.values) {
@@ -1061,6 +1127,7 @@ class _MetadataFormState extends State<MetadataForm>
   Future<void> _quickProcess() async {
     if (_stage != _FormStage.edit ||
         _startingCopy ||
+        _updatingReview ||
         widget.controller.busy ||
         _preparingDraft) {
       return;
@@ -1079,6 +1146,9 @@ class _MetadataFormState extends State<MetadataForm>
       if (edits.values.any((e) => e.values.isEmpty && e.removals.isEmpty) ||
           _hasCompetingMetadata ||
           _hasTimedMetadata ||
+          _space.low(_capacity) ||
+          _pendingUnsupported ||
+          _exceptions.isNotEmpty ||
           _sources.map((s) => s.inspection.kind.isImage).toSet().length > 1) {
         return;
       }
@@ -1089,12 +1159,15 @@ class _MetadataFormState extends State<MetadataForm>
   }
 
   Future<void> _reviewChanges() async {
-    if (_stage != _FormStage.edit ||
+    if (_updatingReview ||
+        _stage != _FormStage.edit ||
         widget.controller.busy ||
         _preparingDraft) {
       return;
     }
+    setState(() => _updatingReview = true);
     try {
+      final pendingSignature = _draftSignature();
       if (_reviewedPatches != null &&
           _reviewedDraftSignature == _draftSignature()) {
         setState(() {
@@ -1105,6 +1178,12 @@ class _MetadataFormState extends State<MetadataForm>
         return;
       }
       final patches = await _resolvePatches();
+      if (!mounted) return;
+      if (pendingSignature != _draftSignature()) {
+        throw const FormatException(
+          'Your edits changed. Review the updated copy.',
+        );
+      }
       if (patches.values.every(
         (patch) => patch.values.isEmpty && patch.removals.isEmpty,
       )) {
@@ -1118,6 +1197,8 @@ class _MetadataFormState extends State<MetadataForm>
           .map((e) => e.key)
           .toList();
       final names = await widget.controller.reserveOutputNames(changedIds);
+      if (!mounted) return;
+      _capacity = await _availableStorage();
       if (!mounted) return;
       if (names.length != changedIds.length) {
         setState(
@@ -1145,16 +1226,20 @@ class _MetadataFormState extends State<MetadataForm>
     } on FormatException catch (e) {
       widget.controller.recordError(e.message);
       if (mounted) setState(() => formError = e.message);
+    } finally {
+      if (mounted) setState(() => _updatingReview = false);
     }
   }
 
   Future<void> _createReviewedCopy() async {
     final patches = _reviewedPatches;
     if (_stage != _FormStage.review ||
+        _updatingReview ||
         patches == null ||
         widget.controller.busy) {
       return;
     }
+    if (_reviewedNames.isEmpty) return;
     if (_draftSignature() != _reviewedDraftSignature) {
       setState(() {
         formError = 'These edits changed. Review your copies again.';
@@ -1214,6 +1299,7 @@ class _MetadataFormState extends State<MetadataForm>
         _reviewedDraftSignature = null;
         _reviewedNames = {};
         _history.clear();
+        _named = false;
       }
       _stage = _FormStage.edit;
     });
@@ -1526,6 +1612,8 @@ class _MetadataFormState extends State<MetadataForm>
             ),
           ),
           _buildMetadataDiffCard(context, widget.session, output),
+          if (widget.fillAvailableSpace)
+            _openComparison(widget.session, output),
           if (hasWarning) ...[
             const SizedBox(height: 12),
             Text(
@@ -1631,6 +1719,7 @@ class _MetadataFormState extends State<MetadataForm>
         !_preparingDraft) {
       _history.observe(_snapshot());
     }
+    _publishStatus();
     final content = _stageContent(context);
     if (!widget.fillAvailableSpace) return content;
     return Column(
@@ -1648,7 +1737,7 @@ class _MetadataFormState extends State<MetadataForm>
 
   Widget _primaryActionBar() {
     final c = widget.controller;
-    final busy = c.busy || _startingCopy;
+    final busy = c.busy || _startingCopy || _updatingReview;
     final colors = AppTheme.of(context);
     return SafeArea(
       top: false,
@@ -1696,7 +1785,7 @@ class _MetadataFormState extends State<MetadataForm>
                             : null,
                         child: Text(
                           widget.batch
-                              ? 'Review ${c.batchSelection.length} files'
+                              ? 'Review ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
                               : 'Review changes',
                           textAlign: TextAlign.center,
                         ),
@@ -1718,7 +1807,7 @@ class _MetadataFormState extends State<MetadataForm>
                 MainAction(
                   key: const Key('processCopy'),
                   label: widget.batch
-                      ? 'Process ${c.batchSelection.length} files'
+                      ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
                       : 'Process copy',
                   icon: CupertinoIcons.check_mark,
                   onPressed: busy || _preparingDraft ? null : _quickProcess,
@@ -1744,7 +1833,9 @@ class _MetadataFormState extends State<MetadataForm>
                     backgroundColor: colors.button,
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: busy ? null : _createReviewedCopy,
+                  onPressed: busy || _reviewedNames.isEmpty
+                      ? null
+                      : _createReviewedCopy,
                   icon: const Icon(CupertinoIcons.check_mark, size: 20),
                   label: Text(
                     widget.batch
@@ -1867,160 +1958,36 @@ class _MetadataFormState extends State<MetadataForm>
     }).toList();
   }
 
-  Widget _reviewContent(BuildContext context) {
-    final patches = _reviewedPatches!;
-    final sessions = widget.controller.sessions
-        .where((session) => patches.containsKey(session.id))
-        .toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Review changes',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          widget.batch
-              ? '${patches.values.where((patch) => patch.values.isNotEmpty || patch.removals.isNotEmpty).length} copies planned · unchanged files will be skipped'
-              : 'Check the requested changes before creating a copy.',
-          style: TextStyle(color: AppTheme.of(context).muted),
-        ),
-        const SizedBox(height: 16),
-        if (widget.batch)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Shared metadata',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  for (final key in ['model', 'iso', 'dateTimeOriginal'])
-                    if (patches.values.first.values.containsKey(key))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          '${_fieldLabel(key)}: ${patches.values.first.values[key]}',
-                        ),
-                      ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'The same supported changes apply to every selected file. Kept fields and unavailable format fields can differ.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        for (final session in sessions)
-          _reviewSessionCard(session, patches[session.id]!),
-        const SizedBox(height: 8),
-        Text(
-          'Fields omitted from this review remain unchanged, including dates and location.',
-          style: TextStyle(
-            color: AppTheme.of(context).muted,
-            fontSize: 12,
-            height: 1.4,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Creating a copy leaves the selected original untouched.',
-          style: TextStyle(color: AppTheme.of(context).muted, fontSize: 13),
-        ),
-      ],
-    );
-  }
-
-  Widget _reviewSessionCard(MediaSession session, MetadataPatch patch) {
-    String originalValue(String key) =>
-        session.inspection.metadata[key] ??
-        (key == 'lensModel' ? session.inspection.metadata['lens'] : null) ??
-        'Not present';
-    final changes = <Widget>[
-      for (final entry in patch.values.entries)
-        ListTile(
-          dense: true,
-          title: Text(_fieldLabel(entry.key)),
-          subtitle: Text('${originalValue(entry.key)}  →  ${entry.value}'),
-        ),
-      for (final key in patch.removals)
-        ListTile(
-          dense: true,
-          title: Text(_fieldLabel(key)),
-          subtitle: Text(
-            session.inspection.metadata[key] == null &&
-                    (key != 'lensModel' ||
-                        session.inspection.metadata['lens'] == null)
-                ? 'Not reported  →  Remove if present'
-                : '${originalValue(key)}  →  Removed',
-          ),
-        ),
-    ];
-    if (widget.fillAvailableSpace) {
-      return Card(
-        margin: const EdgeInsets.only(bottom: 10),
-        child: ExpansionTile(
-          key: ValueKey('reviewFile-${session.id}'),
-          leading: MediaPreview(
-            session: session,
-            height: 48,
-            width: 48,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          title: Text(session.displayName),
-          subtitle: Text(
-            _reviewedNames[session.id] == null
-                ? 'No supported changes — skipped'
-                : '→ ${_reviewedNames[session.id]}',
-          ),
-          children: changes.isEmpty
-              ? [
-                  const ListTile(
-                    title: Text('Unchanged — no copy will be created'),
-                  ),
-                ]
-              : changes,
-        ),
-      );
-    }
-    return Card(
-      color: AppTheme.of(context).surface,
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListTile(
-              title: Text(session.displayName),
-              subtitle: Text(
-                '${session.inspection.kind.label} · ${session.inspection.sizeLabel}',
-              ),
-            ),
-            const Divider(height: 1),
-            if (changes.isEmpty)
-              const ListTile(
-                title: Text('Unchanged — no copy will be created'),
-                subtitle: Text('No supported fields change for this file.'),
-              )
-            else
-              ...changes,
-          ],
-        ),
-      ),
-    );
-  }
-
   String _fieldLabel(String key) =>
       metadataFields
           .where((field) => field.key == key)
           .map((field) => field.label)
           .firstOrNull ??
       key;
+
+  Widget _openComparison(MediaSession source, Processing result) {
+    final service = widget.controller.bridge;
+    return ActionRow(
+      key: Key('compare-${result.id}'),
+      icon: CupertinoIcons.rectangle_on_rectangle,
+      title: 'Compare original and copy',
+      detail: 'Changed fields and remaining details',
+      onTap: widget.controller.busy
+          ? null
+          : () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => CompareCopy(
+                  source: source,
+                  output: result,
+                  store: service is WorkspaceStorage
+                      ? service as WorkspaceStorage
+                      : null,
+                ),
+              ),
+            ),
+    );
+  }
 
   String _integrityStatusLabel(IntegrityReport report) => report.hasMismatch
       ? 'Verification failed'
@@ -2105,7 +2072,11 @@ class _MetadataFormState extends State<MetadataForm>
       );
     }
     final sessions = controller.sessions
-        .where((session) => controller.batchSelection.contains(session.id))
+        .where(
+          (session) =>
+              controller.batchSelection.contains(session.id) &&
+              !_excluded.contains(session.id),
+        )
         .toList();
     final queueById = {
       for (final item in controller.queue) item.sessionId: item,
@@ -2194,11 +2165,13 @@ class _MetadataFormState extends State<MetadataForm>
                   if (_attemptedBatchIds.contains(session.id) &&
                       session.processing != null &&
                       session.processing!.id !=
-                          _processingIdsBefore[session.id])
+                          _processingIdsBefore[session.id]) ...[
                     _integritySummary(
                       session.processing!.integrity,
                       session.processing!.id,
                     ),
+                    _openComparison(session, session.processing!),
+                  ],
                 ],
               ),
             ),
@@ -2368,6 +2341,17 @@ class _MetadataFormState extends State<MetadataForm>
                 icon: CupertinoIcons.location,
                 title: 'Location',
                 value: location,
+                trailing: !enabled || _hasTimedMetadata
+                    ? null
+                    : IconButton(
+                        key: const Key('locationOptions'),
+                        tooltip: 'Coordinates and saved places',
+                        icon: const Icon(
+                          CupertinoIcons.ellipsis_circle,
+                          size: 22,
+                        ),
+                        onPressed: _locationOptions,
+                      ),
                 iconColor: colors.text,
                 valueColor: colors.text,
                 onTap: !enabled || _hasTimedMetadata
@@ -2500,6 +2484,10 @@ class _MetadataFormState extends State<MetadataForm>
   }
 
   void _showSelectionInfo(BuildContext context, List<MediaSession> sources) {
+    if (widget.batch) {
+      unawaited(_editSelection());
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -3783,9 +3771,14 @@ class _MetadataFormState extends State<MetadataForm>
 
   Future<void> _savePreset() async {
     try {
-      final patch = _patch();
+      final exact = _stage == _FormStage.review && !widget.batch
+          ? (_reviewedPatches?[widget.session.id])
+          : null;
+      final patch = exact ?? _patch();
       final text = TextEditingController();
-      var saveRecipe = profileBaseline != null;
+      final canSaveRecipe =
+          profileBaseline != null && (_exceptions.isEmpty || widget.batch);
+      var saveRecipe = canSaveRecipe;
       final name = await _ownedControllerDialog<String>(
         context: context,
         builder: (context) => StatefulBuilder(
@@ -3805,7 +3798,7 @@ class _MetadataFormState extends State<MetadataForm>
                         : validatePresetName(text.text),
                   ),
                 ),
-                if (profileBaseline != null)
+                if (canSaveRecipe)
                   CheckboxListTile(
                     value: saveRecipe,
                     onChanged: (value) =>
@@ -3920,22 +3913,94 @@ class _MetadataFormState extends State<MetadataForm>
     }
   }
 
+  Place? get _currentPoint {
+    final lat = double.tryParse(inputs['latitude']?.text ?? '');
+    final lon = double.tryParse(inputs['longitude']?.text ?? '');
+    if (lat == null ||
+        lon == null ||
+        lat.abs() > 90 ||
+        lon.abs() > 180 ||
+        !lat.isFinite ||
+        !lon.isFinite) {
+      return null;
+    }
+    return Place(
+      lat,
+      lon,
+      altitude: modes['altitude'] == 'set'
+          ? double.tryParse(inputs['altitude']?.text ?? '')
+          : null,
+      direction: modes['imageDirection'] == 'set'
+          ? double.tryParse(inputs['imageDirection']?.text ?? '')
+          : null,
+    );
+  }
+
   Future<void> _selectLocationOnMap() async {
-    final currentLat = double.tryParse(inputs['latitude']?.text ?? '');
-    final currentLon = double.tryParse(inputs['longitude']?.text ?? '');
+    final point = _currentPoint;
     final loc = await widget.controller.pickLocation(
-      latitude: currentLat,
-      longitude: currentLon,
+      latitude: point?.latitude,
+      longitude: point?.longitude,
     );
     if (loc != null && mounted) {
+      await _usePin((
+        action: LocationAction.set,
+        place: Place(loc['latitude']!, loc['longitude']!),
+      ));
+    }
+  }
+
+  Future<void> _locationOptions() async {
+    final change = await Navigator.push<PinChange>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LocationEditor(
+          controller: widget.controller,
+          initial: _currentPoint,
+          allowed: supported,
+          allowRemoval: !_hasCompetingMetadata,
+        ),
+      ),
+    );
+    if (change != null && mounted) await _usePin(change);
+  }
+
+  Future<void> _usePin(PinChange change) async {
+    if (widget.controller.busy || _hasTimedMetadata) return;
+    try {
+      final point = change.place;
+      final patch = point?.sample(random, supported);
+      final remove = change.action == LocationAction.remove;
+      if (remove && _hasCompetingMetadata) {
+        throw const FormatException('Other stores may retain the location.');
+      }
       setState(() {
-        inputs['latitude']?.text = loc['latitude']!.toStringAsFixed(6);
-        inputs['longitude']?.text = loc['longitude']!.toStringAsFixed(6);
-        modes['latitude'] = 'set';
-        modes['longitude'] = 'set';
-        explicitOverrides.add('latitude');
-        explicitOverrides.add('longitude');
+        _locks.removeAll(linkedLocationFields);
+        settings = settings.withoutLocation();
+        for (final key in linkedLocationFields.where(supported.contains)) {
+          final value = patch?.values[key];
+          modes[key] = remove
+              ? 'remove'
+              : value == null
+              ? 'keep'
+              : 'set';
+          inputs[key]?.text =
+              value is num && (key == 'latitude' || key == 'longitude')
+              ? value.toStringAsFixed(6)
+              : value?.toString() ??
+                    widget.session.inspection.metadata[key] ??
+                    '';
+          explicitOverrides.add(key);
+        }
+        formError = null;
       });
+      if (point != null) {
+        await widget.controller.savePlaces(
+          widget.controller.places.visit(point),
+        );
+      }
+    } on FormatException catch (e) {
+      if (mounted) setState(() => formError = e.message);
     }
   }
 

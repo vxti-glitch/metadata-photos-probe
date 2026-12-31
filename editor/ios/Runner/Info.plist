@@ -66,6 +66,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Use your location once to place a pin when you choose Current Location on the map.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose an original photo or video to inspect and edit its embedded metadata on your device.</string>
 	<key>UIFileSharingEnabled</key>

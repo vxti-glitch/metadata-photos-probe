@@ -121,6 +121,25 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(map.annotations[0].coordinate.latitude, selected.latitude, accuracy: 0.000001)
   }
 
+  func testPinMovesWithoutRequestingDevicePosition() throws {
+    let picker = LocationPickerViewController(initialLat: 1, initialLng: 2) { _ in
+      XCTFail("Moving the marker must not commit an edit")
+    }
+    let map = try XCTUnwrap(picker.view.subviews.compactMap { $0 as? MKMapView }.first)
+    XCTAssertFalse(picker.isRequestingLocation)
+    XCTAssertFalse(map.showsUserLocation)
+    let pin = try XCTUnwrap(map.annotations.first as? MKPointAnnotation)
+    let marker = try XCTUnwrap(picker.mapView(map, viewFor: pin))
+    XCTAssertTrue(marker.isDraggable)
+    picker.mapView(map, annotationView: marker, didChange: .starting, fromOldState: .none)
+    pin.coordinate = CLLocationCoordinate2D(latitude: 3, longitude: 4)
+    picker.mapView(map, annotationView: marker, didChange: .ending, fromOldState: .dragging)
+    XCTAssertFalse(picker.isRequestingLocation)
+    XCTAssertEqual(map.annotations.count, 1)
+    XCTAssertEqual(map.annotations.first?.coordinate.latitude, 3)
+    XCTAssertEqual(map.annotations.first?.coordinate.longitude, 4)
+  }
+
   func testLocationPickerRestoresOnlyValidExistingCoordinates() throws {
     let existing = LocationPickerViewController(initialLat: 40.7128, initialLng: -74.0060) { _ in }
     _ = existing.view

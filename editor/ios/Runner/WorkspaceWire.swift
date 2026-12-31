@@ -89,6 +89,31 @@ enum WorkspaceWire {
         }
     }
 
+    struct StorageSnapshot {
+        static let method = "workspace.storageSnapshot"
+        init(_ raw: Any?) throws {
+            _ = try WorkspaceWire.arguments(raw, keys: [])
+        }
+    }
+
+    struct ClearTemporary {
+        static let method = "workspace.clearTemporary"
+        init(_ raw: Any?) throws {
+            _ = try WorkspaceWire.arguments(raw, keys: [])
+        }
+    }
+
+    struct InspectOutput {
+        static let method = "workspace.inspectOutput"
+        let sessionId: UUID
+        let processingId: UUID
+        init(_ raw: Any?) throws {
+            let data = try WorkspaceWire.arguments(raw, keys: ["sessionId", "processingId"])
+            sessionId = try WorkspaceWire.uuid(data["sessionId"])
+            processingId = try WorkspaceWire.uuid(data["processingId"])
+        }
+    }
+
     struct ReserveFilenames {
         static let method = "workspace.reserveFilenames"
         let selection: [String: Any]

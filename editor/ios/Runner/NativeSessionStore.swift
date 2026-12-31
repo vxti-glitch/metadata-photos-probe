@@ -92,8 +92,8 @@ actor NativeSessionStore {
     static let maximumManifestBytes = 2 * 1_048_576
     static let maximumMediaBytes: Int64 = 4 * 1_073_741_824
     private struct Manifest: Codable { let schemaVersion: Int; let sessions: [NativeSession] }
-    private let root: URL
-    private let previewRoot: URL
+    let root: URL
+    let previewRoot: URL
     let autoExportRoot: URL?
     let authorize: @Sendable () async throws -> Void
     private let mediaSizeLimit: Int64
@@ -344,6 +344,7 @@ actor NativeSessionStore {
         try load()
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { throw NativeMediaError.notFound }
         let original = sessions[index]
+        try checkCapacity(for: original.inspection.byteCount)
         if let reserved = original.reservedOutputDisplayName { try requireAvailableReservation(reserved, sessionID: sessionID) }
         guard original.inspection.kind.isImage || cameraPatch?.lens == nil else { throw NativeMediaError.invalidArgument }
         let source = try ownedFile(sessionID, name: original.sourceName)
@@ -737,7 +738,7 @@ actor NativeSessionStore {
         }
     }
 
-    private func removeExports() throws {
+    func removeExports() throws {
         let folder = try exportsDirectory()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         guard files.count <= 1200 else { throw NativeMediaError.storage }
@@ -925,7 +926,7 @@ actor NativeSessionStore {
         try FileManager.default.removeItem(at: directory)
     }
 
-    private func recoverOrphans() throws {
+    func recoverOrphans() throws {
         // Unknown 2.0 objects may be isolates or files from a staged migration.
         // Reclaim only explicit session IDs and known temporary objects there.
         if ledger != nil { return }
@@ -979,7 +980,7 @@ actor NativeSessionStore {
         return url
     }
 
-    private func removePreview(_ id: UUID) throws {
+    func removePreview(_ id: UUID) throws {
         let url = try confinedPreview(id, name: "\(id.uuidString).png")
         if FileManager.default.fileExists(atPath: url.path) { try Self.requireRegularFile(url, minimumBytes: 0); try FileManager.default.removeItem(at: url) }
     }

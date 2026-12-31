@@ -1,16 +1,6 @@
 // Dart · draft_history.dart · Flutter · undoable edits and per-source timestamp corrections
 part of '../metadata_form.dart';
 
-class FileOverride {
-  const FileOverride(this.patch, this.keep);
-  final MetadataPatch patch;
-  final Set<String> keep;
-  Map<String, Object?> toMap() => {
-    'patch': patch.toMap(),
-    'keep': keep.toList()..sort(),
-  };
-}
-
 typedef _Snapshot = ({
   String signature,
   Map<String, String> text,
@@ -23,6 +13,7 @@ typedef _Snapshot = ({
   Set<String> manual,
   Set<String> locked,
   Map<String, FileOverride> exceptions,
+  Set<String> excluded,
   bool matched,
   bool chosen,
   int stagger,
@@ -44,6 +35,7 @@ extension _History on _MetadataFormState {
     matched: _autoMatched,
     chosen: _quickDateSelected,
     exceptions: Map.of(_exceptions),
+    excluded: Set.of(_excluded),
     stagger: _batchStaggerSeconds,
     shift: _relativeShift,
   );
@@ -75,6 +67,7 @@ extension _History on _MetadataFormState {
       _batchStaggerSeconds = s.stagger;
       _relativeShift = s.shift;
       _exceptions = Map.of(s.exceptions);
+      _excluded = Set.of(s.excluded);
       formError = null;
       _reviewedPatches = null;
       _reviewedDraftSignature = null;

@@ -52,6 +52,31 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'selection stays consistent across review and protects a changed draft on back',
+    (tester) async {
+      final bridge = FakeMediaBridge()
+        ..batchImportResult = [fixture(), fixture(id: nextOutputId)];
+      final controller = await launch(tester, bridge: bridge);
+      await tap(tester, 'selectMedia');
+      await tap(tester, 'importFiles');
+      expect(find.text('2 selected'), findsOneWidget);
+      await tap(tester, 'changeSources');
+      await tap(tester, 'include-$nextOutputId');
+      await tap(tester, 'applySelection');
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(find.text('Process 1 file'), findsOneWidget);
+      await tap(tester, 'backToHome');
+      await tap(tester, 'continueEditing');
+      expect(controller.selected, isNotNull);
+      expect(find.text('1 selected'), findsOneWidget);
+      await tap(tester, 'backToHome');
+      await tap(tester, 'discardDraft');
+      expect(controller.selected, isNull);
+      expect(controller.sessions, hasLength(2));
+    },
+  );
+
   testWidgets('home and navigation fit a narrow phone at large text', (
     tester,
   ) async {

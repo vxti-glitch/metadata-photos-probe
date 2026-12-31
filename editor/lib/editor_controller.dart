@@ -9,6 +9,7 @@ import 'camera_profiles.dart';
 import 'camera/library.dart';
 import 'metadata_patch.dart';
 import 'workspace/recovery.dart';
+import 'workspace/places.dart';
 import 'workspace/filenames.dart';
 import 'workspace/job_executor.dart';
 export 'workspace/recovery.dart' show QueueItem, WorkStage;
@@ -33,6 +34,7 @@ class EditorController extends ChangeNotifier {
   final MediaBridge bridge;
   List<SavedPreset> presets = [];
   CameraLibrary cameras = const CameraLibrary();
+  PlaceBook places = const PlaceBook();
   RandomizationSettings? lastGeneration;
   Object? _unreadableGeneration;
   Future<void> rememberGeneration(RandomizationSettings settings) async {
@@ -103,6 +105,7 @@ class EditorController extends ChangeNotifier {
       ..._editorState,
       if (_stateRestored) 'automaticSave': automaticSave,
       if (_stateRestored) 'cameras': cameras.toMap(),
+      if (_stateRestored) 'places': places.toMap(),
       if (_stateRestored && lastGeneration != null)
         'generation': lastGeneration!.withoutLocation().toMap(),
       if (_unreadableGeneration != null)
@@ -695,6 +698,7 @@ class EditorController extends ChangeNotifier {
     }
     final restored = RestoredWorkspace.read(state, sessions);
     presets = restored.presets;
+    places = PlaceBook.read(state['places']);
     queue = restored.jobs;
     _isolatedPresets = restored.rejectedPresets;
     _isolatedJobs = restored.rejectedJobs;
@@ -1619,6 +1623,21 @@ class EditorController extends ChangeNotifier {
   }
 
   Future<void> clearCache() => clear();
+
+  Future<bool> savePlaces(PlaceBook changed) async {
+    if (busy || !_stateRestored) return false;
+    final prior = places;
+    places = changed;
+    try {
+      await _persist();
+      if (!_disposed) _emit();
+      return true;
+    } catch (failure) {
+      if (identical(changed, places)) places = prior;
+      if (!_disposed) recordError(readableError(failure));
+      return false;
+    }
+  }
 
   Future<bool> saveCameras(CameraLibrary changed) async {
     if (busy || !_stateRestored) return false;

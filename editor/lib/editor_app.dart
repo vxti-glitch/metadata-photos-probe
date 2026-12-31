@@ -69,6 +69,12 @@ class EditorHome extends StatefulWidget {
 class _EditorHomeState extends State<EditorHome> {
   late final EditorController controller;
   int _selectedTabIndex = 0;
+  DraftStatus? _draft;
+  bool _confirming = false;
+  void _draftChanged(DraftStatus next) {
+    if (mounted && next != _draft) setState(() => _draft = next);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -90,8 +96,50 @@ class _EditorHomeState extends State<EditorHome> {
     super.dispose();
   }
 
-  void _returnHome() {
-    if (controller.busy || !controller.ready) return;
+  Future<void> _returnHome() async {
+    if (controller.busy ||
+        !controller.ready ||
+        _confirming ||
+        _draft?.preparing == true) {
+      return;
+    }
+    if (_draft?.edited == true) {
+      _confirming = true;
+      final session = controller.selected?.id;
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Leave this edit?'),
+          content: const Text(
+            'Changes you haven’t processed will be lost. Your originals and saved copies will stay the same.',
+          ),
+          actions: [
+            TextButton(
+              key: const Key('continueEditing'),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep editing'),
+            ),
+            TextButton(
+              key: const Key('discardDraft'),
+              onPressed: () => Navigator.pop(ctx, true),
+              style: TextButton.styleFrom(
+                foregroundColor: AppTheme.of(ctx).error,
+              ),
+              child: const Text('Discard edits'),
+            ),
+          ],
+        ),
+      );
+      _confirming = false;
+      if (!mounted ||
+          discard != true ||
+          controller.busy ||
+          !controller.ready ||
+          session != controller.selected?.id) {
+        return;
+      }
+    }
+    _draft = null;
     for (final item in controller.sessions) {
       if (controller.batchSelection.contains(item.id)) {
         controller.toggleBatch(item, false);
@@ -136,7 +184,7 @@ class _EditorHomeState extends State<EditorHome> {
             title: isEditing
                 ? Text(
                     isBatch
-                        ? '${batchSources.length} selected'
+                        ? '${_draft?.count ?? batchSources.length} selected'
                         : 'Edit metadata',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -234,6 +282,7 @@ class _EditorHomeState extends State<EditorHome> {
                         )
                       : isBatch
                       ? MetadataForm(
+                          onDraftStatus: _draftChanged,
                           key: ValueKey(
                             'batch_editor-${controller.batchEditorRevision}-'
                             '${(controller.batchSelection.toList()..sort()).join(',')}',
@@ -253,6 +302,7 @@ class _EditorHomeState extends State<EditorHome> {
                           children: [ImportHome(controller: controller)],
                         )
                       : MetadataForm(
+                          onDraftStatus: _draftChanged,
                           key: ValueKey(session.id),
                           controller: controller,
                           session: session,
