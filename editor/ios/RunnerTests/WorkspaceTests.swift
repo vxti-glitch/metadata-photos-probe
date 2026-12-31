@@ -548,6 +548,47 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try WholeFileDigest.sha256(source), second.sourceSHA256)
     }
 
+    func testManyQuarantinedRecordsDoNotBlockValidEditorState() async throws {
+        let first = workspace()
+        let source = try await first.importFile(image)
+        try await first.saveEditorState(["schemaVersion": 1, "appearance": "dark",
+            "presets": [["name": "Keep me"]]])
+        let db = try WorkspaceLedger(root: root)
+        try db.transaction {
+            for i in 0...500 { try db.set(.broken, "isolated-\(i)", Data([0xff])) }
+        }
+        XCTAssertThrowsError(try db.entries(.broken))
+        let opened = workspace()
+        let state = try await opened.loadEditorState()
+        XCTAssertEqual(state["isolatedNativeRecords"] as? Int, 501)
+        XCTAssertEqual(state["appearance"] as? String, "dark")
+        XCTAssertEqual((state["presets"] as? [[String: String]])?.first?["name"], "Keep me")
+        let restored = try await opened.list()
+        XCTAssertEqual(restored.map(\.id), [source.id])
+        XCTAssertEqual(try db.read(.broken, "isolated-500"), Data([0xff]))
+    }
+
+    func testOversizeReplacementRollsBackWithoutStrandingSavedWork() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let db = try WorkspaceLedger(root: root)
+        let prior = WorkspaceLedger.Entry(key: "original", bytes: Data("original".utf8))
+        try db.transaction { try db.replace(.manifests, [prior]) }
+        let blob = Data(repeating: 0x41, count: 4 * 1_048_576)
+        // Reuse one buffer to cover the aggregate cap without allocating 52 MiB.
+        let tooLarge = (0..<13).map { WorkspaceLedger.Entry(key: String($0), bytes: blob) }
+        let tooMany = (0...100).map { WorkspaceLedger.Entry(key: String($0), bytes: Data([1])) }
+        for rows in [tooLarge, tooMany] {
+            XCTAssertThrowsError(try db.transaction {
+                try db.set(.control, "receipt", Data([1]))
+                try db.replace(.manifests, rows)
+            })
+            let reopened = try WorkspaceLedger(root: root)
+            XCTAssertEqual(try reopened.entries(.manifests).map(\.key), [prior.key])
+            XCTAssertEqual(try reopened.read(.manifests, prior.key), prior.bytes)
+            XCTAssertNil(try reopened.read(.control, "receipt"))
+        }
+    }
+
     func testFailureBeforeCommitAndReopen() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let db = try WorkspaceLedger(root: root)
@@ -690,6 +731,96 @@ final class WorkspaceTests: XCTestCase {
             "sourceDigest": item.sourceSHA256, "attempt": 1, "expectedName": name,
             "automaticSave": true, "patch": ["values": values, "removals": [String]()] as [String: Any]
         ]
+    }
+
+    /// Import real files, process through the same actor and journal used by
+    /// the app and compare every saved byte after reopening the workspace.
+    /// The three scene variants repeat with distinct names as in the phone kit.
+    func testMeasuredNativeBatchesThroughOneHundredFiles() async throws {
+        let files = FileManager.default
+        let sources = folder.appendingPathComponent("sources")
+        try files.createDirectory(at: sources, withIntermediateDirectories: true)
+        let scenes = try (0..<3).map { try CoastFixtures.png($0) }
+        let originals: [(URL, String)] = try (0..<100).map { index in
+            let url = sources.appendingPathComponent("chart-\(index).png")
+            try scenes[index % scenes.count].write(to: url, options: .withoutOverwriting)
+            return (url, try WholeFileDigest.sha256(url))
+        }
+        for size in [1, 5, 10, 25, 50, 100] {
+            let location = folder.appendingPathComponent("batch-\(size)")
+            let destination = folder.appendingPathComponent("saved-\(size)")
+            func openBatch() -> NativeSessionStore {
+                NativeSessionStore(authorize: {}, root: location, previousRoot: old, autoExportRoot: destination)
+            }
+            let store = openBatch()
+            let start = try ResourceSample()
+            var members: [NativeSession] = []
+            for (file, hash) in originals.prefix(size) {
+                let session = try await store.importFile(file)
+                XCTAssertEqual(session.sourceSHA256, hash)
+                members.append(session)
+            }
+            let ids = members.map(\.id)
+            let names = try await store.reserveOutputNames(sessionIDs: ids)
+            XCTAssertEqual(Set(names.values).count, size)
+            let plans = try members.map { item in
+                try WorkspaceWire.ExecutePlan(coastRequest(item, name: XCTUnwrap(names[item.id.uuidString])))
+            }
+            let processing = try start.record("prepare", count: size,
+                bytes: members.reduce(Int64(0)) { $0 + $1.inspection.byteCount }, batch: true)
+            var copies: [UUID: String] = [:]
+            var outputIDs = Set<UUID>()
+            var outputBytes: Int64 = 0
+            for plan in plans {
+                let item = try await store.execute(plan)
+                let output = try XCTUnwrap(item.processing)
+                XCTAssertEqual(item.id, plan.sessionId)
+                XCTAssertTrue(outputIDs.insert(output.id).inserted)
+                XCTAssertTrue(NativeSessionStore.isFullyVerified(output.integrity))
+                XCTAssertEqual(output.outputDisplayName, plan.expectedName)
+                XCTAssertEqual(output.planID, plan.planId)
+                XCTAssertEqual(output.metadataPatch?.values, plan.patch.values)
+                XCTAssertNotNil(output.autoExportFolder)
+                try output.metadataPatch?.validateReadback(output.outputInspection)
+                XCTAssertNotEqual(output.outputSHA256, item.sourceSHA256)
+                copies[item.id] = output.outputSHA256
+                outputBytes += output.outputInspection.byteCount
+            }
+            let reload = try processing.record("writeAndSave", count: size, bytes: outputBytes, batch: true)
+            let fresh = openBatch()
+            let restored = try await fresh.list()
+            let history = try await fresh.deliveryHistory()
+            let rows = try XCTUnwrap(history["items"] as? [[String:String]])
+            try reload.record("reopen", count: size, batch: true)
+            XCTAssertEqual(restored.count, ids.count)
+            XCTAssertEqual(Set(restored.map(\.id)), Set(ids))
+            XCTAssertEqual(rows.count, size)
+            XCTAssertEqual(Set(rows.compactMap { $0["id"] }), Set(outputIDs.map(\.uuidString)))
+            XCTAssertTrue(rows.allSatisfy { $0["state"] == "saved" && $0["kind"] == "automatic" })
+            XCTAssertEqual(Set(try files.contentsOfDirectory(atPath: destination.path)), Set(names.values))
+            let origins = Dictionary(uniqueKeysWithValues: zip(ids, originals.prefix(size)))
+            for item in restored {
+                let origin = try XCTUnwrap(origins[item.id])
+                let output = try XCTUnwrap(item.processing)
+                let name = try XCTUnwrap(names[item.id.uuidString])
+                XCTAssertEqual(output.outputSHA256, copies[item.id])
+                XCTAssertEqual(try WholeFileDigest.sha256(destination.appendingPathComponent(name)), output.outputSHA256)
+                XCTAssertEqual(try WholeFileDigest.sha256(origin.0), origin.1)
+                XCTAssertEqual(item.sourceSHA256, origin.1)
+            }
+            let last = try XCTUnwrap(plans.last)
+            let sample = try XCTUnwrap(restored.first { $0.id == last.sessionId }?.processing)
+            let replay = try await fresh.execute(last)
+            XCTAssertEqual(replay.processing?.id, sample.id)
+            if size == 100 {
+                do {
+                    _ = try await fresh.importFile(originals[0].0)
+                    XCTFail("A full workspace must keep every existing session")
+                } catch ImportIssue.full {}
+                let retained = try await openBatch().list()
+                XCTAssertEqual(retained.map(\.id), restored.map(\.id))
+            }
+        }
     }
 
     func testSharedEditPersistsThreeDistinctCopiesThroughConflictAndRestart() async throws {

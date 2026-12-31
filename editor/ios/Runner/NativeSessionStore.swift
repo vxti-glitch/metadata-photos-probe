@@ -261,6 +261,9 @@ actor NativeSessionStore {
                 session.notes.append("The display preview is a separate image capped at 512 pixels; it is never processed or exported as media.")
             }
         }
+        // Two transfers can start with one free place. The other may finish
+        // while inspection awaits a preview. Report capacity, not disk damage.
+        guard sessions.count < Self.maximumSessions else { throw ImportIssue.full }
         try Task.checkCancellation()
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: target.path)
         try persist(sessions + [session], accepting: WorkspaceCleanup(importing: id, sourceName: session.sourceName))
@@ -632,7 +635,7 @@ actor NativeSessionStore {
         try load()
         if let ledger {
             var state = try ledger.loadEditor()
-            let isolated = try ledger.entries(.broken).count
+            let isolated = try ledger.isolatedCount()
             if isolated > 0 {
                 state["schemaVersion"] = 1
                 state["isolatedNativeRecords"] = isolated

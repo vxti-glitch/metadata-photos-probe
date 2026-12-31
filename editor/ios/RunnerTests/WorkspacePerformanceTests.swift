@@ -10,7 +10,7 @@ import XCTest
 
 /// Timings are observations from the host running the tests. They are not
 /// device SLAs. Assertions concern the work performed and the data retained.
-private struct ResourceSample {
+struct ResourceSample {
     let uptime: TimeInterval
     let cpu: Int64
     let resident: UInt64
@@ -38,14 +38,15 @@ private struct ResourceSample {
     }
 
     @discardableResult
-    func record(_ task: String, count: Int = 1, bytes: Int64 = 0) throws -> ResourceSample {
+    func record(_ task: String, count: Int = 1, bytes: Int64 = 0, batch: Bool = false) throws -> ResourceSample {
         let end = try ResourceSample()
         let wall = Int64((end.uptime - uptime) * 1_000_000)
         let fields: [String: Any] = ["stage": task, "wallUs": wall, "cpuUs": end.cpu - cpu,
             "startResident": resident, "endResident": end.resident, "processPeak": end.peak,
             "bytes": bytes, "count": count]
         let line = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
-        print("EDITOR_PERFORMANCE " + String(decoding: line, as: UTF8.self))
+        let prefix = batch ? "EDITOR_BATCH " : "EDITOR_PERFORMANCE "
+        print(prefix + String(decoding: line, as: UTF8.self))
         return end
     }
 }

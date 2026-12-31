@@ -159,6 +159,12 @@ final class WorkspaceLedger {
         }
     }
 
+    // Counting quarantined rows must never deserialize untrusted records
+    // or inherit the much smaller working-set limit for live editor data.
+    func isolatedCount() throws -> Int {
+        try scalar("SELECT count(*) FROM broken")
+    }
+
     func entries(_ bucket: Bucket, key: String? = nil, limit: Int = 500) throws -> [Entry] {
         let whereClause = key == nil ? "" : "WHERE id=?"
         return try query("SELECT id,body FROM \(bucket.rawValue) \(whereClause) ORDER BY position,id") { s in
@@ -184,6 +190,18 @@ final class WorkspaceLedger {
     func replace(_ bucket: Bucket, _ items: [Entry]) throws {
         guard level == 1, items.count <= 500, Set(items.map(\.key)).count == items.count else {
             throw NativeMediaError.storage
+        }
+        // A committed table must be loadable on the next launch. Check the
+        // aggregate before retiring any row, including on legacy migration.
+        if bucket == .manifests {
+            guard items.count <= NativeSessionStore.maximumSessions else { throw NativeMediaError.storage }
+        }
+        var remaining = Self.maxRead
+        for item in items {
+            guard !item.bytes.isEmpty, item.bytes.count <= min(remaining, Self.maxRow) else {
+                throw NativeMediaError.storage
+            }
+            remaining -= item.bytes.count
         }
         let keys = Set(items.map(\.key))
         try query("SELECT id FROM \(bucket.rawValue)") { s in
