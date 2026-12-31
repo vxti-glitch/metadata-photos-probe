@@ -145,11 +145,15 @@ struct InspectionReport {
                 let size = try? await track.load(.naturalSize)
                 let transform = try? await track.load(.preferredTransform)
                 if let size, let transform {
-                    let display = size.applying(transform)
+                    let display = CGRect(origin: .zero, size: size).applying(transform).standardized.size
                     if display.width.isFinite && display.height.isFinite {
                         report.add(group, "Dimensions", String(format: "%.0f × %.0f", abs(display.width), abs(display.height)))
                     }
-                    report.add(group, "Orientation transform", NSStringFromCGAffineTransform(transform))
+                    let coefficients = [transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty]
+                    if coefficients.allSatisfy({ $0.isFinite }) {
+                        report.add(group, "Orientation transform",
+                                   coefficients.map { String(Double($0)) }.joined(separator: ", "))
+                    }
                 }
                 let rate = (try? await track.load(.nominalFrameRate)) ?? 0
                 if rate.isFinite, rate > 0 {

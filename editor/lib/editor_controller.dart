@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'app_brand.dart';
 import 'camera_profiles.dart';
+import 'camera/library.dart';
 import 'metadata_patch.dart';
 import 'workspace/recovery.dart';
 import 'workspace/job_executor.dart';
@@ -30,6 +31,7 @@ class EditorController extends ChangeNotifier {
   EditorController(this.bridge);
   final MediaBridge bridge;
   List<SavedPreset> presets = [];
+  CameraLibrary cameras = const CameraLibrary();
   final Set<String> batchSelection = {};
   List<QueueItem> queue = [];
   List<Object?> _isolatedPresets = [];
@@ -86,6 +88,7 @@ class EditorController extends ChangeNotifier {
     final state = <String, Object?>{
       ..._editorState,
       if (_stateRestored) 'automaticSave': automaticSave,
+      if (_stateRestored) 'cameras': cameras.toMap(),
       'schemaVersion': 1,
       if (_stateRestored) 'rejectedPresets': List.of(_isolatedPresets),
       if (_stateRestored) 'rejectedJobs': List.of(_isolatedJobs),
@@ -664,9 +667,12 @@ class EditorController extends ChangeNotifier {
     _isolatedPresets = restored.rejectedPresets;
     _isolatedJobs = restored.rejectedJobs;
     automaticSave = state['automaticSave'] != false;
+    cameras = CameraLibrary.restore(state['cameras']);
     final isolated = state['isolatedNativeRecords'];
     isolatedSessions = isolated is int && isolated > 0 ? isolated : 0;
-    if (restored.isolated > 0 || isolatedSessions > 0) {
+    if (restored.isolated > 0 ||
+        isolatedSessions > 0 ||
+        cameras.isolated.isNotEmpty) {
       notice = 'Some saved items need attention. Other edits are available.';
     }
     _reviewedNames.clear();
@@ -1573,6 +1579,21 @@ class EditorController extends ChangeNotifier {
 
   Future<void> clearCache() => clear();
 
+  Future<bool> saveCameras(CameraLibrary changed) async {
+    if (busy || !_stateRestored) return false;
+    final prior = cameras;
+    cameras = changed;
+    try {
+      await _persist();
+      if (!_disposed) _emit();
+      return true;
+    } catch (failure) {
+      if (identical(changed, cameras)) cameras = prior;
+      if (!_disposed) recordError(readableError(failure));
+      return false;
+    }
+  }
+
   Future<void> rememberSelectedProfile({
     String? brand,
     String? profileId,
@@ -1581,6 +1602,7 @@ class EditorController extends ChangeNotifier {
     selectedBrand = brand;
     selectedProfileId = profileId;
     selectedCameraId = cameraId;
+    if (profileId != null) cameras = cameras.visit(profileId);
     notifyListeners();
     try {
       await _persist();

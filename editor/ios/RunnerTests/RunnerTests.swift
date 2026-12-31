@@ -1183,6 +1183,8 @@ class RunnerTests: XCTestCase {
       XCTAssertTrue(report.contains { $0["name"] == "Dimensions" && !($0["value"] ?? "").isEmpty })
       XCTAssertTrue(report.contains { $0["name"] == "Codec" && !($0["value"] ?? "").isEmpty })
       XCTAssertTrue(report.contains { $0["name"] == "Duration" })
+      let orientation = try XCTUnwrap(report.first { $0["name"] == "Orientation transform" }?["value"])
+      XCTAssertEqual(orientation.components(separatedBy: ", ").compactMap { Double($0) }.count, 6)
       let mapped = try await store.bridgeMap(session)
       let path = try XCTUnwrap(mapped["previewPath"] as? String)
       XCTAssertNotEqual(path, provider.path)

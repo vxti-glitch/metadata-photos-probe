@@ -12,6 +12,8 @@ import 'workspace/inspector_screen.dart';
 import 'workspace/batch_screen.dart';
 
 import 'camera_profiles.dart';
+import 'camera/lens_picker.dart';
+import 'camera/profile_browser.dart';
 import 'editor_controller.dart';
 import 'media_bridge.dart' show simplifyUserError;
 import 'media_models.dart';
@@ -145,6 +147,7 @@ class _MetadataFormState extends State<MetadataForm>
     }
 
     catalog = loadCameraProfiles()
+        .then(widget.controller.cameras.all)
         .then((profiles) async {
           if (mounted) {
             if (widget.fillAvailableSpace) {
@@ -187,7 +190,11 @@ class _MetadataFormState extends State<MetadataForm>
         .where((p) => p.id == widget.controller.selectedProfileId)
         .firstOrNull;
     setState(() {
-      profile ??= matched ?? saved;
+      final preferences = widget.controller.cameras;
+      final preferred = profiles
+          .where((p) => p.id == preferences.primary)
+          .firstOrNull;
+      profile ??= preferred ?? matched ?? saved;
       brand = profile?.brand;
       _autoMatched = matched != null && profile?.id == matched.id;
       final savedCamera = profile?.id == widget.controller.selectedProfileId
@@ -195,7 +202,10 @@ class _MetadataFormState extends State<MetadataForm>
                 .where((c) => c.id == widget.controller.selectedCameraId)
                 .firstOrNull
           : null;
-      camera ??= savedCamera ?? profile?.cameras.firstOrNull;
+      final preferredLens = preferred?.cameras
+          .where((c) => c.id == preferences.lens)
+          .firstOrNull;
+      camera ??= preferredLens ?? savedCamera ?? profile?.cameras.firstOrNull;
       if (profile != null && camera != null) {
         _applySelectedProfile();
       } else {
@@ -1074,16 +1084,14 @@ class _MetadataFormState extends State<MetadataForm>
     BuildContext context,
     List<CameraProfile> availableProfiles,
   ) async {
-    final selected = await showModalBottomSheet<CameraProfile>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.of(context).raised,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => _ModelSearchSheet(
-        availableProfiles: availableProfiles,
-        selectedProfileId: profile?.id,
+    final selected = await Navigator.push<CameraProfile>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProfileBrowser(
+          controller: widget.controller,
+          catalog: availableProfiles,
+          selected: profile,
+        ),
       ),
     );
     if (selected != null && mounted) {
@@ -1138,35 +1146,40 @@ class _MetadataFormState extends State<MetadataForm>
     }
   }
 
-  Future<void> _openCameraPickerSheet(
-    BuildContext context,
-    List<ProfileCamera> cameras,
-  ) async {
-    final selected = await showModalBottomSheet<ProfileCamera>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.of(context).raised,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => _CameraPickerSheet(
-        cameras: cameras,
-        selectedCameraId: camera?.id,
-        profileModel: profile?.model,
+  Future<void> _openCameraPickerSheet(BuildContext context) async {
+    final profiles = await catalog;
+    if (!mounted || !context.mounted || profile == null || camera == null) {
+      return;
+    }
+    final choice = await Navigator.push<LensChoice>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LensPicker(
+          controller: widget.controller,
+          catalog: profiles,
+          matched: _autoMatched,
+          initial: (profile: profile!, camera: camera!),
+        ),
       ),
     );
-    if (selected != null && mounted && selected.id != camera?.id) {
-      setState(() {
-        camera = selected;
-        _appliedFeedback = false;
-        _applySelectedProfile();
-      });
-      widget.controller.rememberSelectedProfile(
-        brand: brand ?? profile?.brand,
-        profileId: profile?.id,
-        cameraId: selected.id,
-      );
+    if (!mounted ||
+        choice == null ||
+        (choice.profile.id == profile?.id && choice.camera.id == camera?.id)) {
+      return;
     }
+    setState(() {
+      _autoMatched = _autoMatched && choice.profile.id == profile?.id;
+      profile = choice.profile;
+      brand = choice.profile.brand;
+      camera = choice.camera;
+      _appliedFeedback = false;
+      _applySelectedProfile();
+    });
+    await widget.controller.rememberSelectedProfile(
+      brand: brand,
+      profileId: profile?.id,
+      cameraId: camera?.id,
+    );
   }
 
   Widget _buildSelectorField({
@@ -2154,7 +2167,9 @@ class _MetadataFormState extends State<MetadataForm>
               onTap: !enabled
                   ? null
                   : () async {
-                      final profiles = await catalog;
+                      final profiles = widget.controller.cameras.all(
+                        await catalog,
+                      );
                       if (mounted && context.mounted) {
                         await _openModelSearchSheet(context, profiles);
                       }
@@ -2169,7 +2184,7 @@ class _MetadataFormState extends State<MetadataForm>
               valueColor: colors.text,
               onTap: !enabled || profile == null
                   ? null
-                  : () => _openCameraPickerSheet(context, profile!.cameras),
+                  : () => _openCameraPickerSheet(context),
             ),
             if (supported.contains('latitude') &&
                 supported.contains('longitude'))
@@ -2928,8 +2943,7 @@ class _MetadataFormState extends State<MetadataForm>
                     enabled: profile != null,
                     onTap: profile == null
                         ? null
-                        : () =>
-                              _openCameraPickerSheet(context, profile!.cameras),
+                        : () => _openCameraPickerSheet(context),
                   ),
                   const SizedBox(height: 8),
                   FilledButton(
@@ -3244,7 +3258,7 @@ class _MetadataFormState extends State<MetadataForm>
           onPressed: widget.controller.busy
               ? null
               : () async {
-                  final profiles = await catalog;
+                  final profiles = widget.controller.cameras.all(await catalog);
                   if (mounted && context.mounted) {
                     _openModelSearchSheet(context, profiles);
                   }
@@ -3442,7 +3456,7 @@ class _MetadataFormState extends State<MetadataForm>
         );
         return;
       }
-      final profiles = await catalog;
+      final profiles = widget.controller.cameras.all(await catalog);
       final recipe = preset.recipe!;
       final match = profiles.where((p) => p.id == recipe.profileId);
       if (match.isEmpty) {
@@ -4156,321 +4170,6 @@ class _MetadataFormState extends State<MetadataForm>
   }
 }
 
-class _ModelSearchSheet extends StatefulWidget {
-  const _ModelSearchSheet({
-    required this.availableProfiles,
-    required this.selectedProfileId,
-  });
-
-  final List<CameraProfile> availableProfiles;
-  final String? selectedProfileId;
-
-  @override
-  State<_ModelSearchSheet> createState() => _ModelSearchSheetState();
-}
-
-class _ModelSearchSheetState extends State<_ModelSearchSheet> {
-  late final TextEditingController _searchController;
-
-  @override
-  void initState() {
-    super.initState();
-    _searchController = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final query = _searchController.text.trim().toLowerCase();
-    final filtered = widget.availableProfiles.where((p) {
-      if (query.isEmpty) return true;
-      return p.model.toLowerCase().contains(query) ||
-          p.brand.toLowerCase().contains(query);
-    }).toList();
-
-    final brandName = widget.availableProfiles.isNotEmpty
-        ? widget.availableProfiles.first.brand
-        : 'Camera';
-
-    return DraggableScrollableSheet(
-      initialChildSize: 0.65,
-      minChildSize: 0.4,
-      maxChildSize: 0.9,
-      expand: false,
-      builder: (context, scrollController) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            12,
-            16,
-            16 + MediaQuery.of(context).viewInsets.bottom,
-          ),
-          child: Column(
-            children: [
-              Container(
-                width: 36,
-                height: 5,
-                margin: const EdgeInsets.only(bottom: 14),
-                decoration: BoxDecoration(
-                  color: AppTheme.of(context).border,
-                  borderRadius: BorderRadius.circular(2.5),
-                ),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Select Camera Model',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.of(context).text,
-                              ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$brandName catalog · ${widget.availableProfiles.length} profiles',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: AppTheme.of(context).muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  InkWell(
-                    onTap: () => Navigator.of(context).pop(),
-                    borderRadius: BorderRadius.circular(22),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minWidth: 44,
-                        minHeight: 44,
-                      ),
-                      child: Center(
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            color: AppTheme.of(context).border,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.close_rounded,
-                            size: 16,
-                            color: AppTheme.of(context).muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Container(
-                height: 38,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: AppTheme.of(context).surface,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppTheme.of(context).border),
-                ),
-                child: TextField(
-                  controller: _searchController,
-                  autofocus: false,
-                  textAlignVertical: TextAlignVertical.center,
-                  cursorColor: AppTheme.of(context).accent,
-                  cursorWidth: 1.5,
-                  cursorHeight: 16,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.of(context).text,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'Search $brandName models…',
-                    hintStyle: TextStyle(
-                      fontSize: 13,
-                      color: AppTheme.of(context).subtle,
-                    ),
-                    filled: false,
-                    fillColor: Colors.transparent,
-                    prefixIconConstraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 38,
-                    ),
-                    prefixIcon: Padding(
-                      padding: const EdgeInsets.only(left: 10, right: 6),
-                      child: Icon(
-                        Icons.search_rounded,
-                        size: 16,
-                        color: AppTheme.of(context).accent,
-                      ),
-                    ),
-                    isDense: true,
-                    isCollapsed: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: const EdgeInsets.only(
-                      left: 4,
-                      right: 10,
-                      top: 10,
-                      bottom: 10,
-                    ),
-                    suffixIconConstraints: const BoxConstraints(
-                      minWidth: 32,
-                      minHeight: 38,
-                    ),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 28,
-                              minHeight: 28,
-                            ),
-                            icon: Icon(
-                              Icons.clear_rounded,
-                              size: 16,
-                              color: AppTheme.of(context).muted,
-                            ),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() {});
-                            },
-                          )
-                        : null,
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: AppTheme.of(context).surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppTheme.of(context).border),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: filtered.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.search_off_rounded,
-                                  size: 32,
-                                  color: AppTheme.of(context).subtle,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  'No matching models found.',
-                                  style: TextStyle(
-                                    color: AppTheme.of(context).muted,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : ListView.separated(
-                          controller: scrollController,
-                          padding: EdgeInsets.zero,
-                          itemCount: filtered.length,
-                          separatorBuilder: (context, index) => Divider(
-                            height: 1,
-                            thickness: 1,
-                            indent: 16,
-                            endIndent: 16,
-                            color: AppTheme.of(context).border,
-                          ),
-                          itemBuilder: (context, index) {
-                            final p = filtered[index];
-                            final isSelected = widget.selectedProfileId == p.id;
-                            final cameraSummary = p.cameras.length == 1
-                                ? '1 camera'
-                                : '${p.cameras.length} cameras';
-                            return InkWell(
-                              onTap: () => Navigator.of(context).pop(p),
-                              child: Container(
-                                color: isSelected
-                                    ? AppTheme.of(context).border
-                                    : Colors.transparent,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 12,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            p.model,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: isSelected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w600,
-                                              color: isSelected
-                                                  ? AppTheme.of(context).accent
-                                                  : AppTheme.of(context).text,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            '${p.brand} · $cameraSummary',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: AppTheme.of(context).muted,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (isSelected)
-                                      Container(
-                                        width: 20,
-                                        height: 20,
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.of(context).accent,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: Icon(
-                                          Icons.check_rounded,
-                                          size: 13,
-                                          color: AppTheme.of(context).text,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _BrandPickerSheet extends StatelessWidget {
   const _BrandPickerSheet({
     required this.brands,
@@ -4661,215 +4360,6 @@ class _BrandPickerSheet extends StatelessWidget {
                                       color: AppTheme.of(context).muted,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            if (isSelected)
-                              Container(
-                                width: 20,
-                                height: 20,
-                                decoration: BoxDecoration(
-                                  color: AppTheme.of(context).accent,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  Icons.check_rounded,
-                                  size: 13,
-                                  color: AppTheme.of(context).text,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CameraPickerSheet extends StatelessWidget {
-  const _CameraPickerSheet({
-    required this.cameras,
-    required this.selectedCameraId,
-    this.profileModel,
-  });
-
-  final List<ProfileCamera> cameras;
-  final String? selectedCameraId;
-  final String? profileModel;
-
-  String? _cameraSubtitle(ProfileCamera c) {
-    final parts = <String>[];
-    if (c.fields.containsKey('focalLength35mm')) {
-      parts.add('${c.fields['focalLength35mm']}mm');
-    } else if (c.fields.containsKey('focalLength')) {
-      parts.add('${c.fields['focalLength']}mm');
-    }
-    if (c.fields.containsKey('fNumber')) {
-      parts.add('f/${c.fields['fNumber']}');
-    }
-    if (parts.isNotEmpty) {
-      return parts.join(' · ');
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final lensSummary = cameras.length == 1
-        ? '1 lens'
-        : '${cameras.length} lenses';
-
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 36,
-              height: 5,
-              margin: const EdgeInsets.only(bottom: 14),
-              decoration: BoxDecoration(
-                color: AppTheme.of(context).border,
-                borderRadius: BorderRadius.circular(2.5),
-              ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Select Camera',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.of(context).text,
-                            ),
-                      ),
-                      if (profileModel != null) ...[
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            Text(
-                              profileModel!,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: AppTheme.of(context).muted,
-                              ),
-                            ),
-                            Text(
-                              ' · $lensSummary',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: AppTheme.of(context).muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                InkWell(
-                  onTap: () => Navigator.of(context).pop(),
-                  borderRadius: BorderRadius.circular(22),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: 44,
-                      minHeight: 44,
-                    ),
-                    child: Center(
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: AppTheme.of(context).border,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 16,
-                          color: AppTheme.of(context).muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Flexible(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: AppTheme.of(context).surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppTheme.of(context).border),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  physics: const ClampingScrollPhysics(),
-                  padding: EdgeInsets.zero,
-                  itemCount: cameras.length,
-                  separatorBuilder: (context, index) => Divider(
-                    height: 1,
-                    thickness: 1,
-                    indent: 16,
-                    endIndent: 16,
-                    color: AppTheme.of(context).border,
-                  ),
-                  itemBuilder: (context, index) {
-                    final c = cameras[index];
-                    final isSelected = selectedCameraId == c.id;
-                    final subtitle = _cameraSubtitle(c);
-                    return InkWell(
-                      onTap: () => Navigator.of(context).pop(c),
-                      child: Container(
-                        color: isSelected
-                            ? AppTheme.of(context).border
-                            : Colors.transparent,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    c.name,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: isSelected
-                                          ? FontWeight.w700
-                                          : FontWeight.w600,
-                                      color: isSelected
-                                          ? AppTheme.of(context).accent
-                                          : AppTheme.of(context).text,
-                                    ),
-                                  ),
-                                  if (subtitle != null) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      subtitle,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: AppTheme.of(context).muted,
-                                      ),
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),

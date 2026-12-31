@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-10-08",
+  "revision": "2026-12-31",
   "notes": [
     "Published specifications differ from device-captured EXIF identifiers.",
     "Unknown physical focal lengths and software are omitted; clear stale camera-specific values when changing devices.",
@@ -4397,6 +4397,180 @@
           ],
           "sources": [
             "https://support.google.com/pixelphone/answer/7158570?hl=en"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "xiaomi-15",
+      "brand": "Xiaomi",
+      "model": "Xiaomi 15",
+      "make": "Xiaomi",
+      "lensMake": "Xiaomi",
+      "modelEvidence": "published-product-name",
+      "clearFields": [
+        "software",
+        "hostComputer"
+      ],
+      "sources": [
+        "https://www.mi.com/global/product/xiaomi-15/specs/"
+      ],
+      "randomization": {
+        "iso": {
+          "min": 40,
+          "max": 1000
+        },
+        "exposureTimes": [
+          "1/24",
+          "1/30",
+          "1/60",
+          "1/120",
+          "1/240",
+          "1/500",
+          "1/1000"
+        ],
+        "exposureCompensations": [
+          0
+        ],
+        "software": [],
+        "evidence": "scenario-defaults"
+      },
+      "cameras": [
+        {
+          "id": "main",
+          "name": "Main Camera",
+          "fields": {
+            "fNumber": 1.62,
+            "lensModel": "Leica main camera",
+            "focalLength35mm": 23
+          },
+          "fieldEvidence": {
+            "fNumber": "official-spec",
+            "lensModel": "descriptive-label",
+            "focalLength35mm": "official-spec"
+          },
+          "clearFields": [
+            "focalLength"
+          ],
+          "sources": [
+            "https://www.mi.com/global/product/xiaomi-15/specs/"
+          ]
+        },
+        {
+          "id": "ultra",
+          "name": "Ultra Wide",
+          "fields": {
+            "fNumber": 2.2,
+            "lensModel": "Leica ultra-wide camera",
+            "focalLength35mm": 14
+          },
+          "fieldEvidence": {
+            "fNumber": "official-spec",
+            "lensModel": "descriptive-label",
+            "focalLength35mm": "official-spec"
+          },
+          "clearFields": [
+            "focalLength"
+          ],
+          "sources": [
+            "https://www.mi.com/global/product/xiaomi-15/specs/"
+          ]
+        },
+        {
+          "id": "tele",
+          "name": "Telephoto",
+          "fields": {
+            "fNumber": 2,
+            "lensModel": "Leica 60mm floating telephoto",
+            "focalLength35mm": 60
+          },
+          "fieldEvidence": {
+            "fNumber": "official-spec",
+            "lensModel": "descriptive-label",
+            "focalLength35mm": "official-spec"
+          },
+          "clearFields": [
+            "focalLength"
+          ],
+          "sources": [
+            "https://www.mi.com/global/product/xiaomi-15/specs/"
+          ]
+        },
+        {
+          "id": "front",
+          "name": "Front Camera",
+          "fields": {
+            "fNumber": 2,
+            "lensModel": "Xiaomi 15 front camera",
+            "focalLength35mm": 21
+          },
+          "fieldEvidence": {
+            "fNumber": "official-spec",
+            "lensModel": "descriptive-label",
+            "focalLength35mm": "official-spec"
+          },
+          "clearFields": [
+            "focalLength"
+          ],
+          "sources": [
+            "https://www.mi.com/global/product/xiaomi-15/specs/"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sony-dsc-rx1rm3",
+      "brand": "Sony",
+      "model": "DSC-RX1RM3",
+      "make": "Sony",
+      "lensMake": "ZEISS",
+      "modelEvidence": "published-product-name",
+      "clearFields": [
+        "software",
+        "hostComputer"
+      ],
+      "sources": [
+        "https://www.sony.com/electronics/support/compact-cameras-dsc-rx-series/dsc-rx1rm3/specifications"
+      ],
+      "randomization": {
+        "iso": {
+          "min": 40,
+          "max": 1000
+        },
+        "exposureTimes": [
+          "1/24",
+          "1/30",
+          "1/60",
+          "1/120",
+          "1/240",
+          "1/500",
+          "1/1000"
+        ],
+        "exposureCompensations": [
+          0
+        ],
+        "software": [],
+        "evidence": "scenario-defaults"
+      },
+      "cameras": [
+        {
+          "id": "fixed",
+          "name": "Fixed lens",
+          "fields": {
+            "fNumber": 2,
+            "lensModel": "Sonnar T* 35mm F2",
+            "focalLength35mm": 35,
+            "focalLength": 35
+          },
+          "fieldEvidence": {
+            "fNumber": "official-spec",
+            "lensModel": "descriptive-label",
+            "focalLength35mm": "official-spec",
+            "focalLength": "official-spec"
+          },
+          "clearFields": [],
+          "sources": [
+            "https://www.sony.com/electronics/support/compact-cameras-dsc-rx-series/dsc-rx1rm3/specifications"
           ]
         }
       ]

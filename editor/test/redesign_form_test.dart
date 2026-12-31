@@ -284,6 +284,7 @@ void main() {
       final alternate = profile.cameras[1];
       await tester.tap(find.text(alternate.name).last);
       await tester.pumpAndSettle();
+      await tap(tester, 'useCamera');
       await tap(tester, 'primaryeditAction');
       await tap(tester, 'primaryreviewAction');
       final patch = controller.sessions.single.processing!.metadataPatch!;
@@ -477,6 +478,7 @@ void main() {
       await tap(tester, 'chooseMainCamera');
       await tester.tap(find.text('Ultra Wide').last);
       await tester.pumpAndSettle();
+      await tap(tester, 'useCamera');
       await tap(tester, 'primaryeditAction');
       await tap(tester, 'primaryreviewAction');
       final patch = controller.sessions.single.processing!.metadataPatch!;

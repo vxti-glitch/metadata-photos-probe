@@ -1011,7 +1011,7 @@ void main() {
     expect(controller.selectedProfileId, 'apple-iphone-15-pro-max');
   });
 
-  testWidgets('camera picker bottom sheet opens and updates selected camera', (
+  testWidgets('camera picker previews then applies the selected camera', (
     tester,
   ) async {
     final bridge = FakeMediaBridge();
@@ -1030,14 +1030,16 @@ void main() {
     await tester.tap(cameraSelector);
     await tester.pumpAndSettle();
 
-    expect(find.text('Select Camera'), findsOneWidget);
+    expect(find.byKey(const Key('lensGuide')), findsOneWidget);
     expect(find.text('iPhone 15 Pro Max'), findsWidgets);
     expect(find.text('Ultra Wide'), findsOneWidget);
 
     await tester.tap(find.text('Ultra Wide').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Select Camera'), findsNothing);
+    expect(controller.selectedCameraId, 'main');
+    await tap(tester, 'useCamera');
+    expect(find.byKey(const Key('lensGuide')), findsNothing);
     expect(find.text('Ultra Wide'), findsOneWidget);
 
     await tap(tester, 'process');

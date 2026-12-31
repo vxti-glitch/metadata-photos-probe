@@ -20,3 +20,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/camera_profiles.json
+    - assets/guide-rear-hd.png
+    - assets/guide-front-hd.png
