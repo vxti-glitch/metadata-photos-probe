@@ -44,7 +44,12 @@ public enum MetadataEngine {
                     notes.append("Additional XMP/IPTC metadata present; removal restricted to avoid unscrubbed duplicate copies.")
                 }
             } else if kind == .heic {
-                _ = try BoxInventory.read(url, hashMediaPayload: false); notes.append("HEIC item graph/auxiliary/HDR preservation is not fully qualified.")
+                _ = try BoxInventory.read(url, hashMediaPayload: false)
+                notes.append("HEIC item graph, auxiliary images and HDR require separate checks.")
+                if (try? HEICMetadataWriter.hasCompetingMetadata(url)) == true {
+                    structure["competingMetadata"] = "true"
+                    notes.append("Additional HEIC metadata items can contain duplicate tags. Removal is unavailable.")
+                }
             } else {
                 let layout = try StillContainerMetadata.layout(url, kind: .png)
                 if layout.competingMetadata {

@@ -500,6 +500,77 @@ final class VideoMetadataWriterTests: XCTestCase {
         try await assertRefused(structuralMovie(referenceType: "rsrc"))
     }
 
+    func testRemovalChecksLegacyRecordsAtMovieTrackAndMediaLevels() async throws {
+        func text(_ id: UInt32) -> Data {
+            let bytes = Data("synthetic selected value".utf8)
+            return word(UInt32(8 + bytes.count)) + word(id) + bytes
+        }
+        let chapter = box("chpl", Data("keep chapter bytes".utf8))
+        let metadata = text(0xa9646573) + text(0xa9637072) + text(0xa9646179) + box("kywd", Data("synthetic keywords".utf8))
+        let bytes = structuralMovie(userData: metadata + chapter, trackUserData: metadata, mediaUserData: metadata)
+        let source = directory.appendingPathComponent("legacy-input.mov")
+        let output = directory.appendingPathComponent("legacy-output.mov")
+        try bytes.write(to: source)
+        let selected = MetadataPatch(removals: ["description", "copyright", "dateTimeOriginal", "keywords"])
+        for field in selected.removals {
+            XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(source, patch: MetadataPatch(removals: [field])))
+        }
+        _ = try await VideoMetadataWriter.write(source: source, output: output, patch: selected)
+        try VideoMetadataWriter.verifyRemovals(output, patch: selected)
+        let result = try Data(contentsOf: output)
+        XCTAssertNil(result.range(of: Data("synthetic selected value".utf8)))
+        XCTAssertNil(result.range(of: Data("synthetic keywords".utf8)))
+        XCTAssertEqual(try movieUserData(result), chapter)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        let media = try XCTUnwrap(boxes(bytes).first { $0.type == "mdat" })
+        XCTAssertEqual(result.subdata(in: media.range), bytes.subdata(in: media.range))
+    }
+
+    func testRemovalFindsMovieKeyRepeatedInTrackAndMediaMetadata() async throws {
+        let duplicate = try layoutFixtureMetadata()
+        let source = directory.appendingPathComponent("multiple-scopes.mov")
+        let output = directory.appendingPathComponent("multiple-scopes-clean.mov")
+        let bytes = structuralMovie(userData: duplicate, mediaUserData: duplicate, videoTrackCount: 2, trackMeta: duplicate)
+        try bytes.write(to: source)
+        let selected = MetadataPatch(removals: ["model"])
+        XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(source, patch: selected))
+        _ = try await VideoMetadataWriter.write(source: source, output: output, patch: selected)
+        try VideoMetadataWriter.verifyRemovals(output, patch: selected)
+        let result = try Data(contentsOf: output)
+        XCTAssertNil(result.range(of: Data("Old Model".utf8)))
+        XCTAssertNotNil(result.range(of: Data("Old Maker".utf8)))
+        XCTAssertNotNil(result.range(of: Data("Retained label".utf8)))
+        XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(output, patch: MetadataPatch(removals: ["make"])))
+    }
+
+    func testAlternateItemListBlocksOnlyConflictingRemoval() async throws {
+        let source = directory.appendingPathComponent("item-list.mov")
+        let blocked = directory.appendingPathComponent("item-list-blocked.mov")
+        let allowed = directory.appendingPathComponent("item-list-allowed.mov")
+        let handler = box("hdlr", word(0) + word(0) + Data("mdir".utf8) + Data(repeating: 0, count: 13))
+        let list = box("ilst", box("desc", box("data", word(1) + word(0) + Data("test string".utf8))))
+        let other = box("meta", word(0) + handler + list)
+        try structuralMovie(userData: other).write(to: source)
+        do {
+            _ = try await VideoMetadataWriter.write(source: source, output: blocked, patch: MetadataPatch(removals: ["description"]))
+            XCTFail("A competing ItemList value survived removal")
+        } catch { XCTAssertFalse(FileManager.default.fileExists(atPath: blocked.path)) }
+        _ = try await VideoMetadataWriter.write(source: source, output: allowed, patch: MetadataPatch(removals: ["model"]))
+        XCTAssertEqual(try movieUserData(Data(contentsOf: allowed)), other)
+    }
+
+    func testIndependentRemovalChecksAllVersionedDatesAndRejectsTruncation() throws {
+        let dates = word(0x01000000) + qword(0) + qword(42)
+        let movie = box("mvhd", dates) + box("trak", box("tkhd", dates) + box("mdia", box("mdhd", dates)))
+        let created = RemovalEvidence(MetadataPatch(removals: ["createDate", "mediaCreateDate", "trackCreateDate"]))
+        XCTAssertNoThrow(try created.verify(movie))
+        for key in ["movieModifyDate", "modifyDate", "trackModifyDate", "mediaModifyDate"] {
+            XCTAssertThrowsError(try RemovalEvidence(MetadataPatch(removals: [key])).verify(movie))
+        }
+        XCTAssertThrowsError(try created.verify(Data(movie.dropLast())))
+        XCTAssertThrowsError(try created.verify(box("mvhd", word(0))))
+    }
+
     func testCoordinateRemovalRetiresISOLocationAndPreservesOtherUserDataAndMedia() async throws {
         let retained = box("chpl", Data("retained chapter bytes".utf8))
         let original = structuralMovie(userData: box("loci", Data("opaque ISO location".utf8)) + retained)

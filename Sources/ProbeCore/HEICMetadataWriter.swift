@@ -44,6 +44,9 @@ public enum HEICMetadataWriter {
             return Data(item.prefix(prefix)) + (try ExifMetadataEditor.patch(Data(item.dropFirst(prefix)), patch: patch))
         }
     }
+    static func hasCompetingMetadata(_ url: URL) throws -> Bool {
+        try HEICContainer(url).hasAlternativeMetadata
+    }
     static func exif(_ url: URL) throws -> Data {
         let parsed = try HEICContainer(url), extent = parsed.exif.extents[0]
         guard extent.length <= UInt64(HEICContainer.metadataLimit) else { throw ProbeError.unsupported("HEIC EXIF budget") }

@@ -17,6 +17,7 @@ import 'workspace/storage.dart';
 import 'workspace/places.dart';
 import 'workspace/location_editor.dart';
 import 'workspace/review.dart';
+import 'workspace/removal.dart';
 import 'workspace/post_review.dart';
 import 'workspace/generation_screen.dart';
 import 'workspace/generator.dart';
@@ -1149,6 +1150,9 @@ class _MetadataFormState extends State<MetadataForm>
           _space.low(_capacity) ||
           _pendingUnsupported ||
           _exceptions.isNotEmpty ||
+          edits.values.any(
+            (patch) => patch.removals.isNotEmpty && patch.values.isEmpty,
+          ) ||
           _sources.map((s) => s.inspection.kind.isImage).toSet().length > 1) {
         return;
       }
@@ -2250,6 +2254,8 @@ class _MetadataFormState extends State<MetadataForm>
         ? null
         : TimeOfDay(hour: hour, minute: minute);
     final parts = [
+      if (modes.containsValue('remove'))
+        '${modes.values.where((mode) => mode == 'remove').length} to remove',
       if (_reviewedNames.isNotEmpty)
         widget.batch
             ? '${_sources.length} filenames'
@@ -2290,7 +2296,10 @@ class _MetadataFormState extends State<MetadataForm>
             ActionRow(
               key: const Key('randomizationSummary'),
               icon: CupertinoIcons.shuffle,
-              title: profileBaseline != null || _generatedDateFamily != null
+              title:
+                  modes.containsValue('remove') && !modes.containsValue('set')
+                  ? 'Remove metadata'
+                  : profileBaseline != null || _generatedDateFamily != null
                   ? 'Randomized'
                   : 'Edit settings',
               detail: _quickSummary(context),
@@ -2400,9 +2409,7 @@ class _MetadataFormState extends State<MetadataForm>
                 leading: const Icon(Icons.delete_outline),
                 title: const Text('Remove selected metadata'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: controller.busy
-                    ? null
-                    : () => _openQuickPrivacyScrubber(context),
+                onTap: controller.busy ? null : () => _editPrivacy(context),
               ),
               _metadataDetails(context),
               if (!widget.batch && widget.session.processing != null)
@@ -4065,7 +4072,7 @@ class _MetadataFormState extends State<MetadataForm>
                 key: const Key('quickPrivacyScrubButton'),
                 onPressed: widget.controller.busy
                     ? null
-                    : () => _openQuickPrivacyScrubber(context),
+                    : () => _editPrivacy(context),
                 icon: const Icon(Icons.shield_outlined, size: 14),
                 label: const Text(
                   'Quick Scrub',
@@ -4180,39 +4187,80 @@ class _MetadataFormState extends State<MetadataForm>
     );
   }
 
-  Future<void> _openQuickPrivacyScrubber(BuildContext context) async {
-    final scrubbed = await showModalBottomSheet<Set<String>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.of(context).raised,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => _QuickPrivacyScrubberSheet(
-        supportedFields: supported,
-        hasCompeting: _hasCompetingMetadata,
-        hasTimedMetadata: _hasTimedMetadata,
+  Future<void> _editPrivacy(BuildContext context) async {
+    if (widget.controller.busy || _updatingReview || _startingCopy) return;
+    final api = widget.controller.bridge;
+    final removals = {
+      for (final e in modes.entries)
+        if (e.value == 'remove') e.key,
+    };
+    final result = await Navigator.push<RemovalPlan>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RemovalScreen(
+          sources: _sources,
+          capabilities: widget.controller.capabilities!,
+          documents: api is DocumentExchange ? api as DocumentExchange : null,
+          current: removals,
+          hasExceptions: _exceptions.isNotEmpty,
+        ),
       ),
     );
-    if (scrubbed != null && scrubbed.isNotEmpty && mounted) {
-      setState(() {
-        for (final key in scrubbed) {
-          modes[key] = 'remove';
-          explicitOverrides.add(key);
+    if (result == null || !mounted || widget.controller.busy) return;
+    _applyRemovals(result);
+  }
+
+  void _applyRemovals(RemovalPlan plan) {
+    final keys = plan.fields;
+    setState(() {
+      if (plan.onlyRemove) {
+        _locks.clear();
+        _exceptions.clear();
+        _clearDateDrafts();
+        _batchStaggerSeconds = 0;
+        settings = settings.withAutomaticDates(false).withoutLocation();
+        _apply(MetadataPatch(removals: keys), notify: false);
+      } else {
+        if (keys.any(linkedDateFields.contains)) {
+          _relativeShift = null;
+          _quickDateSelected = false;
+          _batchStaggerSeconds = 0;
+          if (keys.containsAll(linkedDateFields.intersection(supported))) {
+            _generatedDateFamily = null;
+            settings = settings.withAutomaticDates(false);
+          }
         }
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(this.context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Removal prepared for ${scrubbed.length} fields. Review the changes before creating a copy.',
-            ),
-            backgroundColor: AppTheme.of(this.context).surface,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        if (keys.any(linkedLocationFields.contains)) {
+          settings = settings.withoutLocation();
+        }
+        for (final key in modes.keys.toList()) {
+          if (modes[key] == 'remove' && !keys.contains(key)) {
+            modes[key] = 'keep';
+            explicitOverrides.add(key);
+          }
+        }
+        for (final entry in _exceptions.entries.toList()) {
+          final x = entry.value;
+          final cleaned = FileOverride(
+            overridePatch(x.patch, MetadataPatch(), keep: keys),
+            x.keep.difference(keys),
+          );
+          if (cleaned.empty) {
+            _exceptions.remove(entry.key);
+          } else {
+            _exceptions[entry.key] = cleaned;
+          }
+        }
       }
-    }
+      for (final key in keys) {
+        modes[key] = 'remove';
+        explicitOverrides.add(key);
+        _locks.remove(key);
+      }
+      formError = null;
+      _reviewedPatches = null;
+      _reviewedDraftSignature = null;
+    });
   }
 
   Widget _buildMetadataDiffCard(
@@ -4615,322 +4663,6 @@ class _BrandPickerSheet extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _QuickPrivacyScrubberSheet extends StatefulWidget {
-  const _QuickPrivacyScrubberSheet({
-    required this.supportedFields,
-    this.hasCompeting = false,
-    this.hasTimedMetadata = false,
-  });
-  final Set<String> supportedFields;
-  final bool hasCompeting;
-  final bool hasTimedMetadata;
-
-  @override
-  State<_QuickPrivacyScrubberSheet> createState() =>
-      _QuickPrivacyScrubberSheetState();
-}
-
-class _QuickPrivacyScrubberSheetState
-    extends State<_QuickPrivacyScrubberSheet> {
-  bool _stripLocation = true;
-  bool _stripHardware = true;
-  bool _stripDates = false;
-  bool _stripAuthor = true;
-
-  static const _locationFields = {'latitude', 'longitude', 'altitude'};
-  static const _hardwareFields = {
-    'serialNumber',
-    'lensSerialNumber',
-    'cameraOwnerName',
-    'software',
-    'hostComputer',
-  };
-  static const _dateFields = {
-    'dateTimeOriginal',
-    'createDate',
-    'modifyDate',
-    'offsetTimeOriginal',
-    'offsetTimeDigitized',
-    'offsetTime',
-    'quickTimeCreationDate',
-    'movieCreateDate',
-    'movieModifyDate',
-    'trackCreateDate',
-    'trackModifyDate',
-    'mediaCreateDate',
-    'mediaModifyDate',
-  };
-  static const _authorFields = {
-    'artist',
-    'copyright',
-    'userComment',
-    'imageDescription',
-  };
-
-  Set<String> _calculateFields() {
-    if (widget.hasCompeting) return const {};
-    final fields = <String>{};
-    if (_stripLocation && !widget.hasTimedMetadata) {
-      fields.addAll(_locationFields);
-    }
-    if (_stripHardware) fields.addAll(_hardwareFields);
-    if (_stripDates) fields.addAll(_dateFields);
-    if (_stripAuthor) fields.addAll(_authorFields);
-    return fields.where((f) => widget.supportedFields.contains(f)).toSet();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final eligible = _calculateFields();
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const SizedBox(height: 12),
-            Center(
-              child: Container(
-                width: 36,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: AppTheme.of(context).border,
-                  borderRadius: BorderRadius.circular(2.5),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: AppTheme.of(context).accent
-                          .withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.shield_outlined,
-                      color: AppTheme.of(context).accent,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Quick Privacy Scrubber',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.4,
-                            color: AppTheme.of(context).text,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Select categories to strip before sharing',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.of(context).muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => Navigator.pop(context),
-                      child: Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: AppTheme.of(context).border,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 16,
-                          color: AppTheme.of(context).muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (widget.hasCompeting)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.of(context).surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.of(context).border),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.info_outline_rounded,
-                        size: 20,
-                        color: AppTheme.of(context).accent,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Adobe XMP / Photoshop data present. Field removal is restricted by container rules to prevent duplicate unscrubbed tags. Overwrite values using Manual Editing instead.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.of(context).muted,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: AppTheme.of(context).surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppTheme.of(context).border),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    _buildToggleRow(
-                      icon: Icons.location_off_outlined,
-                      title: 'Location & GPS Geotags',
-                      subtitle: widget.hasTimedMetadata
-                          ? 'Disabled: continuous GPS track present'
-                          : 'Latitude, longitude, altitude coordinates',
-                      value: widget.hasTimedMetadata ? false : _stripLocation,
-                      onChanged: widget.hasTimedMetadata
-                          ? (_) {}
-                          : (v) => setState(() => _stripLocation = v),
-                    ),
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      color: AppTheme.of(context).border,
-                      indent: 52,
-                    ),
-                    _buildToggleRow(
-                      icon: Icons.perm_device_information_outlined,
-                      title: 'Hardware & Device Identifiers',
-                      subtitle: 'Camera/lens serial numbers, owner name, host',
-                      value: _stripHardware,
-                      onChanged: (v) => setState(() => _stripHardware = v),
-                    ),
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      color: AppTheme.of(context).border,
-                      indent: 52,
-                    ),
-                    _buildToggleRow(
-                      icon: Icons.person_outline_rounded,
-                      title: 'Author & Copyright Data',
-                      subtitle: 'Artist, copyright text, user comments',
-                      value: _stripAuthor,
-                      onChanged: (v) => setState(() => _stripAuthor = v),
-                    ),
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      color: AppTheme.of(context).border,
-                      indent: 52,
-                    ),
-                    _buildToggleRow(
-                      icon: Icons.schedule_outlined,
-                      title: 'Capture Timestamps',
-                      subtitle: 'Strip creation dates & UTC offsets',
-                      value: _stripDates,
-                      onChanged: (v) => setState(() => _stripDates = v),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: FilledButton.icon(
-                key: const Key('applyPrivacyScrub'),
-                onPressed: eligible.isEmpty
-                    ? null
-                    : () => Navigator.pop(context, eligible),
-                icon: const Icon(Icons.check_rounded, size: 18),
-                label: Text('Apply Privacy Scrub (${eligible.length} fields)'),
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildToggleRow({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return SwitchListTile.adaptive(
-      value: value,
-      onChanged: onChanged,
-      activeTrackColor: AppTheme.of(context).accent,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      secondary: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: value
-              ? AppTheme.of(context).accent.withValues(alpha: 0.10)
-              : AppTheme.of(context).border,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(
-          icon,
-          size: 16,
-          color: value
-              ? AppTheme.of(context).accent
-              : AppTheme.of(context).muted,
-        ),
-      ),
-      title: Text(
-        title,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-          color: AppTheme.of(context).text,
-        ),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(fontSize: 11, color: AppTheme.of(context).muted),
       ),
     );
   }

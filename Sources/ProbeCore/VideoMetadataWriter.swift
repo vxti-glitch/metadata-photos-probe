@@ -28,6 +28,14 @@ public enum VideoMetadataWriter {
         let existing = patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys) ? [:] : try inspect(source)
         let movieValues = try VideoMetadataFields.values(patch, existing: existing, track: false)
         let trackValues = try VideoMetadataFields.values(patch, existing: existing, track: true)
+        let setsMovieValue = movieValues.values.contains { $0 != nil }
+        // Removals apply to every mdta store, even if a recorder placed the
+        // key at the wrong scope. A Set still goes to its defined scope only.
+        let removals = Set(patch.removals.compactMap {
+            VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0]
+        }).union(patch.removals.contains("latitude") ? [VideoMetadataFields.locationKey] : [])
+        var movieEdits = movieValues
+        for key in removals { movieEdits[key] = .some(nil) }
         guard source.standardizedFileURL.resolvingSymlinksInPath() != output.standardizedFileURL.resolvingSymlinksInPath() else { throw ProbeError.sameFile }
         guard !FileManager.default.fileExists(atPath: output.path) else { throw ProbeError.outputExists }
         let info = try source.resourceValues(forKeys: [.isRegularFileKey])
@@ -105,25 +113,25 @@ public enum VideoMetadataWriter {
             if child.type == VideoBMFF.code("meta") {
                 if let h = try? VideoBMFF.handler(child), h == VideoBMFF.code("mdta") {
                     metadataCount += 1
-                    rebuilt.append(try VideoBMFF.editMetadata(child, values: movieValues, unversioned: normalizeCamera))
+                    rebuilt.append(try VideoBMFF.editMetadata(child, values: movieEdits, unversioned: normalizeCamera))
                 } else {
                     rebuilt.append(child.raw)
                 }
             } else if child.type == VideoBMFF.code("udta") {
-                let editedUdta = try VideoBMFF.editMovieUserData(child, patch: patch, movieValues: movieValues, metadataCount: &metadataCount, relocateMetadata: normalizeCamera)
+                let editedUdta = try VideoBMFF.editMovieUserData(child, patch: patch, movieValues: movieEdits, metadataCount: &metadataCount, relocateMetadata: normalizeCamera)
                 if !editedUdta.isEmpty {
                     rebuilt.append(editedUdta)
                 }
             } else if child.type == VideoBMFF.code("trak") {
                 rebuilt.append(try VideoBMFF.editTrack(child, patch: patch, values: trackValues,
-                    locationValues: movieValues.filter { $0.key == VideoMetadataFields.locationKey }))
+                    locationValues: movieValues.filter { $0.key == VideoMetadataFields.locationKey }, removals: removals))
             } else if child.type == VideoBMFF.code("mvhd") {
                 rebuilt.append(try VideoBMFF.editDates(child, patch: patch, create: "movieCreateDate", modify: "movieModifyDate"))
                 if normalizeCamera, hasUdtaMdtaMeta, let metadata = movieMetadata.first {
                     metadataCount += 1
-                    rebuilt.append(try VideoBMFF.editMetadata(metadata, values: movieValues, unversioned: true))
+                    rebuilt.append(try VideoBMFF.editMetadata(metadata, values: movieEdits, unversioned: true))
                 }
-                if topLevelMeta == nil && !hasUdtaMdtaMeta && !movieValues.isEmpty {
+                if topLevelMeta == nil && !hasUdtaMdtaMeta && setsMovieValue {
                     metadataCount += 1
                     rebuilt.append(try VideoBMFF.newMetadata(movieValues, fullBox: false))
                 }
@@ -132,7 +140,7 @@ public enum VideoMetadataWriter {
         guard metadataCount <= 1 else { throw ProbeError.unsupported("Ambiguous multiple movie-level mdta containers") }
         // This is Apple's QuickTime mdta atom, not the versioned ISO item-meta box.
         // AVFoundation requires the unversioned mdta layout in our MP4/MOV controls.
-        if metadataCount == 0, !movieValues.isEmpty {
+        if metadataCount == 0, setsMovieValue {
             rebuilt.append(try VideoBMFF.newMetadata(movieValues, fullBox: false))
             metadataCount += 1
         }
@@ -141,6 +149,9 @@ public enum VideoMetadataWriter {
             if !newUdta.isEmpty {
                 rebuilt.append(newUdta)
             }
+        }
+        if !patch.removals.isEmpty {
+            try RemovalEvidence(patch).verify(rebuilt)
         }
         let newMovie = try VideoBMFF.atom("moov", rebuilt)
         guard newMovie.count <= Int(VideoBMFF.maxMovieBytes) else { throw ProbeError.unsupported("Edited movie header exceeds 16 MiB budget") }
@@ -195,6 +206,20 @@ public enum VideoMetadataWriter {
                     "Fragmented, protected, external-reference, unknown relocation-sensitive or ambiguous metadata layouts are refused.",
                     "File size grows by a movie header and fast-start layout may change. Independent media/readback and Photos device tests remain required."])
     }
+    static func verifyRemovals(_ url: URL, patch: MetadataPatch) throws {
+        guard !patch.removals.isEmpty else { return }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let top = try VideoBMFF.fileAtoms(file, length: file.seekToEnd())
+        let movies = top.filter { $0.type == VideoBMFF.code("moov") }
+        guard movies.count == 1, let movie = movies.first, movie.size <= VideoBMFF.maxMovieBytes else {
+            throw ProbeError.readbackFailed("A unique movie header is required to check selected removals")
+        }
+        let data = try VideoBMFF.read(file, at: movie.offset, count: Int(movie.size))
+        let parsed = try VideoBMFF.unique(VideoBMFF.atoms(data), "moov")
+        try RemovalEvidence(patch).verify(parsed.payload)
+    }
+
     /// Independent bounded container readback, including every movie/track/media date.
     public static func inspect(_ url: URL) throws -> [String: String] {
         let input = try FileHandle(forReadingFrom: url); defer { try? input.close() }
@@ -638,6 +663,16 @@ private enum VideoBMFF {
         guard !body.isEmpty else { return Data() }
         return try atom("udta", body)
     }
+    // Legacy QuickTime and ISO user data can coexist with modern keyed values.
+    static let legacyFields: [UInt32: Set<String>] = [
+        0xa96d616b: ["make"], 0xa96d6f64: ["model"], 0xa9737772: ["software"],
+        0xa978797a: VideoMetadataFields.gpsKeys, 0xa96e616d: ["title"],
+        0xa9637079: ["copyright"], 0xa9637072: ["copyright"], 0xa9415254: ["artist"],
+        0xa9636d74: ["description"], 0xa9646573: ["description"], 0xa9646179: ["dateTimeOriginal"],
+        code("cprt"): ["copyright"], code("auth"): ["artist"], code("titl"): ["title"],
+        code("dscp"): ["description"], code("perf"): ["artist"], code("kywd"): ["keywords"]
+    ]
+
     static func retainUserData(_ item: Atom, patch: MetadataPatch) throws -> Data {
         let changesLocation = !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys)
         if item.type == code("XMP_"), !patch.removals.isEmpty || changesLocation {
@@ -660,13 +695,7 @@ private enum VideoBMFF {
             // tuple for an independent reader to report as a competing location.
             if changesLocation { return Data() }
         }
-        let legacy: [UInt32: Set<String>] = [
-            0xa96d616b: ["make"], 0xa96d6f64: ["model"], 0xa9737772: ["software"], 0xa978797a: VideoMetadataFields.gpsKeys,
-            0xa96e616d: ["title"], 0xa9637079: ["copyright"], 0xa9415254: ["artist"], 0xa9636d74: ["description"],
-            code("cprt"): ["copyright"], code("auth"): ["artist"], code("titl"): ["title"], code("dscp"): ["description"],
-            code("perf"): ["artist"], code("gnre"): ["genre"]
-        ]
-        if let fields = legacy[item.type], !fields.isDisjoint(with: patch.targetedKeys) {
+        if let fields = legacyFields[item.type], !fields.isDisjoint(with: patch.targetedKeys) {
             if item.type == 0xa978797a, !patch.targetedKeys.isSuperset(of: VideoMetadataFields.gpsKeys) {
                 throw ProbeError.unsupported("Legacy movie location is opaque; explicitly set or remove latitude, longitude, and altitude together")
             }
@@ -697,7 +726,7 @@ private enum VideoBMFF {
         }
         return try atom(item.type, payload)
     }
-    static func editTrack(_ item: Atom, patch: MetadataPatch, values: [String: String?], locationValues: [String: String?]) throws -> Data {
+    static func editTrack(_ item: Atom, patch: MetadataPatch, values: [String: String?], locationValues: [String: String?], removals: Set<String>) throws -> Data {
         let changesLocation = !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys)
         guard !values.isEmpty || !patch.removals.isEmpty || changesLocation || !patch.targetedKeys.isDisjoint(with: Set(["trackCreateDate", "trackModifyDate", "mediaCreateDate", "mediaModifyDate"])) else { return item.raw }
         let children = try atoms(item.payload), mdia = try atoms(unique(children, "mdia").payload)
@@ -706,7 +735,8 @@ private enum VideoBMFF {
             throw ProbeError.unsupported("Location editing is refused for a movie containing timed metadata tracks")
         }
         let video = mediaType == code("vide")
-        let scopedValues = video ? values.merging(locationValues, uniquingKeysWith: { _, new in new }) : [:]
+        var scopedValues = video ? values.merging(locationValues, uniquingKeysWith: { _, new in new }) : [:]
+        for key in removals { scopedValues[key] = .some(nil) }
         var body = Data(), count = 0
         for child in children {
             if child.type == code("tkhd") { body.append(try editDates(child, patch: patch, create: "trackCreateDate", modify: "trackModifyDate")) }
@@ -717,7 +747,12 @@ private enum VideoBMFF {
                     else if entry.type == code("udta") {
                         var userData = Data()
                         for record in try atoms(entry.payload) {
-                            userData.append(try retainUserData(record, patch: patch))
+                            if record.type == code("meta"), !removals.isEmpty, try handler(record) == code("mdta") {
+                                let deletes = Dictionary(uniqueKeysWithValues: removals.map { ($0, Optional<String>.none) })
+                                userData.append(try editMetadata(record, values: deletes))
+                            } else {
+                                userData.append(try retainUserData(record, patch: patch))
+                            }
                         }
                         data.append(try atom("udta", userData))
                     } else { data.append(entry.raw) }
@@ -746,7 +781,7 @@ private enum VideoBMFF {
             } else { body.append(child.raw) }
         }
         guard count <= 1 else { throw ProbeError.unsupported("Ambiguous video-track camera metadata containers") }
-        if video, count == 0, !scopedValues.isEmpty { body.append(try newMetadata(scopedValues, fullBox: false)) }
+        if video, count == 0, scopedValues.values.contains(where: { $0 != nil }) { body.append(try newMetadata(scopedValues, fullBox: false)) }
         return try atom("trak", body)
     }
     static func metadataValues(_ meta: Atom) throws -> [String: String] {
@@ -860,6 +895,7 @@ private enum VideoBMFF {
             let value = values[key]!
             let matches = definitions.indices.filter { definitions[$0].namespace == code("mdta") && definitions[$0].value == Data(key.utf8) }
             guard matches.count <= 1 else { throw ProbeError.unsupported("Duplicate mdta definitions for target key \(key)") }
+            if value == nil, matches.isEmpty { continue }
             let keyIndex: UInt32
             if let existing = matches.first { keyIndex = UInt32(existing + 1) }
             else { definitions.append((code("mdta"), Data(key.utf8))); keyIndex = UInt32(definitions.count) }
@@ -881,6 +917,7 @@ private enum VideoBMFF {
                 }
             } else { items.append(try atoms(atom(keyIndex, valueAtom))[0]) }
         }
+        guard definitions.count <= 4096 else { throw ProbeError.unsupported("Metadata key count exceeds budget") }
         var keyBody = number(0) + number(UInt32(definitions.count))
         for definition in definitions { keyBody.append(number(UInt32(definition.value.count + 8)) + number(definition.namespace) + definition.value) }
         var body = unversioned ? Data() : parts.prefix
