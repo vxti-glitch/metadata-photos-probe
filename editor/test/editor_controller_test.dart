@@ -469,7 +469,9 @@ void main() {
       expect(deletingController.sessions, isEmpty);
       expect(deletingController.selected, isNull);
       expect(deletingController.batchSelection, isEmpty);
-      expect(deletingController.queue, isEmpty);
+      expect(deletingController.queue.single.stage, WorkStage.missing);
+      expect(deletingController.queue.single.sessionId, source.id);
+      expect(deletingController.queue.single.canRetry, isFalse);
       expect(deletingController.isBatchMode, isFalse);
       expect(deletingController.canExport, isFalse);
     },

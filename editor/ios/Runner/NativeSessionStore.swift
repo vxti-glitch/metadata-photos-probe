@@ -19,6 +19,7 @@ struct NativeProcessing: Codable, Sendable {
     let outputInspection: MediaInspection
     let integrity: IntegrityComparison
     let outputSHA256: String
+    var planID: UUID? = nil
 }
 
 struct NativeSession: Codable, Sendable {
@@ -38,7 +39,7 @@ struct NativeSession: Codable, Sendable {
 
     func bridgeMap(previewPath: String? = nil) throws -> [String: Any] {
         var map: [String: Any] = ["id": id.uuidString, "displayName": displayName,
-            "origin": origin, "createdAt": NativeJSON.timestamp(createdAt),
+            "sourceDigest": sourceSHA256, "origin": origin, "createdAt": NativeJSON.timestamp(createdAt),
             "inspection": try NativeJSON.object(inspection), "details": details, "notes": notes]
         if let processing {
             let patchObject: Any
@@ -47,9 +48,10 @@ struct NativeSession: Codable, Sendable {
             else { throw NativeMediaError.storage }
             var processed: [String: Any] = ["id": processing.id.uuidString,
                 "createdAt": NativeJSON.timestamp(processing.createdAt),
-                "patch": patchObject,
+                "patch": patchObject, "outputDigest": processing.outputSHA256,
                 "outputInspection": try NativeJSON.object(processing.outputInspection),
                 "integrity": try NativeJSON.object(processing.integrity)]
+            if let planID = processing.planID { processed["planId"] = planID.uuidString }
             if let name = processing.outputDisplayName { processed["outputDisplayName"] = name }
             if let folder = processing.autoExportFolder { processed["autoExportFolder"] = folder }
             map["processing"] = processed
@@ -92,13 +94,16 @@ actor NativeSessionStore {
     private struct Manifest: Codable { let schemaVersion: Int; let sessions: [NativeSession] }
     private let root: URL
     private let previewRoot: URL
-    private let autoExportRoot: URL?
-    private let authorize: @Sendable () async throws -> Void
+    let autoExportRoot: URL?
+    let authorize: @Sendable () async throws -> Void
     private let mediaSizeLimit: Int64
     private let processOperation: @Sendable (URL, URL, CameraPatch) async throws -> ProcessingResult
     private let metadataProcessOperation: @Sendable (URL, URL, MetadataPatch) async throws -> ProcessingResult
+    private let previousRoot: URL?
+    private(set) var ledger: WorkspaceLedger?
+    var activePlan: UUID?
     private var loaded = false
-    private var sessions: [NativeSession] = []
+    private(set) var sessions: [NativeSession] = []
     private var qualifiedComparisons = [QualificationKey: IntegrityComparison]()
     // Internal diagnostic only; never exposed through the Flutter channel.
     var cachedQualificationCount: Int { qualifiedComparisons.count }
@@ -109,13 +114,18 @@ actor NativeSessionStore {
                 throw NativeMediaError.unsupported("Activate your Zlarp license to continue.")
             }
         }
-    }, root: URL, previewRoot: URL? = nil, autoExportRoot: URL? = nil, mediaSizeLimit: Int64 = NativeSessionStore.maximumMediaBytes,
+    }, root: URL, previousRoot: URL? = nil, previewRoot: URL? = nil, autoExportRoot: URL? = nil, mediaSizeLimit: Int64 = NativeSessionStore.maximumMediaBytes,
          processOperation: @escaping @Sendable (URL, URL, CameraPatch) async throws -> ProcessingResult = {
         try await MetadataEngine.process(source: $0, output: $1, patch: $2)
     }, metadataProcessOperation: @escaping @Sendable (URL, URL, MetadataPatch) async throws -> ProcessingResult = {
         try await MetadataEngine.processMetadataPatch(source: $0, output: $1, patch: $2, integrityPolicy: .allowAdditionalMetadataChanges)
     }) {
-        self.root = root.standardizedFileURL.resolvingSymlinksInPath()
+        self.root = root.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+            .appendingPathComponent(root.lastPathComponent, isDirectory: true)
+        self.previousRoot = previousRoot.map { url in
+            url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+                .appendingPathComponent(url.lastPathComponent, isDirectory: true)
+        }
         self.previewRoot = (previewRoot ?? root.deletingLastPathComponent().appendingPathComponent("NativeMediaPreviews", isDirectory: true))
             .standardizedFileURL.resolvingSymlinksInPath()
         // Keep the unresolved destination so a Files-visible symlink is refused.
@@ -240,7 +250,7 @@ actor NativeSessionStore {
     /// This journal transaction accepts identifiers only, never supplied paths.
     func reserveOutputNames(sessionIDs: [UUID]) throws -> [String: String] {
         try load()
-        guard !sessionIDs.isEmpty, sessionIDs.count <= 50,
+        guard !sessionIDs.isEmpty, sessionIDs.count <= Self.maximumSessions,
               Set(sessionIDs).count == sessionIDs.count else { throw NativeMediaError.invalidArgument }
         var replacement = sessions
         var names = [String: String]()
@@ -269,7 +279,7 @@ actor NativeSessionStore {
         return try await processInternal(sessionID: sessionID, cameraPatch: nil, metadataPatch: patch)
     }
 
-    private func processInternal(sessionID: UUID, cameraPatch: CameraPatch?, metadataPatch: MetadataPatch?) async throws -> NativeSession {
+    func processInternal(sessionID: UUID, cameraPatch: CameraPatch?, metadataPatch: MetadataPatch?, planID: UUID? = nil, automaticSave: Bool = true) async throws -> NativeSession {
         try await authorize()
         try load()
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { throw NativeMediaError.notFound }
@@ -324,42 +334,45 @@ actor NativeSessionStore {
         let processing = NativeProcessing(id: processingID, createdAt: Date(), patch: cameraPatch,
             metadataPatch: metadataPatch, outputDisplayName: outputDisplayName,
             outputName: outputName, outputInspection: result.outputInspection, integrity: result.integrity,
-            outputSHA256: try WholeFileDigest.sha256(output))
+            outputSHA256: try WholeFileDigest.sha256(output), planID: planID)
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: output.path)
 
         // Actor reentrancy does not permit replacement work: the bridge gate
         // remains held throughout the await. Verify the session still exists.
-        guard let finalIndex = sessions.firstIndex(where: { $0.id == sessionID }), sessions[finalIndex].processing == nil else {
+        guard let finalIndex = sessions.firstIndex(where: { $0.id == sessionID }), sessions[finalIndex].processing == nil,
+              sessions[finalIndex].reservedOutputDisplayName == original.reservedOutputDisplayName else {
             throw NativeMediaError.processing
         }
-        var final = sessions[finalIndex]
-        final.processing = processing
-        final.reservedOutputDisplayName = nil
-        let discarded = Array(final.history.dropLast(10))
-        final.history = Array(final.history.suffix(10))
-        replacement = sessions; replacement[finalIndex] = final
+        var finishedSession = sessions[finalIndex]
+        finishedSession.processing = processing
+        finishedSession.reservedOutputDisplayName = nil
+        let discarded = Array(finishedSession.history.dropLast(10))
+        finishedSession.history = Array(finishedSession.history.suffix(10))
+        replacement = sessions; replacement[finalIndex] = finishedSession
         try persist(replacement)
         committed = true
         qualifiedComparisons[QualificationKey(session: sessionID, processing: processingID)] = result.integrity
         // Publishing is an export: incomplete results stay private until the
         // explicit export gate receives an acknowledgement. Commit first so a
         // failed journal write never leaks an uncommitted output into Files.
-        if autoExportRoot != nil, Self.isFullyVerified(result.integrity) {
+        if automaticSave, autoExportRoot != nil, Self.isFullyVerified(result.integrity) {
             try await authorize()
             do {
-                let published = try publishVerifiedCopy(output, processing: processing)
-                var publishedSession = final
+                try recordDelivery(processing, kind: "automatic", state: "pending")
+                _ = try publishVerifiedCopy(output, processing: processing)
+                var publishedSession = finishedSession
                 publishedSession.processing?.autoExportFolder = "On My iPhone/Metadata Editor/Processed Media"
                 var publishedReplacement = sessions
                 publishedReplacement[finalIndex] = publishedSession
-                do { try persist(publishedReplacement); final = publishedSession }
-                catch { try? FileManager.default.removeItem(at: published); throw error }
+                try persist(publishedReplacement)
+                finishedSession = publishedSession
+                try? recordDelivery(processing, kind: "automatic", state: "saved")
             } catch {
                 // The qualified private result is still usable for explicit
                 // export. Never claim a Files copy exists after failed saving.
-                let note = "Automatic Files saving could not finish. Use Export to Files to save the processed copy."
-                if !final.notes.contains(note) { final.notes.append(note) }
-                var noted = sessions; noted[finalIndex] = final
+                let note = "Automatic Files saving could not finish. Check Processed Media before saving another copy."
+                if !finishedSession.notes.contains(note) { finishedSession.notes.append(note) }
+                var noted = sessions; noted[finalIndex] = finishedSession
                 try? persist(noted)
             }
         }
@@ -367,7 +380,7 @@ actor NativeSessionStore {
             try? removeFile(sessionID, name: prior.outputName)
             if let name = prior.outputDisplayName { try? removeExport(name) }
         }
-        return final
+        return finishedSession
     }
 
     func exportURL(sessionID: UUID, processingID: UUID, acknowledgeIncomplete: Bool) async throws -> URL {
@@ -404,15 +417,16 @@ actor NativeSessionStore {
                 comparison = try await MediaIntegrity.compare(source: source, output: url, patch: patch)
             } else { throw NativeMediaError.processing }
             try Task.checkCancellation()
-            if let index = sessions.firstIndex(where: { $0.id == sessionID }) {
+            if let index = sessions.firstIndex(where: { $0.id == sessionID && $0.processing?.id == processingID }) {
                 var replacement = sessions
                 replacement[index].processing = NativeProcessing(id: output.id, createdAt: output.createdAt,
                     patch: output.patch, metadataPatch: output.metadataPatch, outputDisplayName: output.outputDisplayName,
                     autoExportFolder: output.autoExportFolder,
                     outputName: output.outputName, outputInspection: inspection,
-                    integrity: comparison, outputSHA256: output.outputSHA256)
+                    integrity: comparison, outputSHA256: output.outputSHA256, planID: output.planID)
                 try persist(replacement)
             }
+            guard sessions.contains(where: { $0.id == sessionID && $0.processing?.id == processingID }) else { throw NativeMediaError.processing }
             qualifiedComparisons[qualificationKey] = comparison
             guard comparison.status != .mismatch, !comparison.checks.isEmpty,
                   !comparison.checks.contains(where: { $0.status == .failed }) else { throw NativeMediaError.processing }
@@ -480,6 +494,15 @@ actor NativeSessionStore {
 
     func loadEditorState() throws -> [String: Any] {
         try load()
+        if let ledger {
+            var state = try ledger.loadEditor()
+            let isolated = try ledger.entries(.broken).count
+            if isolated > 0 {
+                state["schemaVersion"] = 1
+                state["isolatedNativeRecords"] = isolated
+            } else { state.removeValue(forKey: "isolatedNativeRecords") }
+            return state
+        }
         let url = root.appendingPathComponent("editor-state.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
         try Self.requireRegularFile(url, maximumBytes: 262_144)
@@ -491,6 +514,10 @@ actor NativeSessionStore {
 
     func saveEditorState(_ state: [String: Any]) throws {
         try load(); try Self.validateEditorState(state)
+        if let ledger {
+            try ledger.transaction { try ledger.writeEditor(state) }
+            return
+        }
         let url = root.appendingPathComponent("editor-state.json")
         if FileManager.default.fileExists(atPath: url.path) { try Self.requireRegularFile(url, maximumBytes: 262_144) }
         let data = try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys])
@@ -563,7 +590,7 @@ actor NativeSessionStore {
         return used
     }
 
-    private func requireAvailableReservation(_ name: String, sessionID: UUID) throws {
+    func requireAvailableReservation(_ name: String, sessionID: UUID) throws {
         try Self.validateOutputDisplayName(name)
         guard !(try usedOutputNames(excludingReservation: sessionID)).contains(name.uppercased()) else {
             throw NativeMediaError.storage
@@ -676,7 +703,7 @@ actor NativeSessionStore {
         try removeExports()
     }
 
-    private func load() throws {
+    func load() throws {
         guard !loaded else { return }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -688,6 +715,15 @@ actor NativeSessionStore {
         var excluded = root
         var values = URLResourceValues(); values.isExcludedFromBackup = true
         try excluded.setResourceValues(values)
+        if let previousRoot {
+            let proposed = try WorkspaceLedger(root: root)
+            let migration = WorkspaceMigration(root: root, previous: previousRoot, ledger: proposed, sizeLimit: mediaSizeLimit)
+            let restored = try migration.open()
+            ledger = proposed
+            sessions = restored
+            loaded = true
+            return
+        }
         let manifestURL = root.appendingPathComponent("manifest.json")
         if FileManager.default.fileExists(atPath: manifestURL.path) {
             try Self.requireRegularFile(manifestURL, maximumBytes: Int64(Self.maximumManifestBytes))
@@ -729,8 +765,27 @@ actor NativeSessionStore {
         loaded = true
     }
 
-    private func persist(_ replacement: [NativeSession]) throws {
+    func persist(_ replacement: [NativeSession]) throws {
         guard replacement.count <= Self.maximumSessions else { throw NativeMediaError.storage }
+        if let ledger {
+            let rows = try WorkspaceMigration.entries(replacement)
+            try ledger.transaction {
+                try ledger.replace(.manifests, rows)
+                if let plan = activePlan,
+                   let receipt = replacement.compactMap(\.processing).first(where: { $0.planID == plan }) {
+                    try ledger.set(.prepared, plan.uuidString, WorkspaceLedger.encode([
+                        "id": receipt.id.uuidString, "digest": receipt.outputSHA256
+                    ]))
+                }
+            }
+        } else {
+            try persistLegacy(replacement)
+        }
+        sessions = replacement
+        pruneCache(replacement)
+    }
+
+    private func persistLegacy(_ replacement: [NativeSession]) throws {
         let data = try JSONEncoder().encode(Manifest(schemaVersion: 1, sessions: replacement))
         guard data.count <= Self.maximumManifestBytes else { throw NativeMediaError.storage }
         let url = root.appendingPathComponent("manifest.json")
@@ -738,7 +793,9 @@ actor NativeSessionStore {
         // path sent by Flutter can change the journal's destination.
         if FileManager.default.fileExists(atPath: url.path) { try Self.requireRegularFile(url, maximumBytes: Int64(Self.maximumManifestBytes)) }
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        sessions = replacement
+    }
+
+    private func pruneCache(_ replacement: [NativeSession]) {
         // Qualification applies only to each session's current frozen output.
         // History remains on disk without retaining its potentially large check
         // reports in this additional cache. Replacement/deletion/clear all use
@@ -779,7 +836,7 @@ actor NativeSessionStore {
         return url
     }
 
-    private func ownedFile(_ id: UUID, name: String) throws -> URL {
+    func ownedFile(_ id: UUID, name: String) throws -> URL {
         let url = try confinedFile(id, name: name)
         try Self.requireRegularFile(url, maximumBytes: mediaSizeLimit)
         return url
@@ -802,6 +859,9 @@ actor NativeSessionStore {
     }
 
     private func recoverOrphans() throws {
+        // Unknown 2.0 objects may be isolates or files from a staged migration.
+        // Reclaim only explicit session IDs and known temporary objects there.
+        if ledger != nil { return }
         let children = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         guard children.count <= 512 else { throw NativeMediaError.storage }
         let known = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })

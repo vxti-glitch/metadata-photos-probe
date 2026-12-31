@@ -30,6 +30,8 @@ struct ZlarpKeychainStorage: ZlarpLicenseStorage {
         var result: CFTypeRef?
         let code = SecItemCopyMatching(lookup as CFDictionary, &result)
         if code == errSecItemNotFound { return nil }
+        if code == errSecInteractionNotAllowed { throw LicenseFailure.locked }
+        if code == errSecMissingEntitlement { throw LicenseFailure.signing }
         guard code == errSecSuccess, let data = result as? Data else { throw LicenseFailure.storage }
         return data
     }
@@ -48,7 +50,7 @@ struct ZlarpKeychainStorage: ZlarpLicenseStorage {
     }
 }
 
-enum LicenseFailure: Error { case storage, invalidToken, invalidResponse }
+enum LicenseFailure: Error { case storage, locked, signing, invalidToken, invalidResponse }
 
 private final class ZlarpNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -67,6 +69,9 @@ final class ZlarpLicenseService {
         var token: String?
         var nonce: String?
         var lastSeen: Double?
+        var verifiedAt: Double?
+        var nextAttempt: Double?
+        var deferredReason: String?
     }
     private let storage: ZlarpLicenseStorage
     private let transport: Transport
@@ -77,6 +82,8 @@ final class ZlarpLicenseService {
     private var retryUntil: Date?
     private var refreshing = false
     private var generation = UUID()
+    private var discardPreviousGrant = false
+    private var pendingClear = false
 
     init(storage: ZlarpLicenseStorage = ZlarpKeychainStorage(),
          now: @escaping () -> Date = Date.init,
@@ -89,15 +96,33 @@ final class ZlarpLicenseService {
              return (data, http)
          }) {
         self.storage = storage; self.now = now; self.publicKey = publicKey; self.transport = transport
+        loadIdentity()
+    }
+
+    private func loadIdentity() {
+        guard record == nil else { return }
         do {
             if let data = try storage.load() {
+                guard !data.isEmpty, data.count < 131072 else { throw LicenseFailure.storage }
                 record = try JSONDecoder().decode(Record.self, from: data)
                 guard let device = record?.device, UUID(uuidString: device) != nil else { throw LicenseFailure.storage }
+                if discardPreviousGrant || pendingClear {
+                    record?.nonce = nil; record?.token = nil; record?.verifiedAt = nil
+                    if pendingClear { record?.key = nil }
+                    try persist()
+                    discardPreviousGrant = false; pendingClear = false
+                }
+                if let retry = record?.nextAttempt, retry.isFinite, retry > now().timeIntervalSince1970 {
+                    retryUntil = Date(timeIntervalSince1970: retry)
+                    reason = record?.deferredReason ?? "temporarily_unavailable"
+                } else { reason = "activation_required" }
             } else {
                 record = Record(device: UUID().uuidString, lastSeen: now().timeIntervalSince1970)
                 try persist()
             }
-        } catch { record = nil; reason = "secure_storage_unavailable" }
+        } catch LicenseFailure.locked { record = nil; reason = "protected_data" }
+        catch LicenseFailure.signing { record = nil; reason = "installation_identity" }
+        catch { record = nil; reason = "secure_storage_unavailable" }
     }
 
     var allowsAccess: Bool { validExpiry() != nil }
@@ -107,6 +132,11 @@ final class ZlarpLicenseService {
                                     "reason": expiry != nil ? (reason == "offline" ? "offline" : "active") :
                                         (record?.token != nil ? "expired" : reason)]
         if let expiry { result["expiresAt"] = expiry }
+        if let verified = record?.verifiedAt { result["verifiedAt"] = verified }
+        if let token = record?.token, !token.isEmpty, expiry == nil,
+           now().timeIntervalSince1970 < (record?.lastSeen ?? 0) - 5 { result["reason"] = "clock_changed" }
+        result["hasStoredKey"] = record?.key != nil
+        if let condition = record?.deferredReason, let retryUntil, retryUntil > now() { result["condition"] = condition }
         if let retryUntil { result["retryAfterSeconds"] = max(0, retryUntil.timeIntervalSince(now())) }
         return result
     }
@@ -114,9 +144,12 @@ final class ZlarpLicenseService {
     func clear() -> [String: Any] {
         generation = UUID()
         // Keep the stable per-install device identity across account changes.
-        record?.key = nil; record?.token = nil; record?.nonce = nil
+        pendingClear = true
+        if record == nil { loadIdentity() }
+        guard record != nil else { return status }
+        record?.key = nil; record?.token = nil; record?.nonce = nil; record?.verifiedAt = nil
         reason = "activation_required"
-        do { try persist() } catch { record = nil; reason = "secure_storage_unavailable" }
+        do { try persist(); pendingClear = false } catch { record = nil; reason = "secure_storage_unavailable" }
         return status
     }
 
@@ -128,7 +161,8 @@ final class ZlarpLicenseService {
             }
             return status
         }
-        guard record != nil else { reason = "secure_storage_unavailable"; return status }
+        loadIdentity()
+        guard record != nil else { return status }
         if let key {
             let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty, clean.utf8.count <= 256 else { _ = clear(); reason = "invalid_key"; return status }
@@ -136,12 +170,16 @@ final class ZlarpLicenseService {
                 // Invalidate the previous account before submitting another key.
                 // Server backoff applies to this client even when the key changes.
                 generation = UUID()
-                record?.key = clean; record?.token = nil; record?.nonce = nil
-                do { try persist() } catch { record = nil; reason = "secure_storage_unavailable"; return status }
+                record?.key = clean; record?.token = nil; record?.nonce = nil; record?.verifiedAt = nil
+                do { try persist() } catch { discardPreviousGrant = true; record = nil; reason = "secure_storage_unavailable"; return status }
             }
         }
         guard let key = record?.key, let device = record?.device else { reason = "activation_required"; return status }
-        if let retryUntil, retryUntil > now() { return status }
+        if let retryUntil, retryUntil > now() {
+            reason = allowsAccess ? "offline" : (record?.deferredReason ?? "temporarily_unavailable")
+            return status
+        }
+        retryUntil = nil; record?.nextAttempt = nil; record?.deferredReason = nil
         refreshing = true
         defer { refreshing = false }
         let current = generation
@@ -155,27 +193,34 @@ final class ZlarpLicenseService {
             let (data, response) = try await transport(request)
             guard current == generation else { return status }
             if response.statusCode == 429 || response.statusCode == 503 {
-                let delay = Double(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
-                retryUntil = now().addingTimeInterval(min(max(delay, 1), 3600))
-                reason = allowsAccess ? "offline" : "temporarily_unavailable"
+                let error = data.count <= 65_536 ? (try? JSONSerialization.jsonObject(with: data)) as? [String:Any] : nil
+                let cause = response.statusCode == 429 ? "rate_limited" :
+                    (error?["reason"] as? String == "not_configured" ? "not_configured" : "temporarily_unavailable")
+                backoff(cause, seconds: Self.retryDelay(response.value(forHTTPHeaderField: "Retry-After"), now: now()))
                 return status
             }
             guard response.statusCode == 200 else {
                 let body = data.count <= 65536 ? (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) : nil
                 let reported = body?["reason"] as? String
                 let refusalReasons = ["invalid_key", "not_entitled", "device_limit", "unavailable"]
-                try invalidate(reason: response.statusCode == 403 && refusalReasons.contains(reported ?? "") ? reported! : "verification_failed")
+                if response.statusCode == 403, let reported, refusalReasons.contains(reported) {
+                    try invalidate(reason: reported)
+                } else {
+                    try invalidate(reason: response.statusCode == 400 ? "bad_request" : "verification_failed")
+                }
                 return status
             }
             guard data.count <= 65536,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ok = json["ok"] as? Bool, ok,
+                  let ok = json["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
                   let token = json["token"] as? String else { throw LicenseFailure.invalidResponse }
             _ = try verify(token: token, device: device, nonce: nonce)
             record?.token = token; record?.nonce = nonce
             let lastSeen = max(record?.lastSeen ?? 0, now().timeIntervalSince1970)
             record?.lastSeen = lastSeen
-            try persist()
+            record?.verifiedAt = now().timeIntervalSince1970
+            do { try persist() }
+            catch { record = nil; discardPreviousGrant = true; reason = "secure_storage_unavailable"; return status }
             reason = "active"; retryUntil = nil
         } catch let error as URLError {
             guard current == generation else { return status }
@@ -184,8 +229,7 @@ final class ZlarpLicenseService {
                                                 .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
                                                 .internationalRoamingOff, .dataNotAllowed]
             if connectivity.contains(error.code) {
-                retryUntil = now().addingTimeInterval(30)
-                reason = allowsAccess ? "offline" : "connection_required"
+                backoff(error.code == .timedOut ? "timeout" : "connection_required", seconds: 30)
             } else { try? invalidate(reason: "verification_failed") }
         } catch {
             guard current == generation else { return status }
@@ -195,13 +239,36 @@ final class ZlarpLicenseService {
         return status
     }
 
+    static func retryDelay(_ header: String?, now: Date) -> TimeInterval {
+        guard let header = header?.trimmingCharacters(in: .whitespacesAndNewlines), !header.isEmpty else { return 60 }
+        if header.utf8.allSatisfy({ (48...57).contains($0) }), let seconds = Double(header), seconds.isFinite {
+            return max(1, min(seconds, 86_400 * 365))
+        }
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.timeZone = TimeZone(secondsFromGMT: 0)
+        date.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
+        if let retry = date.date(from: header) { return max(1, retry.timeIntervalSince(now)) }
+        return 60
+    }
+
+    private func backoff(_ cause: String, seconds: Double) {
+        retryUntil = now().addingTimeInterval(seconds)
+        record?.nextAttempt = retryUntil?.timeIntervalSince1970
+        record?.deferredReason = cause
+        reason = allowsAccess ? "offline" : cause
+        do { try persist() } catch { record = nil; reason = "secure_storage_unavailable" }
+    }
+
     private func persist() throws {
         guard let record else { throw LicenseFailure.storage }
         try storage.save(JSONEncoder().encode(record))
     }
     private func invalidate(reason: String) throws {
         record?.token = nil; record?.nonce = nil; self.reason = reason
-        do { try persist() } catch { record = nil; self.reason = "secure_storage_unavailable"; throw error }
+        do { try persist() } catch {
+            discardPreviousGrant = true; record = nil; self.reason = "secure_storage_unavailable"; throw error
+        }
     }
     private func validExpiry() -> Double? {
         guard let saved = record, saved.key != nil, let token = saved.token, let nonce = saved.nonce else { return nil }

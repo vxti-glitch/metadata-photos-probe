@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'app_brand.dart';
 import 'media_models.dart';
 import 'metadata_patch.dart';
+import 'workspace/job_executor.dart';
+import 'workspace/workspace_wire.dart';
 
 abstract interface class MediaBridge {
   Future<MediaCapabilities> capabilities();
@@ -46,17 +48,95 @@ abstract interface class MediaBridge {
   Future<Map<String, String>?> getHostDevice();
 }
 
-class NativeMediaBridge implements MediaBridge {
+class NativeMediaBridge implements MediaBridge, JobExecutor {
   NativeMediaBridge({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(AppBrand.bridgeChannel);
   final MethodChannel _channel;
+  late final _workspace = WorkspaceWire(_channel);
+
+  @override
+  Future<MediaSession> executePlan({
+    required String sessionId,
+    required String planId,
+    required int attempt,
+    required MetadataPatch patch,
+    required String expectedName,
+    required String sourceDigest,
+    required bool automaticSave,
+  }) async {
+    final result = MediaSession.decode(
+      await _workspace.executePlan(
+        sessionId: sessionId,
+        planId: planId,
+        attempt: attempt,
+        patch: patch,
+        expectedName: expectedName,
+        sourceDigest: sourceDigest,
+        automaticSave: automaticSave,
+      ),
+    );
+    if (result.id != sessionId ||
+        result.sourceDigest != sourceDigest ||
+        result.processing?.planId != planId ||
+        result.processing?.outputDigest == null ||
+        result.processing?.outputDisplayName != expectedName ||
+        result.processing?.metadataPatch?.equivalent(patch) != true) {
+      throw const FormatException(
+        'The processed copy does not match this edit.',
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<MediaSession> verifyReceipt(
+    String sessionId,
+    String processingId,
+  ) async {
+    final result = MediaSession.decode(
+      await _workspace.verifyReceipt(
+        sessionId: sessionId,
+        processingId: processingId,
+      ),
+    );
+    if (result.id != sessionId ||
+        result.processing?.id != processingId ||
+        result.processing?.outputDigest == null ||
+        result.sourceDigest == null) {
+      throw const FormatException('The saved copy could not be verified.');
+    }
+    return result;
+  }
+
+  @override
+  Future<MediaSession> reconnectOriginal({
+    required String sessionId,
+    required String sourceDigest,
+    required String replacementId,
+    required String expectedName,
+  }) async {
+    final result = MediaSession.decode(
+      await _workspace.reconnectOriginal(
+        sessionId: sessionId,
+        sourceDigest: sourceDigest,
+        replacementId: replacementId,
+        expectedName: expectedName,
+      ),
+    );
+    if (result.id != replacementId ||
+        result.sourceDigest != sourceDigest ||
+        result.processing != null) {
+      throw const FormatException('Choose the exact original file.');
+    }
+    return result;
+  }
 
   @override
   Future<Map<String, String>> reserveOutputNames(
     List<String> sessionIds,
   ) async {
     if (sessionIds.isEmpty ||
-        sessionIds.length > 50 ||
+        sessionIds.length > 100 ||
         sessionIds.toSet().length != sessionIds.length) {
       throw const FormatException('Invalid output name selection.');
     }
@@ -545,7 +625,7 @@ class BatchImport {
     final sessions = (map['sessions'] as List)
         .map(MediaSession.decode)
         .toList();
-    if (sessions.length > 50 ||
+    if (sessions.length > 100 ||
         sessions.map((s) => s.id).toSet().length != sessions.length) {
       throw const FormatException('Invalid batch selection.');
     }

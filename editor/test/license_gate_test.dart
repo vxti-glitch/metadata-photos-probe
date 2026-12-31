@@ -250,6 +250,99 @@ void main() {
     },
   );
 
+  testWidgets('keyboard, button and lifecycle all honor server backoff', (
+    tester,
+  ) async {
+    final bridge = FakeLicenseBridge()
+      ..access = const LicenseAccess(
+        allowed: false,
+        reason: 'rate_limited',
+        retryAfterSeconds: 5,
+      );
+    await showGate(tester, bridge);
+    expect(find.text('Retry in 5s'), findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextField), 'test-key');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Retry in 3s'), findsOneWidget);
+    expect(bridge.refreshes, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
+    bridge.statusAccess = const LicenseAccess(
+      allowed: false,
+      reason: 'rate_limited',
+      retryAfterSeconds: 2,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(bridge.refreshes, 1);
+    expect(bridge.statuses, 1);
+    await tester.pump(const Duration(seconds: 2));
+    bridge.access = active();
+    await tester.ensureVisible(find.text('Activate / retry'));
+    await tester.tap(find.text('Activate / retry'));
+    await tester.pumpAndSettle();
+    expect(bridge.refreshes, 2);
+    expect(find.text('Protected editor'), findsOneWidget);
+  });
+
+  for (final (reason, title, code) in [
+    ('offline', 'You’re offline', 'NET-02'),
+    ('unavailable', 'App unavailable', 'LIC-04'),
+    ('bad_token', 'Invalid verification token', 'LIC-08'),
+    ('verification_failed', 'Couldn’t verify the reply', 'LIC-09'),
+    ('temporarily_unavailable', 'Service unavailable', 'NET-03'),
+    ('timeout', 'Connection timed out', 'NET-04'),
+    ('installation_identity', 'Check installation', 'APP-03'),
+    ('protected_data', 'Unlock your iPhone', 'STO-01'),
+    ('device_limit', 'Device limit reached', 'LIC-03'),
+    ('not_entitled', 'Subscription inactive', 'LIC-02'),
+  ]) {
+    testWidgets('activation help isolates $reason', (tester) async {
+      final bridge = FakeLicenseBridge()
+        ..access = LicenseAccess(
+          allowed: false,
+          reason: reason,
+          hasStoredKey: true,
+        );
+      await showGate(tester, bridge);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text('Contact support'), findsOneWidget);
+      expect(find.text('Restore license'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.text('Show details'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(code), findsOneWidget);
+      expect(find.text('Protected editor'), findsNothing);
+    });
+  }
+  testWidgets(
+    'support from a locked app sends no fields to the mail launcher',
+    (tester) async {
+      const media = MethodChannel('com.vxtiglitch.metadataeditor/media_v1');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final requests = <MethodCall>[];
+      messenger.setMockMethodCallHandler(media, (call) async {
+        requests.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(media, null));
+      await showGate(tester, FakeLicenseBridge());
+      await tester.enterText(find.byType(TextField), 'sensitive-test-value');
+      await tester.tap(find.text('Contact support'));
+      await tester.pumpAndSettle();
+      expect(requests.single.method, 'openSupportEmail');
+      expect(requests.single.arguments, isNull);
+      expect(find.text('Protected editor'), findsNothing);
+    },
+  );
+
   testWidgets('concurrent activation taps coalesce into one refresh', (
     tester,
   ) async {

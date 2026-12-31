@@ -4,6 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_theme.dart';
+import 'components/metadata_mark.dart';
+import 'components/controls.dart';
+import 'media_bridge.dart';
+import 'support/access_help.dart';
 
 class LicenseAccess {
   const LicenseAccess({
@@ -11,12 +15,18 @@ class LicenseAccess {
     required this.reason,
     this.expiresAt,
     this.retryAfterSeconds,
+    this.verifiedAt,
+    this.hasStoredKey = false,
+    this.condition,
   });
 
   final bool allowed;
   final String reason;
   final DateTime? expiresAt;
   final int? retryAfterSeconds;
+  final DateTime? verifiedAt;
+  final bool hasStoredKey;
+  final String? condition;
 
   bool validAt(DateTime time) =>
       allowed && expiresAt != null && expiresAt!.isAfter(time);
@@ -42,23 +52,41 @@ class NativeLicenseBridge implements LicenseBridge {
     );
     final seconds = result?['expiresAt'];
     final retry = result?['retryAfterSeconds'];
+    final verified = result?['verifiedAt'];
+    final reason = result?['reason'];
     return LicenseAccess(
-      allowed: result?['allowed'] == true,
+      verifiedAt:
+          verified is num &&
+              verified.isFinite &&
+              verified > 0 &&
+              verified < 8640000000000
+          ? DateTime.fromMillisecondsSinceEpoch(
+              (verified * 1000).floor(),
+              isUtc: true,
+            )
+          : null,
+      hasStoredKey: result?['hasStoredKey'] == true,
+      condition: result?['condition'] is String
+          ? result!['condition'] as String
+          : null,
+      allowed:
+          result?['allowed'] == true &&
+          (reason == 'active' || reason == 'offline'),
       reason: result?['reason'] is String
           ? result!['reason'] as String
-          : 'unavailable',
+          : 'bridge_unavailable',
       expiresAt:
           seconds is num &&
               seconds.isFinite &&
               seconds > 0 &&
               seconds < 8640000000000
           ? DateTime.fromMillisecondsSinceEpoch(
-              (seconds * 1000).round(),
+              (seconds * 1000).floor(),
               isUtc: true,
             )
           : null,
       retryAfterSeconds:
-          retry is num && retry.isFinite && retry > 0 && retry <= 86400
+          retry is num && retry.isFinite && retry > 0 && retry <= 31536000
           ? retry.ceil()
           : null,
     );
@@ -72,7 +100,11 @@ class NativeLicenseBridge implements LicenseBridge {
 
   @override
   Future<void> clear() async {
-    await _channel.invokeMethod<Object?>('clear');
+    final state = await _channel.invokeMapMethod<String, dynamic>('clear');
+    if (state?['allowed'] != false ||
+        state?['reason'] != 'activation_required') {
+      throw const FormatException('Check secure storage before changing keys.');
+    }
   }
 }
 
@@ -107,6 +139,12 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   DateTime? _lastRefresh;
   Future<void>? _operation;
   Timer? _timer;
+  Timer? _lockTimer;
+  int _remaining = 0;
+  bool _details = false;
+  bool _mailFailed = false;
+  bool _newKey = false;
+  bool _help = false;
   bool _busy = true;
   bool _covered = true;
   bool _suspended = false;
@@ -128,6 +166,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _lockTimer?.cancel();
     _key.dispose();
     super.dispose();
   }
@@ -137,6 +176,8 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     if (state != AppLifecycleState.resumed) {
       _epoch++;
       _timer?.cancel();
+      _lockTimer?.cancel();
+      _reveal = false;
       setState(() {
         _suspended = true;
         _covered = true;
@@ -163,17 +204,20 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     final operation = () async {
       LicenseAccess result;
       try {
+        final inBackoff = _remaining > 0 && key == null;
         final refresh =
-            forceRefresh ||
-            _lastRefresh == null ||
-            !(_access?.validAt(DateTime.now()) ?? false) ||
-            DateTime.now().difference(_lastRefresh!) >= _refreshInterval;
+            !inBackoff &&
+            (forceRefresh ||
+                _lastRefresh == null ||
+                !(_access?.validAt(DateTime.now()) ?? false) ||
+                DateTime.now().difference(_lastRefresh!) >= _refreshInterval);
         result = refresh
             ? await widget.bridge.refresh(key: key)
             : await widget.bridge.status();
         if (refresh) {
           _lastRefresh = DateTime.now();
-        } else if (!result.validAt(DateTime.now())) {
+        } else if (!result.validAt(DateTime.now()) &&
+            (result.retryAfterSeconds ?? 0) <= 0) {
           // Native storage is authoritative. A cached grant can expire or be
           // rejected independently of the last value held by this widget.
           // Try the service once before presenting activation again.
@@ -181,15 +225,24 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
           _lastRefresh = DateTime.now();
         }
       } catch (_) {
-        result = const LicenseAccess(allowed: false, reason: 'unavailable');
+        result = const LicenseAccess(
+          allowed: false,
+          reason: 'bridge_unavailable',
+        );
       }
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _access = result;
+        _remaining = result.retryAfterSeconds ?? 0;
+        _newKey = !result.hasStoredKey || result.reason == 'invalid_key';
+        _reveal = false;
         _busy = false;
         _covered = false;
         if (result.validAt(DateTime.now())) {
           _hasOpened = true;
+          _remaining = 0;
+          _key.clear();
+        } else if (result.hasStoredKey) {
           _key.clear();
         }
       });
@@ -201,7 +254,21 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
 
   void _schedule() {
     _timer?.cancel();
-    if (!_allowed) return;
+    _lockTimer?.cancel();
+    if (!_allowed) {
+      if (_remaining > 0) {
+        final start = _remaining;
+        _lockTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+          if (!mounted || _suspended) {
+            timer.cancel();
+            return;
+          }
+          setState(() => _remaining = (start - timer.tick).clamp(0, start));
+          if (_remaining == 0) timer.cancel();
+        });
+      }
+      return;
+    }
     final expiry = _access!.expiresAt!;
     final refresh = _lastRefresh!.add(_refreshInterval);
     var next = expiry.isBefore(refresh) ? expiry : refresh;
@@ -225,55 +292,220 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
       _covered = true;
       _busy = true;
     });
+    var cleared = false;
     try {
       await widget.bridge.clear();
+      cleared = true;
     } catch (_) {
       // A clear failure must never reveal the protected app.
     }
     if (!mounted) return;
     setState(() {
-      _access = const LicenseAccess(allowed: false, reason: 'missing_key');
+      _access = LicenseAccess(
+        allowed: false,
+        reason: cleared ? 'missing_key' : 'secure_storage_unavailable',
+      );
+      _key.clear();
+      _newKey = true;
+      _reveal = false;
       _lastRefresh = null;
       _covered = false;
       _busy = false;
     });
   }
 
-  String get _message {
-    switch (_access?.reason) {
-      case 'invalid':
-      case 'invalid_key':
-      case 'revoked':
-      case 'inactive':
-      case 'not_entitled':
-      case 'license_not_active':
-        return 'This license is not active. Check your key or contact Zlarp.';
-      case 'device_limit':
-        return 'This license has reached its device limit. Manage your devices with Zlarp.';
-      case 'expired':
-        return 'Your license needs to be verified again.';
-      case 'rate_limited':
-        return 'Too many attempts. Wait a moment, then try again.';
-      case 'unavailable':
-      case 'offline':
-      case 'network':
-      case 'bad_token':
-      case 'storage':
-      case 'verification_failed':
-      case 'temporarily_unavailable':
-      case 'connection_required':
-        return 'Unable to verify your license. Connect to the internet and retry.';
-      case 'secure_storage_unavailable':
-        return 'Your license could not be saved securely. Restart the app and retry.';
-      default:
-        return 'Enter the license key from your Zlarp purchase to open the app.';
+  void _submit() {
+    if (_busy || _remaining > 0 || _suspended || _operation != null) return;
+    FocusScope.of(context).unfocus();
+    final entered = _key.text.trim();
+    unawaited(
+      _check(
+        forceRefresh: true,
+        key: !_newKey || entered.isEmpty ? null : entered,
+      ),
+    );
+  }
+
+  Future<void> _contact() async {
+    try {
+      await NativeMediaBridge().openSupportEmail();
+    } catch (_) {
+      if (mounted) setState(() => _mailFailed = true);
     }
+  }
+
+  Widget _activation(BuildContext context) {
+    final c = AppTheme.of(context);
+    final info = accessHelp(_access?.reason);
+    final enter = _newKey || _access?.hasStoredKey != true;
+    final issue = info.code.isNotEmpty;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: issue
+                    ? Icon(info.icon, size: 40, color: c.accent)
+                    : const MetadataMark(size: 68),
+              ),
+              const SizedBox(height: 20),
+              Semantics(
+                header: true,
+                liveRegion: true,
+                child: Text(
+                  info.title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 26,
+                    letterSpacing: -.65,
+                    color: c.text,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                info.detail,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, height: 1.42, color: c.muted),
+              ),
+              if (enter) ...[
+                const SizedBox(height: 22),
+                TextField(
+                  controller: _key,
+                  obscureText: !_reveal,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  autofillHints: null,
+                  smartDashesType: SmartDashesType.disabled,
+                  smartQuotesType: SmartQuotesType.disabled,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _submit(),
+                  decoration: InputDecoration(
+                    labelText: 'License key',
+                    suffixIcon: IconButton(
+                      tooltip: _reveal
+                          ? 'Hide license key'
+                          : 'Show license key',
+                      onPressed: () => setState(() => _reveal = !_reveal),
+                      icon: Icon(
+                        _reveal
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 18),
+              InsetGroup(
+                children: [
+                  ActionRow(
+                    icon: Icons.mail_outline_rounded,
+                    title: 'Contact support',
+                    onTap: _contact,
+                  ),
+                  if (issue)
+                    ActionRow(
+                      icon: Icons.info_outline,
+                      title: _details ? 'Hide details' : 'Show details',
+                      onTap: () => setState(() => _details = !_details),
+                      trailing: Icon(
+                        _details
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        color: c.muted,
+                      ),
+                    ),
+                  if (_details && issue)
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: SelectableText(
+                        '${info.code}  ·  ${info.title}\nYour license key and files stay out of support messages.',
+                        style: TextStyle(
+                          height: 1.45,
+                          color: c.muted,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  if (_access?.hasStoredKey == true)
+                    ActionRow(
+                      icon: Icons.key_outlined,
+                      title: 'Use a different key',
+                      onTap: () {
+                        _key.clear();
+                        setState(() => _newKey = true);
+                      },
+                    ),
+                  ActionRow(
+                    icon: Icons.help_outline_rounded,
+                    title: 'Installation help',
+                    onTap: () => setState(() => _help = !_help),
+                    trailing: Icon(
+                      _help
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      color: c.muted,
+                    ),
+                  ),
+                  if (_help)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                        'Open your purchase on Zlarp to find your key. Restore with the same key after an update. If iOS prevents the app from opening, check your signing tool and installation status first. Keep your existing app and data until you have a backup.',
+                        style: TextStyle(fontSize: 14, height: 1.45),
+                      ),
+                    ),
+                ],
+              ),
+              if (_mailFailed)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: SelectableText(
+                    'Email vxti.dev@gmail.com with the subject Metadata Editor Support. Leave out keys and personal files.',
+                  ),
+                ),
+              const SizedBox(height: 22),
+              MainAction(
+                label: _remaining > 0
+                    ? 'Retry in ${_remaining}s'
+                    : enter
+                    ? 'Activate / retry'
+                    : 'Restore license',
+                onPressed: _remaining > 0 ? null : _submit,
+              ),
+              if (enter && _access?.hasStoredKey == true)
+                TextButton(
+                  onPressed: _remaining > 0
+                      ? null
+                      : () {
+                          _key.clear();
+                          setState(() => _newKey = false);
+                          _submit();
+                        },
+                  child: const Text('Restore saved license'),
+                ),
+              const Footnote(
+                'Verification sends your key and an installation ID to Zlarp. Your media stays on this device.',
+                centered: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final allowed = _allowed;
-    final colors = AppTheme.of(context);
     return Overlay.wrap(
       child: Stack(
         fit: StackFit.expand,
@@ -290,96 +522,20 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
             BlockSemantics(
               child: Scaffold(
                 body: SafeArea(
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(28),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 420),
-                        child: AutofillGroup(
+                  child: _suspended
+                      ? const SizedBox.expand()
+                      : _busy
+                      ? const Center(
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                Icons.lock_outline,
-                                color: colors.accent,
-                                size: 32,
-                              ),
-                              const SizedBox(height: 20),
-                              Text(
-                                'Activate Metadata Editor',
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .headlineSmall,
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                _busy ? 'Checking your license…' : _message,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: colors.muted,
-                                  height: 1.5,
-                                ),
-                              ),
-                              const SizedBox(height: 28),
-                              if (_busy)
-                                const Center(child: CircularProgressIndicator())
-                              else ...[
-                                TextField(
-                                  controller: _key,
-                                  obscureText: !_reveal,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  textInputAction: TextInputAction.done,
-                                  onSubmitted: (_) => _check(
-                                    forceRefresh: true,
-                                    key: _key.text.trim().isEmpty
-                                        ? null
-                                        : _key.text.trim(),
-                                  ),
-                                  decoration: InputDecoration(
-                                    labelText: 'License key',
-                                    border: const OutlineInputBorder(),
-                                    suffixIcon: IconButton(
-                                      tooltip: _reveal
-                                          ? 'Hide license key'
-                                          : 'Show license key',
-                                      onPressed: () =>
-                                          setState(() => _reveal = !_reveal),
-                                      icon: Icon(
-                                        _reveal
-                                            ? Icons.visibility_off_outlined
-                                            : Icons.visibility_outlined,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                FilledButton(
-                                  onPressed: () {
-                                    FocusScope.of(context).unfocus();
-                                    unawaited(
-                                      _check(
-                                        forceRefresh: true,
-                                        key: _key.text.trim().isEmpty
-                                            ? null
-                                            : _key.text.trim(),
-                                      ),
-                                    );
-                                  },
-                                  child: const Text('Activate / retry'),
-                                ),
-                                TextButton(
-                                  onPressed: _changeKey,
-                                  child: const Text('Use a different key'),
-                                ),
-                              ],
+                              CircularProgressIndicator.adaptive(),
+                              SizedBox(height: 14),
+                              Text('Checking your license…'),
                             ],
                           ),
-                        ),
-                      ),
-                    ),
-                  ),
+                        )
+                      : _activation(context),
                 ),
               ),
             ),

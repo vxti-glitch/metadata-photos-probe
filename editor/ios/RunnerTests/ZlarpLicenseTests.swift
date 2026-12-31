@@ -261,6 +261,65 @@ final class ZlarpLicenseTests: XCTestCase {
         XCTAssertEqual(service.status["reason"] as? String, "secure_storage_unavailable")
     }
 
+    func testStorageCanRecoverOnUnlockWithoutReplacingTheInstallation() async throws {
+        let signing = Curve25519.Signing.PrivateKey(), storage = MemoryLicenseStorage()
+        var devices = [String]()
+        func build() -> ZlarpLicenseService {
+            ZlarpLicenseService(storage: storage, now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { request in
+                let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                devices.append(try XCTUnwrap(sent["device"] as? String))
+                return (try self.lease(request, signing: signing), self.response())
+            }
+        }
+        _ = await build().refresh(key: "test-only")
+        let original = storage.data
+        storage.fails = true
+        let service = build()
+        XCTAssertFalse(service.allowsAccess)
+        XCTAssertEqual(storage.data, original)
+        storage.fails = false
+        let state = await service.refresh()
+        XCTAssertEqual(state["allowed"] as? Bool, true)
+        XCTAssertEqual(state["verifiedAt"] as? Double, clock.timeIntervalSince1970)
+        XCTAssertEqual(devices.count, 2)
+        XCTAssertEqual(devices.first, devices.last)
+        XCTAssertNil(state["device"])
+        XCTAssertNil(state["key"])
+        XCTAssertNil(state["token"])
+    }
+
+    func testRateLimitAndTimeoutSurviveReopenWithoutTransport() async throws {
+        let storage = MemoryLicenseStorage()
+        var calls = 0
+        var now = clock
+        func build() -> ZlarpLicenseService {
+            ZlarpLicenseService(storage: storage, now: { now }) { _ in
+                calls += 1
+                if calls > 1 { throw URLError(.timedOut) }
+                return (Data(), self.response(429, headers:["Retry-After":"93"]))
+            }
+        }
+        let state = await build().refresh(key: "test-only")
+        XCTAssertEqual(state["reason"] as? String,"rate_limited")
+        now.addTimeInterval(30)
+        let reloaded = build()
+        let second = await reloaded.refresh()
+        XCTAssertEqual(second["retryAfterSeconds"] as? Double,63)
+        XCTAssertEqual(calls,1)
+        now.addTimeInterval(64)
+        let timeout = await reloaded.refresh()
+        XCTAssertEqual(timeout["reason"] as? String,"timeout")
+        XCTAssertEqual(calls,2)
+        XCTAssertFalse(reloaded.allowsAccess)
+    }
+
+    func testBackoffAcceptsStandardDateAndRejectsNonFinite() {
+        let now = Date(timeIntervalSince1970: 0)
+        XCTAssertEqual(ZlarpLicenseService.retryDelay("Thu, 01 Jan 1970 00:02:00 GMT", now: now),120)
+        XCTAssertEqual(ZlarpLicenseService.retryDelay("nan", now: now),60)
+        XCTAssertEqual(ZlarpLicenseService.retryDelay("7200", now: now),7200)
+    }
+
     func testTLSFailureIsNotTreatedAsOfflineGrace() async throws {
         let signing = Curve25519.Signing.PrivateKey(), storage = MemoryLicenseStorage()
         var fail = false

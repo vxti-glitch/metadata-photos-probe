@@ -47,8 +47,9 @@ final class NativeMediaBridge: NSObject {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        store = NativeSessionStore(root: support.appendingPathComponent("NativeMediaSessions", isDirectory: true),
-            previewRoot: cache.appendingPathComponent("NativeMediaPreviews", isDirectory: true),
+        store = NativeSessionStore(root: support.appendingPathComponent("MediaWorkspace2", isDirectory: true),
+            previousRoot: support.appendingPathComponent("NativeMediaSessions", isDirectory: true),
+            previewRoot: cache.appendingPathComponent("MediaPreviews2", isDirectory: true),
             autoExportRoot: documents.appendingPathComponent("Processed Media", isDirectory: true))
         super.init()
         channel.setMethodCallHandler { [weak self] call, result in
@@ -100,6 +101,24 @@ final class NativeMediaBridge: NSObject {
                         try Task.checkCancellation()
                         try presentExport(urls: [url], token: token); task = nil
                     } catch { finish(token, value: Self.flutterError(error)) }
+                }
+            case WorkspaceWire.ExecutePlan.method:
+                let plan = try WorkspaceWire.ExecutePlan(call.arguments)
+                try perform(result: result) {
+                    let item = try await self.store.execute(plan)
+                    return WorkspaceWire.reply(try await self.store.bridgeMap(item))
+                }
+            case WorkspaceWire.VerifyReceipt.method:
+                let request = try WorkspaceWire.VerifyReceipt(call.arguments)
+                try perform(result: result) {
+                    let item = try await self.store.requalify(request.sessionId, request.processingId)
+                    return WorkspaceWire.reply(try await self.store.bridgeMap(item))
+                }
+            case WorkspaceWire.ReconnectOriginal.method:
+                let request = try WorkspaceWire.ReconnectOriginal(call.arguments)
+                try perform(result: result) {
+                    let item = try await self.store.reconnect(request)
+                    return WorkspaceWire.reply(try await self.store.bridgeMap(item))
                 }
             case "processMetadata":
                 let arguments = try Self.arguments(call.arguments)
@@ -249,7 +268,7 @@ final class NativeMediaBridge: NSObject {
 
     static func reservationIdentifiers(_ arguments: [String: Any]) throws -> [UUID] {
         guard Set(arguments.keys) == ["sessionIds"], let raw = arguments["sessionIds"] as? [String],
-              !raw.isEmpty, raw.count <= 50 else { throw NativeMediaError.invalidArgument }
+              !raw.isEmpty, raw.count <= NativeSessionStore.maximumSessions else { throw NativeMediaError.invalidArgument }
         let ids = try raw.map { try identifier(["sessionId": $0], "sessionId") }
         guard Set(ids).count == ids.count else { throw NativeMediaError.invalidArgument }
         return ids
@@ -291,7 +310,7 @@ final class NativeMediaBridge: NSObject {
         let delegate = NativePickerDelegate(token: token)
         delegate.onFiles = { [weak self, weak picker] token, urls in
             guard let self, self.gate.isCurrent(token), !self.gate.canceled else { return }
-            guard !urls.isEmpty, urls.count <= (batch ? 50 : 1) else { self.finish(token, value: Self.flutterError(NativeMediaError.unsupported("Select up to 50 files per import."))); return }
+            guard !urls.isEmpty, urls.count <= (batch ? NativeSessionStore.maximumSessions : 1) else { self.finish(token, value: Self.flutterError(NativeMediaError.unsupported("Select up to 100 files per import."))); return }
             picker?.dismiss(animated: true)
             self.presentedPicker = nil
             self.task = Task {
@@ -333,7 +352,7 @@ final class NativeMediaBridge: NSObject {
                 try Task.checkCancellation()
                 guard authorization == .authorized || authorization == .limited else { throw NativeMediaError.permission }
                 var configuration = PHPickerConfiguration(photoLibrary: .shared())
-                configuration.selectionLimit = batch ? 50 : 1
+                configuration.selectionLimit = batch ? NativeSessionStore.maximumSessions : 1
                 configuration.selection = .ordered
                 configuration.filter = .any(of: [.images, .videos])
                 configuration.preferredAssetRepresentationMode = .current

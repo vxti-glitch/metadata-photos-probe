@@ -63,6 +63,15 @@ DateTime timestamp(Map<String, Object?> value, String key) {
   return result;
 }
 
+String? optionalDigest(Map<String, Object?> value, String key) {
+  if (value[key] == null) return null;
+  final digest = requiredString(value, key).toLowerCase();
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) {
+    throw const FormatException('Invalid file fingerprint.');
+  }
+  return digest;
+}
+
 class CameraPatch {
   const CameraPatch({required this.make, required this.model, this.lens});
   final String make;
@@ -234,6 +243,8 @@ class Processing {
     this.metadataPatch,
     this.outputDisplayName,
     this.autoExportFolder,
+    this.planId,
+    this.outputDigest,
   });
   final String id;
   final DateTime createdAt;
@@ -241,6 +252,8 @@ class Processing {
   final MetadataPatch? metadataPatch;
   final String? outputDisplayName;
   final String? autoExportFolder;
+  final String? planId;
+  final String? outputDigest;
   final MediaInspection inspection;
   final IntegrityReport integrity;
   factory Processing.decode(Object? data) {
@@ -273,6 +286,8 @@ class Processing {
       metadataPatch: fullPatch,
       outputDisplayName: outputDisplayName as String?,
       autoExportFolder: autoExportFolder as String?,
+      planId: value['planId'] == null ? null : identifier(value, 'planId'),
+      outputDigest: optionalDigest(value, 'outputDigest'),
       inspection: MediaInspection.decode(value['outputInspection']),
       integrity: IntegrityReport.decode(value['integrity']),
     );
@@ -289,6 +304,7 @@ class MediaSession {
     required this.notes,
     this.details = const {},
     this.previewPath,
+    this.sourceDigest,
     this.processing,
   });
   final String id;
@@ -299,6 +315,7 @@ class MediaSession {
   final List<String> notes;
   final Map<String, String> details;
   final String? previewPath;
+  final String? sourceDigest;
   final Processing? processing;
   MediaSession withoutOutput() => MediaSession(
     id: id,
@@ -309,6 +326,7 @@ class MediaSession {
     notes: notes,
     details: details,
     previewPath: previewPath,
+    sourceDigest: sourceDigest,
   );
   factory MediaSession.decode(Object? data) {
     final value = objectMap(data);
@@ -327,6 +345,7 @@ class MediaSession {
           ? const {}
           : stringMap(value['details']),
       previewPath: preview as String?,
+      sourceDigest: optionalDigest(value, 'sourceDigest'),
       processing: value['processing'] == null
           ? null
           : Processing.decode(value['processing']),

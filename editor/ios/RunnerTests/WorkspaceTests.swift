@@ -1,0 +1,144 @@
+// Swift 5 · WorkspaceTests.swift · iOS 17 · real journal, file and engine boundaries
+import XCTest
+import UIKit
+import ProbeCore
+@testable import Runner
+
+@MainActor
+final class WorkspaceTests: XCTestCase {
+    private var folder: URL!
+    private var old: URL { folder.appendingPathComponent("prior", isDirectory: true) }
+    private var root: URL { folder.appendingPathComponent("workspace", isDirectory: true) }
+    private var published: URL { folder.appendingPathComponent("published", isDirectory: true) }
+    private var image: URL { folder.appendingPathComponent("test.jpg") }
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 8)).jpegData(withCompressionQuality: 0.95) { ctx in
+            UIColor.blue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 8))
+        }
+        try bytes.write(to: image)
+    }
+
+    override func tearDownWithError() throws {
+        if let folder { try FileManager.default.removeItem(at: folder) }
+    }
+
+    private func workspace() -> NativeSessionStore {
+        NativeSessionStore(authorize: {}, root: root, previousRoot: old, autoExportRoot: published)
+    }
+
+    func testFailureBeforeCommitAndReopen() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let db = try WorkspaceLedger(root: root)
+        try db.transaction { try db.set(.jobs, "safe", Data([123,125])) }
+        XCTAssertThrowsError(try db.transaction {
+            try db.remove(.jobs, "safe")
+            try db.set(.jobs, "broken", Data())
+        })
+        let fresh = try WorkspaceLedger(root: root)
+        XCTAssertEqual(try fresh.read(.jobs, "safe"), Data([123,125]))
+        XCTAssertNil(try fresh.read(.jobs, "broken"))
+        XCTAssertThrowsError(try fresh.set(.settings, "outside", Data([1])))
+        try fresh.check()
+    }
+
+    func testSplitEditorRowsIsolateOneDamagedPreset() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let db = try WorkspaceLedger(root: root)
+        try db.transaction {
+            try db.writeEditor(["schemaVersion": 1, "appearance": "dark", "presets": [["name":"one"],["name":"two"]], "queue": [["id":"queue"]]])
+            try db.set(.presets, "1", Data([0xff]), position: 1)
+        }
+        let state = try db.loadEditor()
+        XCTAssertEqual(state["appearance"] as? String, "dark")
+        let rows = try XCTUnwrap(state["presets"] as? [Any])
+        XCTAssertEqual((rows.first as? [String:String])?["name"], "one")
+        XCTAssertTrue(rows.last is NSNull)
+        XCTAssertEqual((state["queue"] as? [[String:String]])?.first?["id"], "queue")
+        XCTAssertEqual(try db.read(.broken, "presets-1"), Data([0xff]))
+    }
+
+    func testMigrationMissingSourceAndRelaunchLeavePriorStoreIntact() async throws {
+        let legacy = NativeSessionStore(authorize: {}, root: old)
+        let first = try await legacy.importFile(image)
+        let other = try await legacy.importFile(image)
+        try await legacy.saveEditorState(["schemaVersion": 1, "appearance":"light","queue":[["sessionId":other.id.uuidString]]])
+        let manifest = old.appendingPathComponent("manifest.json")
+        let before = try Data(contentsOf: manifest)
+        let priorFile = old.appendingPathComponent(first.id.uuidString).appendingPathComponent(first.sourceName)
+        let missing = old.appendingPathComponent(other.id.uuidString).appendingPathComponent(other.sourceName)
+        try FileManager.default.removeItem(at: missing)
+        let current = workspace()
+        let items = try await current.list()
+        XCTAssertEqual(items.map(\.id), [first.id])
+        let state = try await current.loadEditorState()
+        XCTAssertEqual(state["appearance"] as? String, "light")
+        XCTAssertEqual(state["isolatedNativeRecords"] as? Int, 1)
+        XCTAssertEqual((state["queue"] as? [[String: String]])?.first?["sessionId"], other.id.uuidString)
+        let restored = try await workspace().list()
+        XCTAssertEqual(restored.map(\.id), [first.id])
+        try await current.clear()
+        let empty = try await workspace().list()
+        XCTAssertEqual(empty.count, 0)
+        XCTAssertEqual(try Data(contentsOf: manifest), before)
+        XCTAssertEqual(try WholeFileDigest.sha256(priorFile), first.sourceSHA256)
+    }
+
+    func testFutureStateRemainsUntouched() async throws {
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let newer = Data(#"{"schemaVersion":99}"#.utf8)
+        let file = old.appendingPathComponent("editor-state.json")
+        try newer.write(to: file)
+        do { _ = try await workspace().list(); XCTFail("Future state was ignored") }
+        catch NativeMediaError.storage {}
+        XCTAssertEqual(try Data(contentsOf: file), newer)
+        XCTAssertNil(try WorkspaceLedger(root: root).read(.control, "active"))
+    }
+
+    func testTypedContractRejectsBadVersionTypesAndPaths() throws {
+        let input: [String: Any] = ["version": 2, "sessionId":UUID().uuidString, "planId":UUID().uuidString,
+            "sourceDigest":String(repeating:"0", count:64), "attempt":1, "expectedName":"IMG_4500.JPG",
+            "patch":["values":["make":"Apple"],"removals":[]] as [String:Any], "automaticSave":true]
+        XCTAssertNoThrow(try WorkspaceWire.ExecutePlan(input))
+        let invalid: [(String, Any)] = [("version", 1),("extra", "ignored"),("sessionId","bad"),("sourceDigest","xxx"),
+            ("attempt",true),("attempt",1.0),("attempt",0),("automaticSave",1),("expectedName","../IMG_4500.JPG"),
+            ("patch",["values":["iso":true],"removals":[]] as [String:Any])]
+        for (field,value) in invalid {
+            var copy = input
+            copy[field] = value
+            XCTAssertThrowsError(try WorkspaceWire.ExecutePlan(copy), field)
+        }
+    }
+
+    func testRealEditCrashReplayAndNoDuplicateDelivery() async throws {
+        let store = workspace()
+        let source = try await store.importFile(image)
+        let reserved = try await store.reserveOutputNames(sessionIDs: [source.id])
+        let name = try XCTUnwrap(reserved[source.id.uuidString])
+        var fields: [String: Any] = ["version": 2, "sessionId":source.id.uuidString, "planId":UUID().uuidString,
+            "sourceDigest":source.sourceSHA256, "attempt":1, "expectedName":name, "automaticSave":false,
+            "patch":["values":["make":"Apple","model":"iPhone 15 Pro Max"],"removals":[]] as [String:Any]]
+        let request = try WorkspaceWire.ExecutePlan(fields)
+        let result = try await store.execute(request)
+        let receipt = try XCTUnwrap(result.processing)
+        XCTAssertEqual(receipt.planID, request.planId)
+        XCTAssertEqual(receipt.outputDisplayName,name)
+        XCTAssertNil(receipt.autoExportFolder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: published.path))
+        let restarted = workspace()
+        let duplicate = try await restarted.execute(request)
+        XCTAssertEqual(duplicate.processing?.id, receipt.id)
+        XCTAssertEqual(duplicate.history.count,0)
+        fields["automaticSave"] = true
+        do { _ = try await restarted.execute(WorkspaceWire.ExecutePlan(fields)); XCTFail("Accepted changed plan") }
+        catch NativeMediaError.invalidArgument {}
+        let output = root.appendingPathComponent(source.id.uuidString).appendingPathComponent(receipt.outputName)
+        try Data([0]).write(to: output, options: .atomic)
+        do { _ = try await restarted.execute(request); XCTFail("Reused modified output") }
+        catch NativeMediaError.processing {}
+        XCTAssertEqual(try WholeFileDigest.sha256(image),source.sourceSHA256)
+    }
+}

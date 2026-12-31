@@ -20,6 +20,8 @@ class AppTheme {
     required this.warningSurface,
   });
 
+  Color get button =>
+      this == dark ? const Color(0xff1468D4) : const Color(0xff005FC5);
   final Color background;
   final Color surface;
   final Color raised;
@@ -40,15 +42,15 @@ class AppTheme {
     surface: Color(0xFFFFFFFF),
     raised: Color(0xFFE9E9EF),
     border: Color(0xFFD7D7DE),
-    text: Color(0xFF161619),
-    muted: Color(0xFF56565D),
+    text: Color(0xFF101114),
+    muted: Color(0xFF606570),
     subtle: Color(0xFF686871),
-    accent: Color(0xFF0067D9),
+    accent: Color(0xFF0059BE),
     success: Color(0xFF18733A),
     error: Color(0xFFB4232D),
     errorSurface: Color(0xFFFFEDEF),
     errorBorder: Color(0xFFE8BBC0),
-    warning: Color(0xFF875200),
+    warning: Color(0xFF895000),
     warningSurface: Color(0xFFFFF4D9),
   );
 
@@ -57,15 +59,15 @@ class AppTheme {
     surface: Color(0xFF1C1C1E),
     raised: Color(0xFF2C2C2E),
     border: Color(0xFF38383D),
-    text: Color(0xFFF5F5F7),
-    muted: Color(0xFFB1B1B8),
+    text: Color(0xFFF7F7F9),
+    muted: Color(0xFFB4B5BD),
     subtle: Color(0xFF9999A2),
-    accent: Color(0xFF0A84FF),
+    accent: Color(0xFF64ABFF),
     success: Color(0xFF62D58B),
     error: Color(0xFFFFA2AA),
     errorSurface: Color(0xFF2C1419),
     errorBorder: Color(0xFF63313A),
-    warning: Color(0xFFFFD08B),
+    warning: Color(0xFFFFC173),
     warningSurface: Color(0xFF2C2414),
   );
 
@@ -98,6 +100,12 @@ class AppTheme {
       scaffoldBackgroundColor: colors.background,
       canvasColor: colors.surface,
       dividerColor: colors.border,
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: colors.button,
+          foregroundColor: Colors.white,
+        ),
+      ),
       cardTheme: CardThemeData(
         color: colors.surface,
         surfaceTintColor: Colors.transparent,

@@ -1,0 +1,393 @@
+// Dart · workspace_recovery_test.dart · Flutter test
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:metadata_editor/camera_profiles.dart';
+import 'package:metadata_editor/editor_controller.dart';
+import 'package:metadata_editor/media_models.dart';
+import 'package:metadata_editor/metadata_patch.dart';
+import 'package:metadata_editor/workspace/job_executor.dart';
+import 'package:metadata_editor/workspace/recovery.dart' show newPlanId;
+
+import 'fake_media_bridge.dart';
+
+final patch = MetadataPatch(values: {'make': 'Apple', 'iso': 320});
+String idFor(int i) =>
+    '00000000-0000-4000-8000-${i.toString().padLeft(12, '0')}';
+String hashFor(int i) => i.toRadixString(16).padLeft(64, '0');
+MediaSession source(int i, [Processing? result]) {
+  final original = fixture(id: idFor(i));
+  return MediaSession(
+    id: original.id,
+    displayName: original.displayName,
+    origin: 'Files',
+    createdAt: original.createdAt,
+    inspection: original.inspection,
+    notes: const [],
+    processing: result,
+    sourceDigest: hashFor(i),
+  );
+}
+
+class DurableLab extends FakeMediaBridge implements JobExecutor {
+  DurableLab(int count) {
+    sessions = List.generate(count, (i) => source(i + 1));
+    nextStatus = IntegrityStatus.verified;
+  }
+  final calls = <String>[];
+  final checks = <String>[];
+  final reject = <String>{};
+  final lostReply = <String>{};
+  final rejectedReceipts = <String>{};
+  bool blockRead = false;
+  bool wrongReceipt = false;
+  bool badPlan = false;
+  int writes = 0;
+  @override
+  Future<Map<String, Object?>> loadEditorState() async {
+    if (blockRead) throw const FormatException('Storage unavailable');
+    return super.loadEditorState();
+  }
+
+  @override
+  Future<void> saveEditorState(Map<String, Object?> state) async {
+    writes++;
+    return super.saveEditorState(state);
+  }
+
+  @override
+  Future<MediaSession> executePlan({
+    required String sessionId,
+    required String planId,
+    required int attempt,
+    required MetadataPatch patch,
+    required String expectedName,
+    required String sourceDigest,
+    required bool automaticSave,
+  }) async {
+    final row = (editorState['queue'] as List).cast<Map>().firstWhere(
+      (r) => r['sessionId'] == sessionId,
+    );
+    expect(row['status'], 'running');
+    expect(row['planId'], planId);
+    expect(row['reservedName'], expectedName);
+    expect(row['sourceDigest'], sourceDigest);
+    expect(row['attempt'], attempt);
+    expect(row['patch'], patch.toMap());
+    calls.add(sessionId);
+    if (reject.contains(sessionId)) {
+      throw const FormatException('Fixture failure.');
+    }
+    if (metadataLease != null) await metadataLease!.future;
+    final n = int.parse(sessionId.split('-').last);
+    final media = source(n);
+    final output = Processing(
+      id: newPlanId(),
+      createdAt: DateTime.utc(2026),
+      patch: const CameraPatch(make: '', model: ''),
+      metadataPatch: patch,
+      inspection: media.inspection,
+      integrity: const IntegrityReport(IntegrityStatus.verified, [
+        IntegrityCheck('Media', 'passed', 'Same bytes.'),
+      ], []),
+      planId: badPlan ? newPlanId() : planId,
+      outputDisplayName: expectedName,
+      outputDigest: hashFor(n + 105),
+    );
+    final result = source(n, output);
+    sessions = [for (final s in sessions) s.id == result.id ? result : s];
+    reservedOutputNames.remove(sessionId);
+    if (lostReply.contains(sessionId)) {
+      throw const FormatException('Delivery response lost.');
+    }
+    return result;
+  }
+
+  @override
+  Future<MediaSession> verifyReceipt(
+    String sessionId,
+    String processingId,
+  ) async {
+    checks.add(sessionId);
+    if (rejectedReceipts.contains(sessionId)) {
+      throw const FormatException('Missing copy.');
+    }
+    return sessions.firstWhere(
+      (s) => s.id == sessionId && s.processing?.id == processingId,
+    );
+  }
+
+  @override
+  Future<MediaSession> reconnectOriginal({
+    required String sessionId,
+    required String sourceDigest,
+    required String replacementId,
+    required String expectedName,
+  }) async {
+    final replacement = sessions.firstWhere((s) => s.id == replacementId);
+    if (replacement.sourceDigest != sourceDigest) {
+      throw const FormatException('Wrong input.');
+    }
+    return replacement;
+  }
+}
+
+Future<EditorController> open(FakeMediaBridge b) async {
+  final c = EditorController(b);
+  addTearDown(c.dispose);
+  await c.initialize();
+  return c;
+}
+
+Map<String, MetadataPatch> plan(FakeMediaBridge b) => {
+  for (final s in b.sessions) s.id: patch,
+};
+
+void main() {
+  test('a lost v2 output requires review and cannot silently repeat', () async {
+    final row = QueueItem(
+      idFor(1),
+      patch,
+      planId: newPlanId(),
+      status: 'completed',
+      processingId: newPlanId(),
+    );
+    row.restore(source(1));
+    expect(row.stage, WorkStage.review);
+    expect(row.canResume, isFalse);
+    expect(row.canRetry, isFalse);
+  });
+
+  test('automatic save preference survives cold launch and is frozen for a single edit', () async {
+    final b = DurableLab(1);
+    final c = await open(b);
+    await c.setAutomaticSave(false);
+    final next = await open(b);
+    expect(next.automaticSave, isFalse);
+    next.select(next.sessions.single);
+    await next.processMetadata(patch);
+    expect(next.queue.single.stage, WorkStage.completed);
+    expect(next.queue.single.automaticSave, isFalse);
+    expect(b.calls, hasLength(1));
+  });
+
+  test('R4 wrong original stays missing and the matching import preserves settings', () async {
+    final b = DurableLab(0);
+    final old = QueueItem(
+      idFor(78),
+      patch,
+      sourceDigest: hashFor(1),
+      planId: newPlanId(),
+      reservedName: 'IMG_3714.JPG',
+      automaticSave: false,
+    );
+    b.editorState = {
+      'schemaVersion': 1,
+      'queue': [old.toMap()],
+    };
+    final c = await open(b);
+    b.importResult = source(2);
+    await c.reconnectFile(old.sessionId, photos: false);
+    expect(c.queue.single.stage, WorkStage.missing);
+    expect(b.calls, isEmpty);
+    b.importResult = source(1);
+    await c.reconnectFile(old.sessionId, photos: false);
+    final row = c.queue.single;
+    expect(row.sessionId, idFor(1));
+    expect(row.reservedName, old.reservedName);
+    expect(row.sourceDigest, old.sourceDigest);
+    expect(row.patch.equivalent(old.patch), isTrue);
+    expect(row.automaticSave, isFalse);
+    expect(row.planId, isNot(old.planId));
+    expect(row.stage, WorkStage.pending);
+    expect(b.calls, isEmpty);
+    await c.resumeWaiting();
+    expect(c.queue.single.stage, WorkStage.completed);
+  });
+  test(
+    'R2 a confirmed native completion wins over a stale running checkpoint',
+    () async {
+      final b = DurableLab(1);
+      final first = await open(b);
+      await first.processBatch(plan(b));
+      final complete = b.sessions.single.processing!;
+      final stale = first.queue.single.toMap()
+        ..remove('processingId')
+        ..['status'] = 'running';
+      b.editorState['queue'] = [stale];
+      final again = await open(b);
+      expect(again.ready, isTrue, reason: again.error);
+      expect(again.queue.single.stage, WorkStage.completed);
+      expect(again.queue.single.processingId, complete.id);
+      expect(again.queue.single.reservedName, complete.outputDisplayName);
+      expect(b.checks, [sourceId]);
+      await again.resumeWaiting();
+      await again.retryFailures();
+      expect(b.calls, [sourceId]);
+    },
+  );
+  test(
+    'R2 uncertain matching legacy output requires review, no implicit replay',
+    () async {
+      final b = FakeMediaBridge()
+        ..sessions = [fixture()]
+        ..nextStatus = IntegrityStatus.verified;
+      await b.processMetadata(sourceId, patch);
+      b.editorState = {
+        'schemaVersion': 1,
+        'queue': [QueueItem(sourceId, patch, status: 'running').toMap()],
+      };
+      final c = await open(b);
+      expect(c.queue.single.stage, WorkStage.review);
+      await c.retryBatch();
+      expect(b.processes, 1);
+      await c.useExistingCopy(sourceId);
+      expect(c.queue.single.stage, WorkStage.completed);
+      expect(b.processes, 1);
+    },
+  );
+  test('R3 a damaged preset, duplicate ID and malformed job do not block healthy records', () async {
+    final valid = SavedPreset(outputId, 'Working', patch).toMap();
+    final b = DurableLab(1)
+      ..editorState = {
+        'schemaVersion': 1,
+        'presets': [
+          {'schemaVersion': 1},
+          valid,
+          valid,
+        ],
+        'queue': [QueueItem(sourceId, patch).toMap(), false],
+      };
+    final c = await open(b);
+    expect(c.ready, isTrue, reason: c.error);
+    expect(c.presets.single.name, 'Working');
+    expect(c.damagedPresets, 2);
+    expect(c.damagedJobs, 1);
+    expect(c.queue.single.stage, WorkStage.pending);
+    await c.setAppearance('light');
+    expect(b.editorState['rejectedPresets'], [
+      {'schemaVersion': 1},
+      valid,
+    ]);
+    final again = await open(b);
+    expect(again.damagedPresets, 2);
+    expect(again.damagedJobs, 1);
+    expect(again.queue.single.stage, WorkStage.pending);
+  });
+  test(
+    'R4 missing original persists through a settings change and retry',
+    () async {
+      final b = DurableLab(1)
+        ..editorState = {
+          'schemaVersion': 1,
+          'queue': [
+            QueueItem(sourceId, patch).toMap(),
+            QueueItem(outputId, patch, status: 'failed').toMap(),
+          ],
+        };
+      final c = await open(b);
+      expect(c.queue.last.stage, WorkStage.missing);
+      await c.setAppearance('dark');
+      await c.resumeWaiting();
+      final again = await open(b);
+      expect(again.queue.last.stage, WorkStage.missing);
+      expect(again.queue.first.stage, WorkStage.completed);
+      expect(b.calls, [sourceId]);
+    },
+  );
+  test('unreadable or newer journal is never replaced by a startup error or preference', () async {
+    for (final blocked in [true, false]) {
+      final b = DurableLab(1)
+        ..blockRead = blocked
+        ..editorState = {'schemaVersion': blocked ? 1 : 999, 'keep': 42};
+      final c = await open(b);
+      expect(c.ready, isFalse);
+      await c.setAppearance('light');
+      await Future<void>.delayed(Duration.zero);
+      expect(b.writes, 0);
+      expect(b.editorState['keep'], 42);
+    }
+  });
+  test(
+    'failure after commit recovers a valid receipt without another write',
+    () async {
+      final b = DurableLab(1)..lostReply.add(sourceId);
+      final c = await open(b);
+      await c.processBatch(plan(b));
+      expect(c.queue.single.stage, WorkStage.completed, reason: c.error);
+      expect(b.checks, [sourceId]);
+      await c.retryBatch();
+      expect(b.calls, [sourceId]);
+    },
+  );
+  test(
+    'a failed recheck or a foreign plan cannot qualify as complete',
+    () async {
+      final b = DurableLab(1);
+      final c = await open(b);
+      await c.processBatch(plan(b));
+      b.rejectedReceipts.add(sourceId);
+      final restored = await open(b);
+      expect(restored.queue.single.stage, WorkStage.review);
+      await restored.exportSelectedBatch(onlyReady: true);
+      expect(b.exports, 0);
+      final foreign = DurableLab(1)..badPlan = true;
+      final d = await open(foreign);
+      await d.processBatch(plan(foreign));
+      expect(d.queue.single.stage, WorkStage.failed);
+      expect(d.queueCompletedCount, 0);
+    },
+  );
+  test('pause, relaunch, resume and retry preserve the plan, name and exact subset', () async {
+    final b = DurableLab(5)
+      ..metadataLease = Completer<void>()
+      ..reject.add(outputId);
+    final c = await open(b);
+    final run = c.processBatch(plan(b));
+    await Future<void>.delayed(Duration.zero);
+    expect(b.calls, [sourceId]);
+    c.pauseAfterCurrent();
+    b.metadataLease!.complete();
+    await run;
+    expect(c.queueCompletedCount, 1);
+    expect(c.queueWaitingCount, 4);
+    final names = c.queue.map((q) => q.reservedName).toList();
+    final ids = c.queue.map((q) => q.planId).toList();
+    final again = await open(b);
+    await again.resumeWaiting();
+    expect(again.queueFailedCount, 1);
+    expect(again.queueCompletedCount, 4);
+    await again.resumeWaiting();
+    expect(b.calls, List.generate(5, (i) => idFor(i + 1)));
+    b.reject.clear();
+    await again.retryFile(outputId);
+    expect(b.calls.last, outputId);
+    expect(b.calls, hasLength(6));
+    expect(again.queueCompletedCount, 5);
+    expect(again.queue.map((q) => q.reservedName), names);
+    expect(again.queue.map((q) => q.planId), ids);
+    await again.retryFailures();
+    expect(b.calls, hasLength(6));
+  });
+  for (final count in [1, 5, 10, 25, 50, 100]) {
+    test(
+      '$count jobs use unique reservations with one shared frozen plan',
+      () async {
+        final b = DurableLab(count);
+        final c = await open(b);
+        await c.processBatch(plan(b));
+        expect(c.queueCompletedCount, count, reason: c.error);
+        expect(b.calls.toSet().length, count);
+        expect(c.queue.map((q) => q.planId).toSet().length, count);
+        expect(c.queue.map((q) => q.reservedName).toSet().length, count);
+        expect(c.queue.every((q) => q.patch.equivalent(patch)), isTrue);
+        expect(
+          b.sessions.every(
+            (s) => s.processing?.metadataPatch?.equivalent(patch) == true,
+          ),
+          isTrue,
+        );
+      },
+    );
+  }
+}

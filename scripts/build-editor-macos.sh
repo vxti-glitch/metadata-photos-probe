@@ -50,6 +50,7 @@ python3 scripts/editor-package-tests.py 2>&1 | tee "$task_build/evidence/editor-
 swift test 2>&1 | tee "$task_build/evidence/core-tests.log"
 cd "$task_root/editor"
 "$task_flutter" --suppress-analytics pub get --enforce-lockfile 2>&1 | tee "$task_build/evidence/dependency-resolution.log"
+python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"
 "$task_dart" format --output=none --set-exit-if-changed lib test 2>&1 | tee "$task_build/evidence/flutter-format.log"
 "$task_flutter" --suppress-analytics analyze --fatal-infos 2>&1 | tee "$task_build/evidence/flutter-analysis.log"
 "$task_flutter" --suppress-analytics test --reporter expanded 2>&1 | tee "$task_build/evidence/flutter-tests.log"

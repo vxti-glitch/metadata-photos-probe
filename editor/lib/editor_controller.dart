@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 import 'app_brand.dart';
 import 'camera_profiles.dart';
 import 'metadata_patch.dart';
+import 'workspace/recovery.dart';
+import 'workspace/job_executor.dart';
+export 'workspace/recovery.dart' show QueueItem, WorkStage;
 
 import 'media_bridge.dart';
 import 'media_models.dart';
@@ -29,6 +32,17 @@ class EditorController extends ChangeNotifier {
   List<SavedPreset> presets = [];
   final Set<String> batchSelection = {};
   List<QueueItem> queue = [];
+  List<Object?> _isolatedPresets = [];
+  List<Object?> _isolatedJobs = [];
+  int get damagedPresets => _isolatedPresets.length;
+  int get damagedJobs => _isolatedJobs.length;
+  bool _stateWriteBlocked = false;
+  final _reviewedNames = <String, String>{};
+  bool _batchRunning = false;
+  bool _pauseRequested = false;
+  bool get canPause =>
+      _batchRunning && !_pauseRequested && !cancellationRequested;
+  bool get pauseRequested => _pauseRequested;
   String? selectedBrand;
   String? selectedProfileId;
   String? selectedCameraId;
@@ -64,9 +78,17 @@ class EditorController extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    if (_stateWriteBlocked) {
+      statePersistenceError =
+          'Earlier work is protected until recovery finishes.';
+      throw const FormatException('Earlier work could not be read.');
+    }
     final state = <String, Object?>{
       ..._editorState,
+      if (_stateRestored) 'automaticSave': automaticSave,
       'schemaVersion': 1,
+      if (_stateRestored) 'rejectedPresets': List.of(_isolatedPresets),
+      if (_stateRestored) 'rejectedJobs': List.of(_isolatedJobs),
       'presets': _stateRestored
           ? presets.map((p) => p.toMap()).toList()
           : _editorState['presets'] ?? [],
@@ -377,7 +399,17 @@ class EditorController extends ChangeNotifier {
   void _normalizeBatchState() {
     final validIds = sessions.map((session) => session.id).toSet();
     batchSelection.removeWhere((id) => !validIds.contains(id));
-    queue.removeWhere((item) => !validIds.contains(item.sessionId));
+    if (operation == EditorOperation.deleting) {
+      queue.removeWhere(
+        (item) =>
+            !validIds.contains(item.sessionId) &&
+            item.stage != WorkStage.missing,
+      );
+    } else {
+      for (final item in queue.where((e) => !validIds.contains(e.sessionId))) {
+        item.restore(null);
+      }
+    }
 
     if (selected != null && !validIds.contains(selected!.id)) {
       selected = null;
@@ -431,6 +463,7 @@ class EditorController extends ChangeNotifier {
 
   void _upsert(MediaSession session) {
     _sessions = [session, ..._sessions.where((item) => item.id != session.id)];
+    if (session.processing != null) _reviewedNames.remove(session.id);
     selected = session;
     _normalizeBatchState();
   }
@@ -442,13 +475,11 @@ class EditorController extends ChangeNotifier {
           .where((candidate) => candidate.id == item.sessionId)
           .firstOrNull;
       final output = session?.processing;
-      if (output == null ||
-          output.metadataPatch == null ||
-          !output.metadataPatch!.equivalent(item.patch) ||
-          output.integrity.hasMismatch) {
-        item.status = 'interrupted';
-        item.message =
-            'The saved output no longer matches this batch plan. Retry.';
+      if (session == null || output == null || !item.matches(session)) {
+        item.stage = item.planId == null
+            ? WorkStage.interrupted
+            : WorkStage.review;
+        item.message = 'Check the previous copy before starting a new edit.';
         changed = true;
       }
     }
@@ -542,7 +573,7 @@ class EditorController extends ChangeNotifier {
     var names = <String, String>{};
     await _run(EditorOperation.preparingCopies, (generation) async {
       if (sessionIds.isEmpty ||
-          sessionIds.length > 50 ||
+          sessionIds.length > 100 ||
           sessionIds.toSet().length != sessionIds.length ||
           sessionIds.any((id) => !_sessions.any((s) => s.id == id))) {
         throw const FormatException(
@@ -569,7 +600,10 @@ class EditorController extends ChangeNotifier {
           throw const FormatException('Invalid output name reservation.');
         }
       }
-      if (_current(generation)) names = reserved;
+      if (_current(generation)) {
+        names = reserved;
+        _reviewedNames.addAll(names);
+      }
     });
     return names;
   }
@@ -577,6 +611,7 @@ class EditorController extends ChangeNotifier {
   Future<void> initialize() => _run(EditorOperation.loading, (
     generation,
   ) async {
+    _stateWriteBlocked = true;
     final appearanceRevision = _appearanceRevision;
     var state = await bridge.loadEditorState();
     if (!_current(generation)) return;
@@ -584,6 +619,7 @@ class EditorController extends ChangeNotifier {
       throw const FormatException('Incompatible editor state.');
     }
     _editorState = state;
+    _stateWriteBlocked = false;
     if (appearanceRevision == _appearanceRevision) {
       final storedAppearance = state['appearance'];
       appearance = const ['system', 'light', 'dark'].contains(storedAppearance)
@@ -597,12 +633,14 @@ class EditorController extends ChangeNotifier {
     // Read the complete journal after startup as before. An idle history write
     // may have finished while the engine was recovering; the early read is
     // only needed to make the stored appearance available during that wait.
+    _stateWriteBlocked = true;
     state = await bridge.loadEditorState();
     if (!_current(generation)) return;
     if (state.isNotEmpty && state['schemaVersion'] != 1) {
       throw const FormatException('Incompatible editor state.');
     }
     _editorState = state;
+    _stateWriteBlocked = false;
     final storedBrand = state['selectedBrand'];
     if (storedBrand is String) selectedBrand = storedBrand;
     final storedProfileId = state['selectedProfileId'];
@@ -617,34 +655,21 @@ class EditorController extends ChangeNotifier {
     if (storedErrorTime is String) {
       lastErrorTime = DateTime.tryParse(storedErrorTime);
     }
-    final storedPresets = state['presets'];
-    presets = storedPresets is List
-        ? storedPresets.map(SavedPreset.decode).toList()
-        : [];
-    final storedQueue = state['queue'];
-    queue = storedQueue is List
-        ? storedQueue
-              .map(QueueItem.decode)
-              .where((item) => sessions.any((s) => s.id == item.sessionId))
-              .toList()
-        : [];
-    for (final item in queue) {
-      if (item.status == 'running') {
-        item.status = 'interrupted';
-        item.message = 'Interrupted. Retry to finish.';
-      }
+    final restored = RestoredWorkspace.read(state, sessions);
+    presets = restored.presets;
+    queue = restored.jobs;
+    _isolatedPresets = restored.rejectedPresets;
+    _isolatedJobs = restored.rejectedJobs;
+    automaticSave = state['automaticSave'] != false;
+    final isolated = state['isolatedNativeRecords'];
+    isolatedSessions = isolated is int && isolated > 0 ? isolated : 0;
+    if (restored.isolated > 0 || isolatedSessions > 0) {
+      notice = 'Some saved items need attention. Other edits are available.';
     }
-    for (final item in queue.where((q) => q.status == 'completed')) {
-      final output = sessions
-          .firstWhere((s) => s.id == item.sessionId)
-          .processing;
-      if (output == null ||
-          output.metadataPatch == null ||
-          !output.metadataPatch!.equivalent(item.patch) ||
-          output.integrity.hasMismatch) {
-        item.status = 'interrupted';
-        item.message =
-            'The saved output no longer matches this batch plan. Retry.';
+    _reviewedNames.clear();
+    for (final row in queue) {
+      if (row.reservedName != null && !row.finished) {
+        _reviewedNames[row.sessionId] = row.reservedName!;
       }
     }
     batchSelection.clear();
@@ -661,6 +686,8 @@ class EditorController extends ChangeNotifier {
     selected = null;
     isBatchMode = false;
     _normalizeBatchState();
+    await _verifyRecoveredRows(generation);
+    if (!_current(generation)) return;
     _stateRestored = true;
   }, needsReady: false);
 
@@ -687,7 +714,16 @@ class EditorController extends ChangeNotifier {
   Future<void> importBatch({required bool photos}) =>
       _run(EditorOperation.importing, (generation) async {
         final result = await bridge.importBatch(photos: photos);
-        if (!_current(generation)) return;
+        if (!_current(generation) ||
+            (result.canceled && result.sessions.isEmpty)) {
+          return;
+        }
+        if (result.sessions.isEmpty) {
+          if (result.errors.isNotEmpty) {
+            notice = 'No files could be imported. ${result.errors.join('\n')}';
+          }
+          return;
+        }
         batchSelection.clear();
         final incomingIds = result.sessions.map((s) => s.id).toSet();
         _sessions = [
@@ -820,6 +856,19 @@ class EditorController extends ChangeNotifier {
       return;
     }
     acknowledgedProcessingId = null;
+    if (bridge is JobExecutor) {
+      await processBatch({source.id: patch});
+      if (_disposed) return;
+      final row = queue.where((e) => e.sessionId == source.id).firstOrNull;
+      if (row?.stage == WorkStage.completed) {
+        notice = 'Processed copy ready.';
+      } else if (row != null && row.message != null) {
+        notice = null;
+        error ??= row.message;
+      }
+      _emit();
+      return;
+    }
     _upsert(source.withoutOutput());
     await _run(EditorOperation.processing, (generation) async {
       final result = await bridge.processMetadata(source.id, patch);
@@ -832,147 +881,417 @@ class EditorController extends ChangeNotifier {
     }, reconcileOnFailure: true);
   }
 
+  bool automaticSave = true;
+  int isolatedSessions = 0;
+
+  Future<void> setAutomaticSave(bool enabled) =>
+      _run(EditorOperation.preparingCopies, (_) async {
+        final prior = automaticSave;
+        automaticSave = enabled;
+        try {
+          await _persist();
+        } catch (_) {
+          automaticSave = prior;
+          rethrow;
+        }
+      });
+
+  Future<void> reconnectFile(String id, {required bool photos}) async {
+    final executor = bridge;
+    final index = queue.indexWhere(
+      (row) => row.sessionId == id && row.stage == WorkStage.missing,
+    );
+    if (index < 0 || executor is! JobExecutor) return;
+    final missing = queue[index];
+    final digest = missing.sourceDigest;
+    if (digest == null ||
+        missing.reservedName == null ||
+        missing.processingId != null) {
+      error = 'Check existing copies first. Start a new edit with your original file.';
+      _emit();
+      return;
+    }
+    await _run(EditorOperation.importing, (generation) async {
+      final imported = await bridge.importMedia(photos: photos);
+      if (!_current(generation) || imported == null) return;
+      _rememberInPlace(imported);
+      if (imported.sourceDigest != digest ||
+          queue.any((q) => q.sessionId == imported.id)) {
+        throw const FormatException(
+          'That file does not match the missing original. Choose the unedited file.',
+        );
+      }
+      final matched = await (executor as JobExecutor).reconnectOriginal(
+        sessionId: id,
+        sourceDigest: digest,
+        replacementId: imported.id,
+        expectedName: missing.reservedName!,
+      );
+      if (!_current(generation)) return;
+      if (matched.sourceDigest != digest ||
+          matched.id != imported.id ||
+          matched.processing != null) {
+        throw const FormatException(
+          'That file does not match the missing original.',
+        );
+      }
+      _rememberInPlace(matched);
+      queue[index] = QueueItem(
+        matched.id,
+        missing.patch,
+        planId: newPlanId(),
+        reservedName: missing.reservedName,
+        sourceDigest: digest,
+        automaticSave: missing.automaticSave,
+      );
+      _reviewedNames.remove(id);
+      _reviewedNames[matched.id] = missing.reservedName!;
+      batchSelection
+        ..remove(id)
+        ..add(matched.id);
+      try {
+        await _persist();
+      } catch (_) {
+        queue[index] = missing;
+        batchSelection.remove(matched.id);
+        _reviewedNames.remove(matched.id);
+        rethrow;
+      }
+      notice = 'Original matched. Resume when ready.';
+    });
+  }
+
+  bool get hasWorkToResume => queue.any((q) => !q.finished);
+  int get queueTotal => queue.length;
+  int get queueCompletedCount =>
+      queue.where((q) => q.stage == WorkStage.completed).length;
+  int get queueFailedCount => queue.where((q) => q.canRetry).length;
+  int get queueRunningCount =>
+      queue.where((q) => q.stage == WorkStage.running).length;
+  int get queueWaitingCount => queue.where((q) => q.canResume).length;
+  int get queueAttentionCount => queue.where((q) => q.needsHelp).length;
+  void pauseAfterCurrent() {
+    if (!canPause) return;
+    _pauseRequested = true;
+    _emit();
+  }
+
+  void _rememberInPlace(MediaSession result) {
+    // Recents follow processing order. The workspace keeps its frozen order.
+    _sessions = [result, ..._sessions.where((s) => s.id != result.id)];
+    if (selected?.id == result.id) selected = result;
+    if (result.processing != null) _reviewedNames.remove(result.id);
+  }
+
+  Future<void> _verifyRecoveredRows(int generation) async {
+    final executor = bridge;
+    if (executor is! JobExecutor) return;
+    for (final row in queue) {
+      if (!_current(generation)) return;
+      if (row.stage != WorkStage.completed) continue;
+      final source = _sessions.where((s) => s.id == row.sessionId).firstOrNull;
+      if (source?.processing == null || !row.matches(source!)) continue;
+      try {
+        final result = await (executor as JobExecutor).verifyReceipt(
+          source.id,
+          source.processing!.id,
+        );
+        if (!_current(generation)) return;
+        if (!row.matches(result) ||
+            result.processing!.id != source.processing!.id) {
+          throw const FormatException('The previous copy did not match.');
+        }
+        _rememberInPlace(result);
+        row.complete(result.processing!);
+      } catch (_) {
+        row.stage = WorkStage.review;
+        row.message = 'This copy needs another check before saving.';
+      }
+    }
+  }
+
+  Future<void> useExistingCopy(String id) async {
+    final row = queue
+        .where((q) => q.sessionId == id && q.stage == WorkStage.review)
+        .firstOrNull;
+    final source = _sessions.where((s) => s.id == id).firstOrNull;
+    if (row == null || source == null || !row.matches(source)) return;
+    await _run(EditorOperation.preparingCopies, (generation) async {
+      final service = bridge;
+      final result = service is JobExecutor
+          ? await (service as JobExecutor).verifyReceipt(
+              id,
+              source.processing!.id,
+            )
+          : source;
+      if (!_current(generation)) return;
+      if (!row.matches(result) ||
+          result.processing!.id != source.processing!.id) {
+        throw const FormatException('The saved copy did not match.');
+      }
+      _rememberInPlace(result);
+      row.complete(result.processing!);
+      await _persist();
+    });
+  }
+
+  Future<void> skipJob(String id) async {
+    final row = queue
+        .where((q) => q.sessionId == id && !q.finished)
+        .firstOrNull;
+    if (row == null) return;
+    await _run(EditorOperation.deleting, (_) async {
+      final before = row.stage, message = row.message;
+      row.stage = WorkStage.skipped;
+      row.message = 'Skipped. Original unchanged.';
+      try {
+        await _persist();
+      } catch (_) {
+        row.stage = before;
+        row.message = message;
+        rethrow;
+      }
+    });
+  }
+
+  Future<void> retryFile(String id) =>
+      _runSubset((q) => q.sessionId == id && (q.canRetry || q.canResume));
+  Future<void> resumeWaiting() => _runSubset((q) => q.canResume);
+  Future<void> retryFailures() => _runSubset((q) => q.canRetry);
+  Future<void> retryBatch() => _runSubset((q) => q.canResume || q.canRetry);
+  Future<void> _runSubset(bool Function(QueueItem) accepts) => processBatch({
+    for (final row in queue.where(accepts)) row.sessionId: row.patch,
+  }, retry: true);
+
   Future<void> processBatch(
     Map<String, MetadataPatch> patches, {
     bool retry = false,
   }) async {
     if (busy || !ready || patches.isEmpty) return;
+    final sources = {for (final s in _sessions) s.id: s};
+    final ids = patches.keys.toSet();
+    if (ids.length > 100) {
+      error = 'Choose up to 100 files at a time.';
+      _emit();
+      return;
+    }
     final wasBatchMode = isBatchMode;
     final priorSelectionId = selected?.id;
     for (final entry in patches.entries) {
-      final matches = sessions.where((s) => s.id == entry.key);
+      final s = sources[entry.key];
       final invalid = entry.value.validate();
-      if (matches.isEmpty ||
+      final supported = s == null
+          ? const <String>{}
+          : capabilities!.fieldsFor(s.inspection.kind);
+      if (s == null ||
           invalid != null ||
-          entry.value.values.keys.any(
-            (k) => !capabilities!
-                .fieldsFor(matches.first.inspection.kind)
-                .contains(k),
-          ) ||
-          entry.value.removals.any(
-            (k) => !capabilities!
-                .fieldsFor(matches.first.inspection.kind)
-                .contains(k),
-          )) {
+          !supported.containsAll(entry.value.values.keys) ||
+          !supported.containsAll(entry.value.removals)) {
         error = invalid ?? 'A batch field is unsupported.';
         _emit();
         return;
       }
     }
+    final service = bridge;
+    final executor = service is JobExecutor ? service as JobExecutor : null;
+    if (retry &&
+        (!ids.every(
+          (id) => queue.any(
+            (q) =>
+                q.sessionId == id &&
+                (q.canRetry || q.canResume) &&
+                q.patch.equivalent(patches[id]!),
+          ),
+        ))) {
+      error = 'Choose a waiting or failed file.';
+      _emit();
+      return;
+    }
+    if (!retry &&
+        hasWorkToResume &&
+        !queue.every((row) => row.finished || ids.contains(row.sessionId))) {
+      error = 'Resume or skip the previous unfinished files before starting another batch.';
+      _emit();
+      return;
+    }
     await _run(EditorOperation.processing, (generation) async {
-      if (!retry) {
-        queue = patches.entries.map((e) => QueueItem(e.key, e.value)).toList();
-      }
-      await _persist();
-      queueCompleted = 0;
-      // Per-item reconciliation may prune rows whose sessions were removed
-      // natively. Iterate a snapshot and skip any rows no longer in the live
-      // queue so reconciliation cannot mutate this active iteration.
-      for (final item in List<QueueItem>.of(queue)) {
-        if (!queue.contains(item)) continue;
-        if (!_current(generation)) break;
-        if (item.status == 'completed') {
-          queueCompleted++;
-          continue;
+      _batchRunning = true;
+      _pauseRequested = false;
+      try {
+        if (executor != null) {
+          final nameless = ids
+              .where((id) => !_reviewedNames.containsKey(id))
+              .toList();
+          if (nameless.isNotEmpty) {
+            final assigned = await bridge.reserveOutputNames(nameless);
+            if (!_current(generation)) return;
+            _reviewedNames.addAll(assigned);
+          }
+          if (ids.any(
+            (id) =>
+                sources[id]?.sourceDigest == null || _reviewedNames[id] == null,
+          )) {
+            throw const FormatException(
+              'The original or its filename could not be confirmed.',
+            );
+          }
         }
-        item.status = 'running';
-        item.message = null;
-        await _persist();
-        _emit();
+        final prior = queue;
+        if (!retry) {
+          queue = [
+            for (final entry in patches.entries)
+              QueueItem(
+                entry.key,
+                entry.value,
+                reservedName: _reviewedNames[entry.key],
+                sourceDigest: sources[entry.key]!.sourceDigest,
+                planId: executor == null ? null : newPlanId(),
+                automaticSave: automaticSave,
+              ),
+          ];
+        }
+        queueCompleted = queueCompletedCount;
         try {
-          final source = sessions
+          await _persist();
+        } catch (_) {
+          queue = prior;
+          rethrow;
+        }
+        _emit();
+        for (final item in List<QueueItem>.of(queue)) {
+          if (!_current(generation) || _pauseRequested) break;
+          if (!ids.contains(item.sessionId) ||
+              !(item.canRetry || item.canResume)) {
+            continue;
+          }
+          final source = _sessions
               .where((s) => s.id == item.sessionId)
               .firstOrNull;
-          if (source == null) {
-            item.status = 'failed';
-            item.message = 'Source media session was not found.';
-            queueCompleted++;
+          if (source == null ||
+              item.sourceDigest != null &&
+                  item.sourceDigest != source.sourceDigest) {
+            item.restore(null);
             await _persist();
             _emit();
             continue;
           }
-          _upsert(source.withoutOutput());
-          final result = await bridge.processMetadata(
-            item.sessionId,
-            item.patch,
-          );
+          if (executor != null) {
+            item.planId ??= newPlanId();
+            item.sourceDigest ??= source.sourceDigest;
+            item.reservedName ??= _reviewedNames[source.id];
+          }
+          item.stage = WorkStage.running;
+          item.attempt++;
+          item.message = null;
+          try {
+            await _persist();
+          } catch (_) {
+            item.stage = WorkStage.interrupted;
+            rethrow;
+          }
+          _emit();
           if (!_current(generation)) {
-            item.status = 'interrupted';
+            item.stage = WorkStage.interrupted;
             break;
           }
-          _validateProcessed(source, item.patch, result);
-          _upsert(result);
-          item.status = result.processing!.integrity.hasMismatch
-              ? 'failed'
-              : 'completed';
-          if (result.processing!.integrity.hasAdditionalDetailsWarning &&
-              item.status == 'completed') {
-            item.message = 'Some other file details may have changed.';
-          }
-          if (item.status == 'failed') {
-            item.message = 'Preservation check failed. Export blocked.';
-          }
-        } catch (failure) {
-          item.status = 'failed';
-          item.message = readableError(failure);
-          if (_current(generation)) {
+          try {
+            _rememberInPlace(source.withoutOutput());
+            final result = executor == null
+                ? await bridge.processMetadata(source.id, item.patch)
+                : await executor.executePlan(
+                    sessionId: source.id,
+                    planId: item.planId!,
+                    attempt: item.attempt,
+                    expectedName: item.reservedName!,
+                    sourceDigest: item.sourceDigest!,
+                    patch: item.patch,
+                    automaticSave: item.automaticSave,
+                  );
+            if (!_current(generation)) {
+              item.stage = WorkStage.interrupted;
+              break;
+            }
+            _validateProcessed(source, item.patch, result);
+            if (!item.matches(result)) {
+              throw const FormatException(
+                'Processed copy does not match the reviewed plan.',
+              );
+            }
+            _rememberInPlace(result);
+            item.complete(result.processing!);
+          } catch (failure) {
+            if (!_current(generation)) {
+              item.stage = WorkStage.interrupted;
+              break;
+            }
+            item.stage = WorkStage.failed;
+            item.message = readableError(failure);
             try {
               final recovered = await bridge.listSessions();
-              if (_current(generation)) {
-                _sessions = recovered;
-                selected = null;
-                _normalizeBatchState();
-                acknowledgedProcessingId = null;
+              if (!_current(generation)) {
+                item.stage = WorkStage.interrupted;
+                break;
+              }
+              _sessions = recovered;
+              _normalizeBatchState();
+              acknowledgedProcessingId = null;
+              final current = recovered
+                  .where((s) => s.id == item.sessionId)
+                  .firstOrNull;
+              if (current != null &&
+                  item.planId != null &&
+                  item.matches(current) &&
+                  executor != null) {
+                // A transport failure may arrive after the native job committed.
+                item.stage = WorkStage.review;
+                item.message = 'Check the saved copy before retrying.';
+                final checked = await executor.verifyReceipt(
+                  current.id,
+                  current.processing!.id,
+                );
+                if (_current(generation) &&
+                    item.matches(checked) &&
+                    checked.processing!.id == current.processing!.id) {
+                  _rememberInPlace(checked);
+                  item.complete(checked.processing!);
+                }
               }
             } catch (_) {
-              if (_current(generation)) {
+              if (_current(generation) && item.stage != WorkStage.review) {
                 capabilities = null;
                 error = 'Local history could not be refreshed. Restart before exporting.';
               }
             }
           }
+          queueCompleted++;
+          await _persist();
+          _emit();
+          if (!ready) break;
         }
-        queueCompleted++;
-        await _persist();
-        _emit();
-        if (!ready) break;
-      }
-      if (!_current(generation)) {
-        for (final item in queue) {
-          if (item.status == 'pending' || item.status == 'running') {
-            item.status = 'interrupted';
+        if (!_current(generation)) {
+          for (final item in queue.where((e) => ids.contains(e.sessionId))) {
+            if (item.stage == WorkStage.running ||
+                item.stage == WorkStage.pending) {
+              item.stage = WorkStage.interrupted;
+            }
           }
         }
-      }
-      await _persist();
-      if (_current(generation)) {
-        final previousSelection = sessions.where(
-          (session) => session.id == priorSelectionId,
-        );
-        selected = previousSelection.isEmpty ? null : previousSelection.first;
-        isBatchMode = wasBatchMode;
-        _normalizeBatchState();
-        notice =
-            'Batch finished: ${queue.where((q) => q.status == "completed").length}/${queue.length} ready.';
+        if (!_disposed) await _persist();
+        if (_current(generation)) {
+          selected = _sessions
+              .where((s) => s.id == priorSelectionId)
+              .firstOrNull;
+          isBatchMode = wasBatchMode;
+          _normalizeBatchState();
+          notice = _pauseRequested && queueWaitingCount > 0
+              ? 'Batch paused. Completed copies are ready.'
+              : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
+        }
+      } finally {
+        _pauseRequested = false;
+        _batchRunning = false;
       }
     }, reconcileOnFailure: true);
-  }
-
-  int get queueTotal => queue.length;
-  int get queueCompletedCount =>
-      queue.where((q) => q.status == 'completed').length;
-  int get queueFailedCount => queue
-      .where((q) => q.status == 'failed' || q.status == 'interrupted')
-      .length;
-  int get queueRunningCount => queue.where((q) => q.status == 'running').length;
-
-  Future<void> retryBatch() {
-    final validIds = sessions.map((s) => s.id).toSet();
-    return processBatch({
-      for (final item in queue)
-        if (item.status != 'completed' && validIds.contains(item.sessionId))
-          item.sessionId: item.patch,
-    }, retry: true);
   }
 
   Future<void> exportSelectedBatch({
@@ -1294,44 +1613,5 @@ class EditorController extends ChangeNotifier {
     _disposed = true;
     ++_generation;
     super.dispose();
-  }
-}
-
-class QueueItem {
-  QueueItem(
-    this.sessionId,
-    this.patch, {
-    this.status = 'pending',
-    this.message,
-  });
-  final String sessionId;
-  final MetadataPatch patch;
-  String status;
-  String? message;
-  Map<String, Object?> toMap() => {
-    'sessionId': sessionId,
-    'patch': patch.toMap(),
-    'status': status,
-    'message': message,
-  };
-  factory QueueItem.decode(Object? raw) {
-    final m = objectMap(raw);
-    final status = requiredString(m, 'status');
-    if (![
-          'pending',
-          'running',
-          'completed',
-          'failed',
-          'interrupted',
-        ].contains(status) ||
-        (m['message'] != null && m['message'] is! String)) {
-      throw const FormatException('Invalid batch queue.');
-    }
-    return QueueItem(
-      identifier(m, 'sessionId'),
-      MetadataPatch.decode(m['patch']),
-      status: status,
-      message: m['message'] as String?,
-    );
   }
 }
