@@ -89,12 +89,9 @@ class QueueItem {
     if (requireIdentity && planId != null && output.planId != planId) {
       return false;
     }
-    final actual = output.metadataPatch;
-    return actual != null &&
-        actual.values.length == patch.values.length &&
-        patch.values.entries.every((e) => actual.values[e.key] == e.value) &&
-        actual.removals.length == patch.removals.length &&
-        actual.removals.containsAll(patch.removals);
+    // Native JSON can round fractional shutter speeds and coordinates.
+    // Match the same typed patch contract as executePlan and export.
+    return output.metadataPatch?.equivalent(patch) == true;
   }
 
   void complete(Processing receipt) {

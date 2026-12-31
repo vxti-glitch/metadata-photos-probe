@@ -18,8 +18,12 @@ final patch = MetadataPatch(values: {'make': 'Apple', 'iso': 320});
 String idFor(int i) =>
     '00000000-0000-4000-8000-${i.toString().padLeft(12, '0')}';
 String hashFor(int i) => i.toRadixString(16).padLeft(64, '0');
-MediaSession source(int i, [Processing? result]) {
-  final original = fixture(id: idFor(i));
+MediaSession source(
+  int i, [
+  Processing? result,
+  MediaKind kind = MediaKind.heic,
+]) {
+  final original = fixture(id: idFor(i), kind: kind);
   return MediaSession(
     id: original.id,
     displayName: original.displayName,
@@ -33,8 +37,8 @@ MediaSession source(int i, [Processing? result]) {
 }
 
 class DurableLab extends FakeMediaBridge implements JobExecutor {
-  DurableLab(int count) {
-    sessions = List.generate(count, (i) => source(i + 1));
+  DurableLab(int count, {this.kind = MediaKind.heic}) {
+    sessions = List.generate(count, (i) => source(i + 1, null, kind));
     nextStatus = IntegrityStatus.verified;
   }
   final calls = <String>[];
@@ -45,6 +49,8 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
   final rejectedReceipts = <String>{};
   bool blockRead = false;
   bool wrongReceipt = false;
+  final MediaKind kind;
+  MetadataPatch? returnedPatch;
   bool badPlan = false;
   int writes = 0;
   @override
@@ -91,12 +97,12 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
     }
     if (metadataLease != null) await metadataLease!.future;
     final n = int.parse(sessionId.split('-').last);
-    final media = source(n);
+    final media = source(n, null, kind);
     final output = Processing(
       id: newPlanId(),
       createdAt: DateTime.utc(2026),
       patch: const CameraPatch(make: '', model: ''),
-      metadataPatch: patch,
+      metadataPatch: returnedPatch ?? patch,
       inspection: media.inspection,
       integrity: const IntegrityReport(IntegrityStatus.verified, [
         IntegrityCheck('Media', 'passed', 'Same bytes.'),
@@ -105,7 +111,7 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
       outputDisplayName: expectedName,
       outputDigest: hashFor(n + 105),
     );
-    final result = source(n, output);
+    final result = source(n, output, kind);
     sessions = [for (final s in sessions) s.id == result.id ? result : s];
     reservedOutputNames.remove(sessionId);
     if (lostReply.contains(sessionId)) {
@@ -161,6 +167,41 @@ Map<String, MetadataPatch> plan(FakeMediaBridge b) => {
 };
 
 void main() {
+  MetadataPatch screenshotEdit(double seconds) => MetadataPatch(
+    values: {'make': 'Apple', 'iso': 320, 'exposureTime': seconds},
+    removals: ['software'],
+  );
+  for (final lost in [false, true]) {
+    test(
+      'PNG shutter roundoff survives processing and restart (lost reply $lost)',
+      () async {
+        final b = DurableLab(1, kind: MediaKind.png)
+          ..returnedPatch = screenshotEdit(0.008333333333333335);
+        if (lost) b.lostReply.add(sourceId);
+        final c = await open(b);
+        c.select(c.sessions.single);
+        await c.processMetadata(screenshotEdit(1 / 120));
+        expect(c.error, isNull);
+        expect(c.queue.single.stage, WorkStage.completed);
+        expect(c.canExport, isTrue);
+        final restored = await open(b);
+        expect(restored.queue.single.stage, WorkStage.completed);
+        expect(restored.queue.single.matches(restored.sessions.single), isTrue);
+        expect(b.calls, [sourceId]);
+      },
+    );
+  }
+  test('PNG with a different shutter speed stays blocked', () async {
+    final b = DurableLab(1, kind: MediaKind.png)
+      ..returnedPatch = screenshotEdit(1 / 60);
+    final c = await open(b);
+    c.select(c.sessions.single);
+    await c.processMetadata(screenshotEdit(1 / 120));
+    expect(c.queue.single.stage, WorkStage.failed);
+    expect(c.canExport, isFalse);
+    expect(c.completedCopies, isEmpty);
+  });
+
   test(
     'a taken filename survives restart, then retries exactly one plan',
     () async {
