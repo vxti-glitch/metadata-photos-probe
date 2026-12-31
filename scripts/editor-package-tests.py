@@ -28,6 +28,9 @@ class EditorPackagingTests(unittest.TestCase):
         self.catalog = {"schemaVersion": 1, "revision": "2026-10-08",
                         "profiles": [{"id": "synthetic-camera", "cameras": [{"id": "main"}]}]}
         self.write_catalog()
+        for name in ("guide-front-hd.png", "guide-rear-hd.png"):
+            for parent in (self.catalog_source.parent, self.catalog_packaged.parent):
+                (parent / name).write_bytes(b"\x89PNG\r\n\x1a\n" + name.encode("ascii"))
         self.info = {
             "CFBundleIdentifier": package.BUNDLE_ID, "CFBundleShortVersionString": "0.3.0",
             "CFBundleVersion": "4", "CFBundleExecutable": "Runner", "MinimumOSVersion": "17.0",
@@ -296,7 +299,23 @@ class EditorPackagingTests(unittest.TestCase):
         form_dart = (package.ROOT / "editor/lib/metadata_form.dart").read_text(encoding="utf-8")
         self.assertNotIn("SizedBox(height: 460", form_dart, "Fixed 460px height barrier must be removed")
         self.assertIn("itemHeight: 48.0", form_dart, "Dropdowns must use compact 48px height")
-        self.assertIn("Select Camera Model", form_dart, "Searchable model sheet must be present")
+        camera = package.ROOT / "editor/lib/camera"
+        browser = (camera / "profile_browser.dart").read_text(encoding="utf-8")
+        self.assertIn("ProfileBrowser(", form_dart)
+        self.assertIn("Select Camera Model", browser)
+        self.assertIn("Search models and lenses", browser)
+        self.assertIn("LensPicker(", form_dart)
+
+    def test_lens_assets_are_in_the_device_archive_and_match_source(self):
+        receipt = self.inspect()["lens_illustrations"]
+        self.assertEqual(len(receipt), 2)
+        for side in ("front", "rear"):
+            file = self.catalog_packaged.parent / ("guide-" + side + "-hd.png")
+            original = file.read_bytes()
+            file.write_bytes(original + b"unexpected")
+            with self.assertRaisesRegex(ValueError, "illustration"):
+                self.inspect()
+            file.write_bytes(original)
 
     def test_codemagic_ci_configuration(self):
         cm_path = package.ROOT / "codemagic.yaml"

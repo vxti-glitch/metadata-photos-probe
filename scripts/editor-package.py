@@ -101,6 +101,23 @@ def expected_version():
     return match.groups()
 
 
+def inspect_lens_assets(app):
+    assets = app / "Frameworks/App.framework/flutter_assets/assets"
+    result = {}
+    for name in ("guide-front-hd.png", "guide-rear-hd.png"):
+        source, target = ROOT / "editor/assets" / name, assets / name
+        for asset in (source, target):
+            if asset.is_symlink() or not asset.is_file() or not 8 <= asset.stat().st_size <= 5_242_880:
+                raise ValueError("Missing or invalid lens illustration.")
+            with asset.open("rb") as stream:
+                if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                    raise ValueError("Unexpected lens illustration format.")
+        result[name] = sha256(target)
+        if result[name] != sha256(source):
+            raise ValueError("Lens illustration differs from reviewed source.")
+    return result
+
+
 def inspect_camera_catalog(app):
     """Require the shipped consumer catalog to match reviewed source, not a stale cache."""
     source = ROOT / "editor/assets/camera_profiles.json"
@@ -239,6 +256,7 @@ def inspect_app(app):
         "app_signature": "ad-hoc; must re-sign for device" if signature.returncode == 0 else "unsigned",
         "provisioning_profile_embedded": False,
         "camera_catalog": camera_catalog,
+        "lens_illustrations": inspect_lens_assets(app),
     }
 
 
