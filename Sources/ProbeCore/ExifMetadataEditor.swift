@@ -72,6 +72,58 @@ enum ExifMetadataEditor {
             }
             return result
         }
+        // Entry payload ranges alone do not cover bytes addressed by
+        // JPEG thumbnail, strip or tile locators. Prove all writable ranges
+        // are separate from the retained image data before the first edit.
+        func validateLayout(_ directories: [Int: Directory]) throws -> [Range<Int>] {
+            var reserved = [0..<8]
+            for (start, directory) in directories {
+                reserved.append(start..<(start + 6 + 12 * directory.entries.count))
+            }
+            reserved.sort { $0.lowerBound < $1.lowerBound }
+            for (previous, next) in zip(reserved, reserved.dropFirst()) where previous.overlaps(next) {
+                throw ProbeError.malformed("Overlapping EXIF directories")
+            }
+            func component(_ entry: Entry, _ index: Int) throws -> Int {
+                guard entry.type == 3 || entry.type == 4 else {
+                    throw ProbeError.unsupported("Unsupported EXIF preview locator type")
+                }
+                let width = entry.type == 3 ? 2 : 4
+                return Int(try n(entry.payloadRange.lowerBound + index * width, width))
+            }
+
+            var previews = [Range<Int>]()
+            for directory in directories.values {
+                for entry in directory.entries where entry.payloadRange.count > 4 {
+                    guard !reserved.contains(where: { $0.overlaps(entry.payloadRange) }) else {
+                        throw ProbeError.malformed("EXIF payload overlaps a directory/header")
+                    }
+                }
+                let pairs: [(UInt16, UInt16)] = [(0x0201, 0x0202), (0x0111, 0x0117), (0x0144, 0x0145)]
+                for (base, size) in pairs {
+                    let address = directory.entries.first { $0.tag == base }
+                    let length = directory.entries.first { $0.tag == size }
+                    if address == nil && length == nil { continue }
+                    guard let address, let length, address.count == length.count, address.count > 0,
+                          base != 0x0201 || address.count == 1, address.count <= 4096 - previews.count else {
+                        throw ProbeError.unsupported("Unqualified EXIF preview locators")
+                    }
+                    for index in 0..<address.count {
+                        let offset = try component(address, index), count = try component(length, index)
+                        guard count > 0, offset <= bytes.count, count <= bytes.count - offset else {
+                            throw ProbeError.malformed("EXIF preview outside item")
+                        }
+                        let span = offset..<(offset + count)
+                        guard !reserved.contains(where: { $0.overlaps(span) }) else {
+                            throw ProbeError.malformed("EXIF preview overlaps a directory/header")
+                        }
+                        previews.append(span)
+                    }
+                }
+            }
+            return previews
+        }
+
         func directoryFor(_ code: UInt16) throws -> Int? {
             if code == 0 { return root }
             let entry = try directory(root).entries.first { $0.tag == code }
@@ -114,6 +166,8 @@ enum ExifMetadataEditor {
             // value is unsafe until every referenced directory is inventoried.
             throw ProbeError.unsupported("EXIF SubIFD pointers require a qualified directory walker before editing")
         }
+        let previews = try t.validateLayout(directories)
+        let allEntries = directories.values.flatMap(\.entries)
         var groups: [UInt16: [UInt16: Data]] = [:], nextValues = [UInt16: UInt32](), offsets = [UInt16: Int](), erased = Set<Int>()
         for group in [UInt16(0), 0x8769, 0x8825] {
             let offset = try t.directoryFor(group); offsets[group] = offset
@@ -132,10 +186,11 @@ enum ExifMetadataEditor {
         func erase(_ tag: UInt16, _ group: UInt16) throws {
             guard let directoryOffset = offsets[group], let e = directories[directoryOffset]?.entries.first(where: { $0.tag == tag }) else { groups[group]?.removeValue(forKey: tag); return }
             if erased.contains(e.offset) { groups[group]?.removeValue(forKey: tag); return }
-            let otherEntries = directories.values.flatMap(\.entries).filter { $0.offset != e.offset }
             if e.payloadRange.count > 4 {
-                guard !otherEntries.contains(where: { $0.payloadRange.overlaps(e.payloadRange) }) else { throw ProbeError.unsupported("Target EXIF payload aliases another tag; removal/replacement is refused") }
-                guard !directories.contains(where: { offset, directory in e.payloadRange.overlaps(offset..<offset + 2 + directory.entries.count * 12 + 4) }), !e.payloadRange.overlaps(0..<8) else { throw ProbeError.malformed("EXIF payload overlaps a directory/header") }
+                guard !allEntries.contains(where: { $0.offset != e.offset && $0.payloadRange.overlaps(e.payloadRange) }),
+                      !previews.contains(where: { $0.overlaps(e.payloadRange) }) else {
+                    throw ProbeError.unsupported("Target EXIF payload aliases a retained tag or preview")
+                }
                 t.bytes.replaceSubrange(e.payloadRange, with: Data(repeating: 0, count: e.payloadRange.count))
             }
             t.bytes.replaceSubrange(e.offset..<e.offset + 12, with: Data(repeating: 0, count: 12))

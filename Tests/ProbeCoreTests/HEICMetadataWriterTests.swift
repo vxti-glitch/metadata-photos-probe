@@ -224,6 +224,22 @@ final class HEICMetadataWriterTests: XCTestCase {
         }
     }
 
+    func testOverlappingAuxiliaryItemIsRejectedBeforeExifScrub() throws {
+        let fixture = Fixture()
+        var bytes = fixture.bytes
+        put(UInt64(fixture.itemOffsets[2]! + 1), 4, fixture.offsetFields[3]!, &bytes)
+        let input = folder.appendingPathComponent("overlap.heic"), output = folder.appendingPathComponent("denied.heic")
+        try bytes.write(to: input)
+        XCTAssertFalse(try HEICMetadataWriter.canResolveDescriptiveMirrors(input), "Opaque MIME data must stay opaque")
+        let patch = MetadataPatch(values: ["model": .string("Camera")])
+        XCTAssertThrowsError(try HEICMetadataWriter.write(source: input, output: output, patch: patch)) { error in
+            guard case ProbeError.unsupported(let reason) = error else { return XCTFail("Unexpected failure: \(error)") }
+            XCTAssertTrue(reason.contains("shares bytes"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        XCTAssertEqual(try Data(contentsOf: input), bytes)
+    }
+
     func testRemovalRefusesExifInsideMetaIDATInsteadOfRestoringRetiredValues() throws {
         let exif = Data([0,0,0,6]) + Data("Exif\0\0".utf8) + makeTIFF(little: false)
         let ftyp = box("ftyp", Data("heic".utf8) + Data(repeating: 0, count: 4) + Data("mif1heic".utf8))

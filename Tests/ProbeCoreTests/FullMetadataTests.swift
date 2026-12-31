@@ -24,6 +24,42 @@ final class FullMetadataTests: XCTestCase {
         for retired in ["Synthetic description", "iPhone 15 Pro Max back triple camera", "iPhone 15 Pro Max\0"] { XCTAssertNil(output.range(of: Data(retired.utf8))) }
         XCTAssertEqual(try ExifMetadataEditor.inspect(first)["model"], "iPhone 15 Pro Max", "Source bytes remain immutable")
     }
+    func testPreviewAndIndirectTagByteOwnershipBeforeScrubbing() throws {
+        for little in [true, false] {
+            var bytes = Data(repeating: 0, count: 128)
+            bytes.replaceSubrange(0..<2, with: Data((little ? "II" : "MM").utf8))
+            func put(_ value: UInt32, _ width: Int, _ pos: Int) {
+                bytes.replaceSubrange(pos..<(pos + width), with: ExifMetadataEditor.number(value, width: width, little: little))
+            }
+            func entry(_ pos: Int, _ tag: UInt32, _ type: UInt32, _ count: UInt32, _ value: UInt32) {
+                put(tag, 2, pos); put(type, 2, pos + 2); put(count, 4, pos + 4); put(value, 4, pos + 8)
+            }
+            put(42, 2, 2); put(8, 4, 4); put(1, 2, 8)
+            entry(10, 0x010f, 2, 5, 100)
+            put(48, 4, 22); put(2, 2, 48)
+            bytes.replaceSubrange(100..<105, with: Data("Old!\0".utf8))
+            bytes.replaceSubrange(108..<113, with: Data([0xff, 0xd8, 1, 0xff, 0xd9]))
+            let patch = MetadataPatch(values: ["make": .string("New")])
+            for base in [UInt32(0x0201), 0x0111, 0x0144] {
+                entry(50, base, 4, 1, 108)
+                entry(62, base == 0x0111 ? 0x0117 : base + 1, 4, 1, 5)
+                let copy = try ExifMetadataEditor.patch(bytes, patch: patch)
+                XCTAssertEqual(copy[108..<113], bytes[108..<113])
+                XCTAssertEqual(try ExifMetadataEditor.inspect(copy)["make"], "New")
+                for overlap in [UInt32(4), 10, 18, 53, 99, 104, 126] {
+                    put(overlap, 4, 58)
+                    XCTAssertThrowsError(try ExifMetadataEditor.patch(bytes, patch: patch))
+                }
+            }
+            // The make value is inline, but a preserved payload references
+            // its entry. Zeroing the entry would also change the other tag.
+            entry(10, 0x010f, 2, 2, 0)
+            entry(50, 0x013b, 2, 5, 16)
+            entry(62, 0x0112, 3, 1, 0)
+            XCTAssertThrowsError(try ExifMetadataEditor.patch(bytes, patch: patch))
+        }
+    }
+
     func testSubIFDAliasingTargetPayloadIsRefusedBeforeErasure() throws {
         var bytes = Data(repeating: 0, count: 105)
         bytes.replaceSubrange(0..<2, with: Data("II".utf8))
