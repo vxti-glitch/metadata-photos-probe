@@ -6,8 +6,13 @@ import CryptoKit
 private final class MemoryLicenseStorage: ZlarpLicenseStorage {
     var data: Data?
     var fails = false
+    var writeFailure: LicenseFailure?
     func load() throws -> Data? { if fails { throw LicenseFailure.storage }; return data }
-    func save(_ data: Data) throws { if fails { throw LicenseFailure.storage }; self.data = data }
+    func save(_ data: Data) throws {
+        if let writeFailure { throw writeFailure }
+        if fails { throw LicenseFailure.storage }
+        self.data = data
+    }
     func delete() throws { data = nil }
 }
 
@@ -31,6 +36,48 @@ final class ZlarpLicenseTests: XCTestCase {
         let body = "\(header).\(payload)"
         let token = "\(body).\(encode(try signing.signature(for: Data(body.utf8))))"
         return try JSONSerialization.data(withJSONObject: ["ok": true, "token": token, "expires_at": clock.timeIntervalSince1970 + 3600])
+    }
+
+    func testKeychainRoundTripAndColdIdentityWithoutNetwork() throws {
+        // Isolate this test from the host installation and any personal data.
+        let account = "test-" + UUID().uuidString
+        let storage = ZlarpKeychainStorage(account: account)
+        defer { try? storage.delete() }
+        XCTAssertNil(try storage.load())
+        let first = ZlarpLicenseService(storage: storage)
+        XCTAssertEqual(first.status["reason"] as? String, "activation_required")
+        XCTAssertFalse(first.allowsAccess)
+        let persisted = try XCTUnwrap(storage.load())
+        let reopened = ZlarpKeychainStorage(account: account)
+        let second = ZlarpLicenseService(storage: reopened)
+        XCTAssertFalse(second.allowsAccess)
+        XCTAssertEqual(try reopened.load(), persisted)
+        try reopened.save(Data([1, 2, 3]))
+        XCTAssertEqual(try storage.load(), Data([1, 2, 3]))
+        try reopened.delete()
+        XCTAssertNil(try storage.load())
+    }
+
+    func testWriteErrorsKeepSpecificRecoveryAdviceWithoutNetworkRequests() async throws {
+        for (failure, reason) in [(LicenseFailure.locked,"protected_data"),
+                                  (LicenseFailure.signing,"installation_identity"),
+                                  (LicenseFailure.storage,"secure_storage_unavailable")] {
+            let storage = MemoryLicenseStorage()
+            let service = ZlarpLicenseService(storage: storage) { _ in
+                XCTFail("An unpersisted account cannot start a request")
+                throw LicenseFailure.invalidResponse
+            }
+            let stable = storage.data
+            storage.writeFailure = failure
+            let afterWrite = await service.refresh(key: "test-only")
+            XCTAssertEqual(afterWrite["reason"] as? String, reason)
+            XCTAssertFalse(service.allowsAccess)
+            XCTAssertEqual(storage.data, stable)
+            storage.writeFailure = nil
+            let reset = await service.refresh()
+            XCTAssertEqual(reset["reason"] as? String, "activation_required")
+            XCTAssertEqual(reset["allowed"] as? Bool, false)
+        }
     }
 
     func testValidSignatureActivatesAndRequestContainsOnlyLicenseBindingFields() async throws {

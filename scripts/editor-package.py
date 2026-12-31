@@ -225,6 +225,10 @@ def inspect_app(app):
         raise ValueError("Flutter UIScene configuration is missing.")
     if list(app.rglob("embedded.mobileprovision")):
         raise ValueError("Unsigned archive unexpectedly contains a provisioning profile.")
+    if any(app.rglob("*.xctest")) or any(app.rglob("XCTest.framework")):
+        raise ValueError("Test bundles must stay out of the device archive.")
+    if info.get("MinimumOSVersion") != "17.0":
+        raise ValueError("Unexpected deployment target.")
     executables = {
         "app": app / info["CFBundleExecutable"],
         "Flutter.framework": app / "Frameworks/Flutter.framework/Flutter",
@@ -262,22 +266,37 @@ def inspect_app(app):
     }
 
 
+def validate_toolchain(flutter, archive, alternate=False):
+    required = {"frameworkVersion": "3.47.6", "frameworkRevision": FLUTTER_COMMIT,
+                "engineRevision": "692136cb6582dbfc5af3fb33c2515a069f2f66d0", "dartSdkVersion": "3.13.5"}
+    if any(flutter.get(key) != value for key, value in required.items()):
+        raise ValueError("The Flutter, Dart or engine version differs from the release pins.")
+    sdk, xcode = ("iphoneos18.5", "16F6") if alternate else ("iphoneos26.2", "17C52")
+    if archive.get("sdk") != sdk or archive.get("xcode_build") != xcode:
+        raise ValueError("The archive SDK or Xcode build differs from the release pins.")
+
+
 def make_manifest(output):
     archive_evidence = output / "evidence/archive-inspection.json"
     if not archive_evidence.is_file():
         raise ValueError("Successful archive inspection is required before producing a release manifest.")
     flutter = json.loads((output / "evidence/flutter-version.json").read_text(encoding="utf-8"))
-    if flutter.get("frameworkRevision") != FLUTTER_COMMIT or flutter.get("frameworkVersion") != "3.47.6":
-        raise ValueError("Build used an unexpected Flutter SDK revision.")
+    archive = json.loads(archive_evidence.read_text(encoding="utf-8"))
+    alternate = bool(os.getenv("CM_BUILD_ID")) and not os.getenv("GITHUB_ACTIONS")
+    validate_toolchain(flutter, archive, alternate)
+    evidence = output / "evidence"
+    inputs = [ROOT / "editor/pubspec.lock", ROOT / "Package.swift", ROOT / "scripts/editor-sync-project.rb"]
     artifacts = sorted(path for path in output.iterdir() if path.suffix in (".ipa", ".zip"))
     manifest = {
         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "workflow_run": os.environ.get("CM_BUILD_ID") or os.environ.get("GITHUB_RUN_ID"),
         "artifact_mode": "unsigned; requires independent signing",
         "signed_ipa_exported": False, "installation_verified": False, "physical_device_tested": False,
-        "simulator_scope": "Native session tests and app launch only; no physical Photos attribution conclusion.",
-        "export_workflow": "Files, then user-operated Safari/iCloud Photos upload",
-        "flutter": flutter, "archive": json.loads(archive_evidence.read_text(encoding="utf-8")),
+        "simulator_scope": "Local simulator tests and activation screen only. Device licensing and Photos require separate observation.",
+        "export_workflow": "Files, Photos, Share, ZIP and optional manual iCloud Photos steps",
+        "flutter": flutter, "archive": archive,
+        "resolved_inputs": {str(path.relative_to(ROOT)): sha256(path) for path in inputs},
+        "evidence": {path.name: sha256(path) for path in sorted(evidence.iterdir()) if path.is_file()},
         "artifacts": [{"path": path.name, "bytes": path.stat().st_size, "sha256": sha256(path)} for path in artifacts],
     }
     (output / "unsigned-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

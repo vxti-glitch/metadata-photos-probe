@@ -324,6 +324,49 @@ class EditorPackagingTests(unittest.TestCase):
                 self.inspect()
             file.write_bytes(original)
 
+    def test_manifest_pins_flutter_engine_dart_sdk_and_archive_toolchain(self):
+        flutter = {"frameworkRevision": package.FLUTTER_COMMIT, "frameworkVersion": "3.47.6",
+                   "engineRevision": "692136cb6582dbfc5af3fb33c2515a069f2f66d0", "dartSdkVersion": "3.13.5"}
+        archive = {"sdk": "iphoneos26.2", "xcode_build": "17C52"}
+        package.validate_toolchain(flutter, archive)
+        for key in flutter:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                package.validate_toolchain(dict(flutter, **{key:"changed"}), archive)
+        for key in archive:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                package.validate_toolchain(flutter, dict(archive, **{key:"changed"}))
+        alternate = {"sdk":"iphoneos18.5", "xcode_build":"16F6"}
+        package.validate_toolchain(flutter, alternate, True)
+        with self.assertRaises(ValueError):
+            package.validate_toolchain(flutter, alternate)
+
+    def test_selects_only_target_ios_runtime_and_available_phone(self):
+        spec = importlib.util.spec_from_file_location("sim", Path(__file__).with_name("select-simulator.py"))
+        sim = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sim)
+        def phone(name, available=True):
+            return {"name": name, "udid": name, "isAvailable": available}
+        base = "com.apple.CoreSimulator.SimRuntime."
+        state = {"devices": {base + "iOS-26-10": [phone("iPhone 17")],
+                             base + "iOS-26-2": [phone("iPhone 15 Pro Max"), phone("iPhone SE (3rd generation)")],
+                             base + "iOS-26-3": [phone("iPhone 17", False), phone("iPad Pro")],
+                             base + "tvOS-26-2": [phone("iPhone 16")]}}
+        self.assertEqual(sim.choose(state)[0], "iPhone 17")
+        self.assertEqual(sim.choose(state, "26.2")[0], "iPhone SE (3rd generation)")
+        with self.assertRaises(ValueError):
+            sim.choose(state, "26.3")
+
+    def test_ui_tests_never_ship_and_os_floor_stays_compatible(self):
+        bundle = self.app / "PlugIns/RunnerUITests.xctest"
+        bundle.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "Test bundles"):
+            self.inspect()
+        bundle.rmdir()
+        self.info["MinimumOSVersion"] = "18.0"
+        self.write_info()
+        with self.assertRaisesRegex(ValueError, "deployment target"):
+            self.inspect()
+
     def test_readback_is_opt_in_synthetic_and_required_for_all_output_kinds(self):
         root = Path(__file__).resolve().parent.parent
         builder = (root / "scripts/build-editor-macos.sh").read_text(encoding="utf-8")

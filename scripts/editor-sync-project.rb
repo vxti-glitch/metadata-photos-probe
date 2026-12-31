@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # Canonical engine stays in the root Swift package; never copy engine sources.
 require 'pathname'
+gem 'xcodeproj', '= 1.28.1'
 require 'xcodeproj'
 
 root = Pathname.new(__dir__).parent
@@ -60,6 +61,33 @@ end
 project.build_configurations.each do |configuration|
   configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
 end
+# The launcher tests may only build for the disposable simulator. Do not
+# link them into Runner or set entitlements on the shipped device target.
+ui = project.targets.find { |target| target.name == 'RunnerUITests' }
+unless ui
+  ui = project.new_target(:ui_test_bundle, 'RunnerUITests', :ios, '17.0', nil, :swift)
+  ui.add_dependency(runner)
+  group = project.main_group.new_group('RunnerUITests', 'RunnerUITests')
+  ui.source_build_phase.add_file_reference(group.new_file('LaunchTests.swift'))
+end
+ui.build_configurations.each do |configuration|
+  configuration.build_settings.merge!(
+    'IPHONEOS_DEPLOYMENT_TARGET' => '17.0',
+    'SUPPORTED_PLATFORMS' => 'iphonesimulator',
+    'SWIFT_VERSION' => '5.0',
+    'TEST_TARGET_NAME' => 'Runner',
+    'PRODUCT_BUNDLE_IDENTIFIER' => 'com.vxtiglitch.metadataeditor.RunnerUITests',
+    'GENERATE_INFOPLIST_FILE' => 'YES',
+    'SKIP_INSTALL' => 'YES'
+  )
+end
 project.save
+scheme_path = ios.join('Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme').to_s
+unless File.read(scheme_path).include?(ui.uuid)
+  scheme = Xcodeproj::XCScheme.new(scheme_path)
+  scheme.add_build_target(ui, false)
+  scheme.add_test_target(ui)
+  scheme.save!
+end
 puts "Synced #{runner.source_build_phase.files.count} app sources and #{tests.source_build_phase.files.count} test sources."
 puts "ProbeCore resolved from #{ios.join('../..').cleanpath}, xcodeproj #{Xcodeproj::VERSION}."

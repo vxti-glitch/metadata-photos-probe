@@ -17,10 +17,25 @@ protocol ZlarpLicenseStorage {
 }
 
 struct ZlarpKeychainStorage: ZlarpLicenseStorage {
+    private let account: String
+
+    init(account: String = "license-v1") {
+        self.account = account
+    }
+
+    private static func requireSuccess(_ code: OSStatus) throws {
+        switch code {
+        case errSecSuccess: return
+        case errSecInteractionNotAllowed: throw LicenseFailure.locked
+        case errSecMissingEntitlement: throw LicenseFailure.signing
+        default: throw LicenseFailure.storage
+        }
+    }
+
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "com.vxtiglitch.metadataeditor.zlarp",
-         kSecAttrAccount as String: "license-v1",
+         kSecAttrAccount as String: account,
          kSecAttrSynchronizable as String: false]
     }
     func load() throws -> Data? {
@@ -30,9 +45,8 @@ struct ZlarpKeychainStorage: ZlarpLicenseStorage {
         var result: CFTypeRef?
         let code = SecItemCopyMatching(lookup as CFDictionary, &result)
         if code == errSecItemNotFound { return nil }
-        if code == errSecInteractionNotAllowed { throw LicenseFailure.locked }
-        if code == errSecMissingEntitlement { throw LicenseFailure.signing }
-        guard code == errSecSuccess, let data = result as? Data else { throw LicenseFailure.storage }
+        try Self.requireSuccess(code)
+        guard let data = result as? Data else { throw LicenseFailure.storage }
         return data
     }
     func save(_ data: Data) throws {
@@ -41,12 +55,14 @@ struct ZlarpKeychainStorage: ZlarpLicenseStorage {
             var item = query
             item[kSecValueData as String] = data
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw LicenseFailure.storage }
-        } else if code != errSecSuccess { throw LicenseFailure.storage }
+            try Self.requireSuccess(SecItemAdd(item as CFDictionary, nil))
+        } else {
+            try Self.requireSuccess(code)
+        }
     }
     func delete() throws {
         let code = SecItemDelete(query as CFDictionary)
-        guard code == errSecSuccess || code == errSecItemNotFound else { throw LicenseFailure.storage }
+        if code != errSecItemNotFound { try Self.requireSuccess(code) }
     }
 }
 
@@ -99,6 +115,15 @@ final class ZlarpLicenseService {
         loadIdentity()
     }
 
+    private func storageUnavailable(_ failure: Error) {
+        record = nil
+        switch failure {
+        case LicenseFailure.locked: reason = "protected_data"
+        case LicenseFailure.signing: reason = "installation_identity"
+        default: reason = "secure_storage_unavailable"
+        }
+    }
+
     private func loadIdentity() {
         guard record == nil else { return }
         do {
@@ -120,9 +145,7 @@ final class ZlarpLicenseService {
                 record = Record(device: UUID().uuidString, lastSeen: now().timeIntervalSince1970)
                 try persist()
             }
-        } catch LicenseFailure.locked { record = nil; reason = "protected_data" }
-        catch LicenseFailure.signing { record = nil; reason = "installation_identity" }
-        catch { record = nil; reason = "secure_storage_unavailable" }
+        } catch { storageUnavailable(error) }
     }
 
     var allowsAccess: Bool { validExpiry() != nil }
@@ -149,7 +172,7 @@ final class ZlarpLicenseService {
         guard record != nil else { return status }
         record?.key = nil; record?.token = nil; record?.nonce = nil; record?.verifiedAt = nil
         reason = "activation_required"
-        do { try persist(); pendingClear = false } catch { record = nil; reason = "secure_storage_unavailable" }
+        do { try persist(); pendingClear = false } catch { storageUnavailable(error) }
         return status
     }
 
@@ -171,7 +194,7 @@ final class ZlarpLicenseService {
                 // Server backoff applies to this client even when the key changes.
                 generation = UUID()
                 record?.key = clean; record?.token = nil; record?.nonce = nil; record?.verifiedAt = nil
-                do { try persist() } catch { discardPreviousGrant = true; record = nil; reason = "secure_storage_unavailable"; return status }
+                do { try persist() } catch { discardPreviousGrant = true; storageUnavailable(error); return status }
             }
         }
         guard let key = record?.key, let device = record?.device else { reason = "activation_required"; return status }
@@ -220,7 +243,7 @@ final class ZlarpLicenseService {
             record?.lastSeen = lastSeen
             record?.verifiedAt = now().timeIntervalSince1970
             do { try persist() }
-            catch { record = nil; discardPreviousGrant = true; reason = "secure_storage_unavailable"; return status }
+            catch { discardPreviousGrant = true; storageUnavailable(error); return status }
             reason = "active"; retryUntil = nil
         } catch let error as URLError {
             guard current == generation else { return status }
@@ -232,9 +255,9 @@ final class ZlarpLicenseService {
                 backoff(error.code == .timedOut ? "timeout" : "connection_required", seconds: 30)
             } else { try? invalidate(reason: "verification_failed") }
         } catch {
-            guard current == generation else { return status }
+            guard current == generation, record != nil else { return status }
             do { try invalidate(reason: "verification_failed") }
-            catch { record = nil; reason = "secure_storage_unavailable" }
+            catch { storageUnavailable(error) }
         }
         return status
     }
@@ -257,7 +280,7 @@ final class ZlarpLicenseService {
         record?.nextAttempt = retryUntil?.timeIntervalSince1970
         record?.deferredReason = cause
         reason = allowsAccess ? "offline" : cause
-        do { try persist() } catch { record = nil; reason = "secure_storage_unavailable" }
+        do { try persist() } catch { storageUnavailable(error) }
     }
 
     private func persist() throws {
@@ -267,7 +290,7 @@ final class ZlarpLicenseService {
     private func invalidate(reason: String) throws {
         record?.token = nil; record?.nonce = nil; self.reason = reason
         do { try persist() } catch {
-            discardPreviousGrant = true; record = nil; self.reason = "secure_storage_unavailable"; throw error
+            discardPreviousGrant = true; storageUnavailable(error); throw error
         }
     }
     private func validExpiry() -> Double? {
@@ -277,7 +300,7 @@ final class ZlarpLicenseService {
               let expiry = try? verify(token: token, device: saved.device, nonce: nonce) else { return nil }
         if instant - (saved.lastSeen ?? 0) >= 60 {
             record?.lastSeen = instant
-            do { try persist() } catch { record = nil; reason = "secure_storage_unavailable"; return nil }
+            do { try persist() } catch { storageUnavailable(error); return nil }
         }
         return expiry
     }

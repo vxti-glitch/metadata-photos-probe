@@ -5,23 +5,34 @@ cd "$task_root"
 [[ "$(uname -s)" == Darwin ]] || { printf '%s\n' 'Flutter iOS compilation requires macOS and Xcode.' >&2; exit 1; }
 task_build="$task_root/build/editor"
 mkdir -p "$task_build/evidence"
-# Runner inventory lists supported choices. Record the choice, never silently accept an unknown Xcode.
-if [[ -n "${DEVELOPER_DIR:-}" && -d "${DEVELOPER_DIR}" ]]; then
-  export DEVELOPER_DIR
-elif [[ -d /Applications/Xcode_26.2.app/Contents/Developer ]]; then
-  export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
-elif [[ -d /Applications/Xcode-26.2.app/Contents/Developer ]]; then
-  export DEVELOPER_DIR=/Applications/Xcode-26.2.app/Contents/Developer
-elif [[ -d /Applications/Xcode_16.4.app/Contents/Developer ]]; then
-  export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
-elif [[ -d /Applications/Xcode-16.4.app/Contents/Developer ]]; then
-  export DEVELOPER_DIR=/Applications/Xcode-16.4.app/Contents/Developer
-elif [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
-  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-elif selected_xcode="$(xcode-select -p 2>/dev/null || true)" && [[ -n "$selected_xcode" && -d "$selected_xcode" ]]; then
-  export DEVELOPER_DIR="$selected_xcode"
+# GitHub and local releases use the exact Apple toolchain tested on this branch.
+# The older, separately configured Codemagic lane remains independent.
+if [[ -n "${CM_BUILD_ID:-}" && -z "${GITHUB_ACTIONS:-}" ]]; then
+  export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+  task_expected_xcode='16.4'
+  task_expected_sdk='18.5'
+  task_expected_build='16F6'
+  task_expected_swift='6.1.2'
 else
-  printf '%s\n' 'Neither supported pinned Xcode selection is installed.' >&2
+  task_expected_xcode='26.2'
+  task_expected_sdk='26.2'
+  task_expected_build='17C52'
+  task_expected_swift='6.2.3'
+  for app in /Applications/Xcode_26.2.app /Applications/Xcode-26.2.app; do
+    if [[ -d "$app/Contents/Developer" ]]; then
+      export DEVELOPER_DIR="$app/Contents/Developer"
+      break
+    fi
+  done
+  export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+fi
+task_toolchain="$(xcodebuild -version)"
+if [[ "$task_toolchain" != "Xcode $task_expected_xcode"$'\n'"Build version $task_expected_build" ||
+      "$(xcrun --sdk iphoneos --show-sdk-version)" != "$task_expected_sdk" ||
+      "$(xcrun --sdk iphonesimulator --show-sdk-version)" != "$task_expected_sdk" ||
+      "$(xcrun swift --version 2>&1)" != *"Apple Swift version $task_expected_swift "* ]]; then
+  printf 'Unexpected Apple toolchain. Require Xcode %s (%s), Swift %s and iOS SDK %s.\n' \
+    "$task_expected_xcode" "$task_expected_build" "$task_expected_swift" "$task_expected_sdk" >&2
   exit 1
 fi
 {
@@ -34,10 +45,11 @@ fi
   xcodebuild -showsdks
   swift --version
   ruby --version
-  if ! ruby -rxcodeproj -e '' 2>/dev/null; then
-    gem install xcodeproj --no-document --user-install || gem install xcodeproj --no-document || true
+  if ! gem list --local --installed xcodeproj --version 1.28.1 >/dev/null; then
+    gem install xcodeproj --version 1.28.1 --no-document --user-install
   fi
-  ruby -rxcodeproj -e 'puts "xcodeproj #{Xcodeproj::VERSION}"'
+  ruby -e 'gem "xcodeproj", "= 1.28.1"; require "xcodeproj"; puts "xcodeproj #{Xcodeproj::VERSION}"'
+  printf 'SDK %s\n' "$task_expected_sdk"
   xcrun simctl list devices available
 } > "$task_build/evidence/toolchain.txt" 2>&1
 cat "$task_build/evidence/toolchain.txt"
@@ -63,7 +75,7 @@ python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"
 # Generates the current Flutter framework and local plugin package before Xcode resolves it.
 "$task_flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign 2>&1 | tee "$task_build/evidence/flutter-ios-configuration.log"
 ruby "$task_root/scripts/editor-sync-project.rb" 2>&1 | tee "$task_build/evidence/project-sync.log"
-task_destination="$(python3 "$task_root/scripts/select-simulator.py" 2>"$task_build/evidence/simulator.txt")"
+task_destination="$(python3 "$task_root/scripts/select-simulator.py" "$task_expected_sdk" 2>"$task_build/evidence/simulator.txt")"
 cat "$task_build/evidence/simulator.txt"
 # Hosted tests share one Flutter app process. Serial execution avoids simulator clones and
 # makes session/import failures attributable to one test without masking a failing result.
@@ -71,7 +83,7 @@ set +e
 xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
   -destination "$task_destination" -derivedDataPath "$task_build/DerivedData" \
   -resultBundlePath "$task_build/NativeTests.xcresult" -parallel-testing-enabled NO test \
-  CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$task_build/evidence/native-tests.log"
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee "$task_build/evidence/native-tests.log"
 task_native_status=${PIPESTATUS[0]}
 set -e
 printf '%s\n' "$task_native_status" > "$task_build/evidence/native-test-exit.txt"
