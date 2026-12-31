@@ -369,6 +369,185 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(String(data: report, encoding:.utf8), "1\n2\n")
     }
 
+    private actor CleanupDuringWrite {
+        weak var target: NativeSessionStore?
+        var session: UUID?
+
+        func bind(_ store: NativeSessionStore, _ id: UUID) {
+            target = store
+            session = id
+        }
+
+        func interrupt(_ output: URL) async throws -> Never {
+            guard let target, let session else { throw NativeMediaError.invalidArgument }
+            let partial = Data([1, 2, 3])
+            try partial.write(to: output, options: .withoutOverwriting)
+            do {
+                try await target.clear()
+                throw NativeMediaError.invalidArgument
+            } catch NativeMediaError.busy {}
+            do {
+                try await target.delete(session)
+                throw NativeMediaError.invalidArgument
+            } catch NativeMediaError.busy {}
+            do {
+                _ = try await target.clearTemporary()
+                throw NativeMediaError.invalidArgument
+            } catch NativeMediaError.busy {}
+            guard try Data(contentsOf: output) == partial else { throw NativeMediaError.storage }
+            throw NativeMediaError.canceled
+        }
+    }
+
+    func testCleanupWaitsForAWriterAndReleasesItsPartialOnCancellation() async throws {
+        let probe = CleanupDuringWrite()
+        let store = NativeSessionStore(authorize: {}, root: root, previousRoot: old,
+            metadataProcessOperation: { _, url, _ in try await probe.interrupt(url) })
+        let row = try await store.importFile(image)
+        await probe.bind(store, row.id)
+        do {
+            _ = try await store.processMetadata(sessionID: row.id,
+                patch: MetadataPatch(values: ["make": .string("Fixture")], removals: []))
+            XCTFail("The interrupted write succeeded")
+        } catch NativeMediaError.canceled {}
+        let files = FileManager.default
+        let dir = root.appendingPathComponent(row.id.uuidString)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: dir.path), [row.sourceName])
+        XCTAssertEqual(try WholeFileDigest.sha256(dir.appendingPathComponent(row.sourceName)), row.sourceSHA256)
+        XCTAssertTrue(try WorkspaceLedger(root: root).cleanupTasks().isEmpty)
+        try await store.delete(row.id)
+        XCTAssertFalse(files.fileExists(atPath: dir.path))
+        XCTAssertEqual(try WholeFileDigest.sha256(image), row.sourceSHA256)
+    }
+
+    func testRestartAfterRemovingProjectRetiresOnlyItsQueueAndPrivateBytes() async throws {
+        let files = FileManager.default
+        let store = workspace()
+        let first = try await store.importFile(image)
+        let second = try await store.importFile(image)
+        let changed = try await store.processMetadata(sessionID: first.id,
+            patch: MetadataPatch(values: ["make": .string("Fixture")], removals: []))
+        let result = try XCTUnwrap(changed.processing)
+        let link = try await store.exportCopyURL(sessionID: first.id, processingID: result.id, acknowledgeIncomplete: true)
+        let dir = root.appendingPathComponent(first.id.uuidString)
+        let source = dir.appendingPathComponent(first.sourceName)
+        let other = dir.appendingPathComponent("unrecognized-file")
+        let keep = Data([1, 3, 4])
+        try keep.write(to: other, options: .withoutOverwriting)
+        let secondFile = root.appendingPathComponent(second.id.uuidString).appendingPathComponent(second.sourceName)
+        let selected = [first.id.uuidString, second.id.uuidString]
+        try await store.saveEditorState(["schemaVersion": 1, "selection": selected, "appearance": "dark",
+            "queue": selected.map { ["sessionId": $0, "status": "failed"] }, "presets": [["name": "keep"]]])
+        // Stop between the ledger commit and file removal. No subsequent
+        // Flutter save or defer can be relied on after a process termination.
+        try await store.persist([second], retiring: [changed])
+        XCTAssertTrue(files.fileExists(atPath: source.path))
+        XCTAssertTrue(files.fileExists(atPath: link.path))
+        let reopened = workspace()
+        let rows = try await reopened.list()
+        XCTAssertEqual(rows.map(\.id), [second.id])
+        let settings = try await reopened.loadEditorState()
+        XCTAssertEqual(settings["selection"] as? [String], [second.id.uuidString])
+        XCTAssertEqual((settings["queue"] as? [[String: String]])?.compactMap { $0["sessionId"] }, [second.id.uuidString])
+        XCTAssertEqual((settings["presets"] as? [[String:String]])?.first?["name"], "keep")
+        XCTAssertEqual(settings["appearance"] as? String, "dark")
+        XCTAssertFalse(files.fileExists(atPath: source.path))
+        XCTAssertFalse(files.fileExists(atPath: link.path))
+        XCTAssertFalse(files.fileExists(atPath: dir.appendingPathComponent(result.outputName).path))
+        XCTAssertEqual(try Data(contentsOf: other), keep)
+        XCTAssertEqual(try WholeFileDigest.sha256(image), first.sourceSHA256)
+        XCTAssertEqual(try WholeFileDigest.sha256(secondFile), second.sourceSHA256)
+        XCTAssertTrue(try WorkspaceLedger(root: root).cleanupTasks().isEmpty)
+    }
+
+    func testInterruptedImportAndOutputReclaimOnlyUncommittedStaging() async throws {
+        let store = workspace()
+        let session = try await store.importFile(image)
+        let edited = try await store.processMetadata(sessionID: session.id,
+            patch: MetadataPatch(values: ["make": .string("Fixture")], removals: []))
+        let result = try XCTUnwrap(edited.processing)
+        let db = try WorkspaceLedger(root: root)
+        XCTAssertTrue(try db.cleanupTasks().isEmpty)
+        let files = FileManager.default
+        let abandoned = UUID(), dir = root.appendingPathComponent(abandoned.uuidString)
+        try files.createDirectory(at: dir, withIntermediateDirectories: false)
+        let partial = dir.appendingPathComponent("source.mov")
+        let failed = root.appendingPathComponent(session.id.uuidString)
+            .appendingPathComponent("output-\(UUID().uuidString).jpg")
+        try db.transaction {
+            try db.stageCleanup(WorkspaceCleanup(importing: abandoned, sourceName: partial.lastPathComponent))
+            try db.stageCleanup(WorkspaceCleanup(session: session.id, outputName: failed.lastPathComponent))
+        }
+        try Data([4]).write(to: partial)
+        try Data([3]).write(to: failed)
+        let reopened = workspace()
+        let current = try await reopened.list()
+        XCTAssertEqual(current.map(\.id), [session.id])
+        XCTAssertFalse(files.fileExists(atPath: partial.path))
+        XCTAssertFalse(files.fileExists(atPath: failed.path))
+        XCTAssertFalse(files.fileExists(atPath: dir.path))
+        XCTAssertTrue(try db.cleanupTasks().isEmpty)
+        let copy = try await reopened.exportURL(sessionID: session.id, processingID: result.id, acknowledgeIncomplete: true)
+        XCTAssertEqual(try WholeFileDigest.sha256(copy), result.outputSHA256)
+        let src = root.appendingPathComponent(session.id.uuidString).appendingPathComponent(session.sourceName)
+        XCTAssertEqual(try WholeFileDigest.sha256(src), session.sourceSHA256)
+    }
+
+    func testFailedPlanCleanupIsAtomicAndCannotRemoveALiveSource() async throws {
+        let source = image
+        let failing = NativeSessionStore(authorize: {}, root: root, previousRoot: old,
+            metadataProcessOperation: { _, _, _ in throw NativeMediaError.processing })
+        let first = try await failing.importFile(source)
+        let second = try await failing.importFile(source)
+        let reserved = try await failing.reserveOutputNames(sessionIDs: [first.id, second.id])
+        let db = try WorkspaceLedger(root: root)
+        var keys = [String]()
+        for row in [first, second] {
+            let name = try XCTUnwrap(reserved[row.id.uuidString])
+            let id = UUID().uuidString
+            keys.append(id)
+            let fields: [String: Any] = ["version": 2, "sessionId":row.id.uuidString, "planId":id,
+                "sourceDigest": row.sourceSHA256, "attempt": 1, "expectedName":name, "automaticSave":false,
+                "patch":["values":["make":"Fixture"],"removals":[String]()] as [String:Any]]
+            do {
+                _ = try await failing.execute(WorkspaceWire.ExecutePlan(fields))
+                XCTFail("Simulated writer error was ignored")
+            } catch NativeMediaError.processing {}
+            XCTAssertNotNil(try db.read(.plans, id))
+            XCTAssertNotNil(try db.read(.attempts, id))
+        }
+        let stale = WorkspaceCleanup(removing: second)
+        try db.transaction { try db.stageCleanup(stale) }
+        let safe = workspace()
+        let previous = try await safe.list()
+        XCTAssertEqual(previous.count, 2)
+        XCTAssertEqual(try db.cleanupTasks().count, 1)
+        let owned = root.appendingPathComponent(second.id.uuidString).appendingPathComponent(second.sourceName)
+        XCTAssertEqual(try WholeFileDigest.sha256(owned), second.sourceSHA256)
+        try db.transaction { try db.remove(.control, stale.key) }
+        try await safe.delete(first.id)
+        XCTAssertNil(try db.read(.plans, keys[0]))
+        XCTAssertNil(try db.read(.attempts, keys[0]))
+        XCTAssertNotNil(try db.read(.plans, keys[1]))
+        XCTAssertNotNil(try db.read(.attempts, keys[1]))
+        try await safe.saveEditorState(["schemaVersion": 1, "appearance": "light",
+            "queue": [["sessionId": second.id.uuidString, "status": "failed"]],
+            "rejectedJobs": [["bad": "job"]], "presets": [["name": "ordinary"]],
+            "selection": [second.id.uuidString], "activity": [["id": "retired"]]])
+        try await safe.clear()
+        let state = try await workspace().loadEditorState()
+        XCTAssertEqual((state["queue"] as? [Any])?.count, 0)
+        XCTAssertEqual((state["activity"] as? [Any])?.count, 0)
+        XCTAssertNil(state["rejectedJobs"])
+        XCTAssertNil(state["selection"])
+        XCTAssertEqual(state["appearance"] as? String, "light")
+        XCTAssertEqual((state["presets"] as? [[String:String]])?.first?["name"], "ordinary")
+        XCTAssertNil(try db.read(.plans, keys[1]))
+        XCTAssertNil(try db.read(.attempts, keys[1]))
+        XCTAssertTrue(try db.cleanupTasks().isEmpty)
+        XCTAssertEqual(try WholeFileDigest.sha256(source), second.sourceSHA256)
+    }
+
     func testFailureBeforeCommitAndReopen() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let db = try WorkspaceLedger(root: root)

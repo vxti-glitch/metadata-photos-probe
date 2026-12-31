@@ -437,7 +437,7 @@ class LocalProjectsSettingsPage extends StatelessWidget {
                     context,
                     controller,
                     title: 'Clear Local Projects?',
-                    body: 'Remove all private working copies and project history. Photos originals, provider files, published files in Processed Media and already exported copies remain unchanged.',
+                    body: 'Remove local projects, unfinished jobs and project history. Photos originals, provider files, previous version backups, files in Processed Media and already exported copies remain unchanged.',
                     action: 'Clear projects',
                     confirmKey: const Key('confirmClearCacheButton'),
                     onConfirm: controller.clear,

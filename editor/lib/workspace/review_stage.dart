@@ -219,7 +219,7 @@ extension _ReviewStage on _MetadataFormState {
         if (count > 0) ...[
           const SizedBox(height: 12),
           Text(
-            'About ${readableSize(space.output)} of edited files',
+            'Estimated output · ${readableSize(space.output)}',
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           Footnote(
@@ -309,10 +309,8 @@ extension _ReviewStage on _MetadataFormState {
     final deltas = opened
         ? changesFor(item, patch, allowed, requested: _requestedKeys)
               .where(
-                (f) =>
-                    !_showChangesOnly ||
-                    f.kind != ChangeKind.retained ||
-                    f.requested,
+                (field) =>
+                    !_showChangesOnly || field.kind != ChangeKind.retained,
               )
               .toList()
         : <FieldDelta>[];
@@ -364,7 +362,12 @@ extension _ReviewStage on _MetadataFormState {
               onTap: busy ? null : () => _fileChanges(item),
             ),
           ],
-          if (deltas.isEmpty) const Footnote('No changes to display.'),
+          if (deltas.isEmpty)
+            Footnote(
+              _showChangesOnly
+                  ? 'No differences to show. Turn off Changes only to see existing values.'
+                  : 'No fields to display.',
+            ),
           for (final field in deltas) ...[
             Divider(color: c.border, height: 1, indent: 12),
             ListTile(

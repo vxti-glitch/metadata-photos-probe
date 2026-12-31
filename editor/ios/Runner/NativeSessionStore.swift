@@ -106,6 +106,8 @@ actor NativeSessionStore {
     private let previousRoot: URL?
     private(set) var ledger: WorkspaceLedger?
     var activePlan: UUID?
+    // Actor isolation permits another call while a provider or writer awaits.
+    private(set) var stagingWrites = 0
     private var loaded = false
     private(set) var sessions: [NativeSession] = []
     private var qualifiedComparisons = [QualificationKey: IntegrityComparison]()
@@ -170,8 +172,12 @@ actor NativeSessionStore {
         guard let ext = try? allowedExtension(providerURL.pathExtension) else { throw ImportIssue.format }
         let directory = try createDirectory(id)
         let target = directory.appendingPathComponent("source.\(ext)")
+        let staging = WorkspaceCleanup(importing: id, sourceName: target.lastPathComponent)
+        try registerStaging(staging)
+        stagingWrites += 1
+        defer { stagingWrites -= 1 }
         var committed = false
-        defer { if !committed { try? removeDirectory(id); try? removePreview(id) } }
+        defer { if !committed { discardStaging(staging) } }
         let scoped = providerURL.startAccessingSecurityScopedResource()
         defer { if scoped { providerURL.stopAccessingSecurityScopedResource() } }
         progress?(.preparing, nil)
@@ -194,8 +200,12 @@ actor NativeSessionStore {
               let safeExtension = try? allowedExtension(ext) else { throw ImportIssue.format }
         let id = UUID(), directory = try createDirectory(id)
         let target = directory.appendingPathComponent("source.\(safeExtension)")
+        let staging = WorkspaceCleanup(importing: id, sourceName: target.lastPathComponent)
+        try registerStaging(staging)
+        stagingWrites += 1
+        defer { stagingWrites -= 1 }
         var committed = false
-        defer { if !committed { try? removeDirectory(id); try? removePreview(id) } }
+        defer { if !committed { discardStaging(staging) } }
         try await copyPhotoResource(resource, to: target, progress: progress)
         progress?(.inspecting, nil)
         let session = try await finalizeImport(id: id, target: target,
@@ -252,7 +262,7 @@ actor NativeSessionStore {
         }
         try Task.checkCancellation()
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: target.path)
-        try persist(sessions + [session])
+        try persist(sessions + [session], accepting: WorkspaceCleanup(importing: id, sourceName: session.sourceName))
         return session
     }
 
@@ -365,21 +375,24 @@ actor NativeSessionStore {
         var pending = original
         if let prior = pending.processing { pending.history.append(prior) }
         pending.processing = nil
-        let discardedHistory = Array(pending.history.dropLast(versionLimit))
+        let discardedHistory = pending.history.dropLast(versionLimit).map {
+            WorkspaceCleanup(session: sessionID, outputName: $0.outputName, link: $0.outputDisplayName)
+        }
         pending.history = Array(pending.history.suffix(versionLimit))
         var replacement = sessions
         replacement[index] = pending
-        try persist(replacement)
-        for prior in discardedHistory {
-            try? removeFile(sessionID, name: prior.outputName)
-            if let name = prior.outputDisplayName { try? removeExport(name) }
-        }
         let processingID = UUID()
         let outputExtension = Self.outputExtension(kind: original.inspection.kind, original: source.pathExtension)
         let outputName = "output-\(processingID.uuidString).\(outputExtension)"
         let output = try confinedFile(sessionID, name: outputName)
+        guard !FileManager.default.fileExists(atPath: output.path) else { throw NativeMediaError.storage }
+        let staging = WorkspaceCleanup(session: sessionID, outputName: outputName)
+        try persist(replacement, staging: discardedHistory + [staging])
+        stagingWrites += 1
+        defer { stagingWrites -= 1 }
+        for item in discardedHistory { discardStaging(item) }
         var committed = false
-        defer { if !committed { try? removeFile(sessionID, name: outputName) } }
+        defer { if !committed { discardStaging(staging) } }
         let result: ProcessingResult
         if let metadataPatch { result = try await metadataProcessOperation(source, output, metadataPatch) }
         else if let cameraPatch { result = try await processOperation(source, output, cameraPatch) }
@@ -417,10 +430,9 @@ actor NativeSessionStore {
         var finishedSession = sessions[finalIndex]
         finishedSession.processing = processing
         finishedSession.reservedOutputDisplayName = nil
-        let discarded = Array(finishedSession.history.dropLast(versionLimit))
-        finishedSession.history = Array(finishedSession.history.suffix(versionLimit))
-        replacement = sessions; replacement[finalIndex] = finishedSession
-        try persist(replacement)
+        replacement = sessions
+        replacement[finalIndex] = finishedSession
+        try persist(replacement, accepting: staging)
         committed = true
         qualifiedComparisons[QualificationKey(session: sessionID, processing: processingID)] = result.integrity
         // Publishing is an export: incomplete results stay private until the
@@ -447,10 +459,7 @@ actor NativeSessionStore {
                 try? persist(noted)
             }
         }
-        for prior in discarded {
-            try? removeFile(sessionID, name: prior.outputName)
-            if let name = prior.outputDisplayName { try? removeExport(name) }
-        }
+
         return finishedSession
     }
 
@@ -816,25 +825,39 @@ actor NativeSessionStore {
 
     func delete(_ id: UUID) throws {
         try load()
+        guard activePlan == nil, stagingWrites == 0 else { throw NativeMediaError.busy }
         try recoverOrphans()
         guard let session = sessions.first(where: { $0.id == id }) else { throw NativeMediaError.notFound }
-        let names = (session.history + (session.processing.map { [$0] } ?? [])).compactMap(\.outputDisplayName)
-        try persist(sessions.filter { $0.id != id })
-        try removeDirectory(id)
-        try removePreview(id)
-        for name in names { try removeExport(name) }
+        if ledger != nil {
+            try persist(sessions.filter { $0.id != id }, retiring: [session])
+            do { try reclaimPending() } catch { throw CleanupFailure.pending }
+        } else {
+            let names = (session.history + (session.processing.map { [$0] } ?? [])).compactMap(\.outputDisplayName)
+            try persist(sessions.filter { $0.id != id })
+            try removeDirectory(id)
+            try removePreview(id)
+            for name in names { try removeExport(name) }
+        }
     }
 
     func clear() throws {
         try load()
-        // Retry interrupted/failed cleanup even when the journal is already
-        // empty. The bridge gate guarantees no live staging operation here.
+        guard activePlan == nil, stagingWrites == 0 else { throw NativeMediaError.busy }
         try recoverOrphans()
-        let identifiers = sessions.map(\.id)
-        try persist([])
-        for id in identifiers { try removeDirectory(id); try removePreview(id) }
-        try removeExports()
-        _ = try archiveStaging(clean: true)
+        if ledger != nil {
+            try persist([], retiring: sessions, clearing: true)
+            do {
+                try reclaimPending()
+                try removeExports()
+                _ = try archiveStaging(clean: true)
+            } catch { throw CleanupFailure.pending }
+        } else {
+            let identifiers = sessions.map(\.id)
+            try persist([])
+            for id in identifiers { try removeDirectory(id); try removePreview(id) }
+            try removeExports()
+            _ = try archiveStaging(clean: true)
+        }
     }
 
     func load() throws {
@@ -857,6 +880,8 @@ actor NativeSessionStore {
             ledger = proposed
             sessions = restored
             loaded = true
+            // One inaccessible staging item must not block opening intact work.
+            try? reclaimPending()
             return
         }
         let manifestURL = root.appendingPathComponent("manifest.json")
@@ -900,12 +925,17 @@ actor NativeSessionStore {
         loaded = true
     }
 
-    func persist(_ replacement: [NativeSession]) throws {
+    func persist(_ replacement: [NativeSession], staging: [WorkspaceCleanup] = [],
+                 accepting: WorkspaceCleanup? = nil, retiring: [NativeSession] = [],
+                 clearing: Bool = false) throws {
         guard replacement.count <= Self.maximumSessions else { throw NativeMediaError.storage }
         if let ledger {
             let rows = try WorkspaceMigration.entries(replacement)
             try ledger.transaction {
                 try ledger.replace(.manifests, rows)
+                for task in staging { try ledger.stageCleanup(task) }
+                if let accepting { try ledger.remove(.control, accepting.key) }
+                if clearing || !retiring.isEmpty { try ledger.retire(retiring, all: clearing) }
                 let retained = Set(replacement.flatMap { $0.history + ($0.processing.map { [$0] } ?? []) }.map(\.id))
                 for removed in sessions.flatMap({ $0.history + ($0.processing.map { [$0] } ?? []) }) where !retained.contains(removed.id) {
                     for kind in DeliveryDestination.allCases {
@@ -960,14 +990,14 @@ actor NativeSessionStore {
         return directory
     }
 
-    private func confinedDirectory(_ id: UUID) throws -> URL {
+    func confinedDirectory(_ id: UUID) throws -> URL {
         let directory = root.appendingPathComponent(id.uuidString, isDirectory: true).standardizedFileURL
         guard NativeFileSystem.isDescendant(directory, of: root),
               NativeFileSystem.samePath(directory.resolvingSymlinksInPath(), directory) else { throw NativeMediaError.storage }
         return directory
     }
 
-    private func confinedFile(_ id: UUID, name: String) throws -> URL {
+    func confinedFile(_ id: UUID, name: String) throws -> URL {
         guard !name.contains("/"), !name.contains("\\"), !name.hasPrefix(".") else { throw NativeMediaError.storage }
         let base = (name as NSString).deletingPathExtension
         if base != "source" {
@@ -988,7 +1018,7 @@ actor NativeSessionStore {
         return url
     }
 
-    private func removeFile(_ id: UUID, name: String) throws {
+    func removeFile(_ id: UUID, name: String) throws {
         let url = try confinedFile(id, name: name)
         if FileManager.default.fileExists(atPath: url.path) { try Self.requireRegularFile(url, maximumBytes: Int64.max, minimumBytes: 0); try FileManager.default.removeItem(at: url) }
     }
@@ -1041,7 +1071,7 @@ actor NativeSessionStore {
         }
     }
 
-    private func removeExport(_ name: String) throws {
+    func removeExport(_ name: String) throws {
         try Self.validateOutputDisplayName(name)
         let file = try exportsDirectory().appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: file.path) {

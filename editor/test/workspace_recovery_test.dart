@@ -1,6 +1,7 @@
 // Dart · workspace_recovery_test.dart · Flutter test
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/camera_profiles.dart';
 import 'package:metadata_editor/editor_controller.dart';
@@ -36,6 +37,7 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
     nextStatus = IntegrityStatus.verified;
   }
   final calls = <String>[];
+  String? rejectedCode;
   final checks = <String>[];
   final reject = <String>{};
   final lostReply = <String>{};
@@ -77,6 +79,13 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
     expectSync(row['patch'], patch.toMap());
     calls.add(sessionId);
     if (reject.contains(sessionId)) {
+      final code = rejectedCode;
+      if (code != null) {
+        throw PlatformException(
+          code: code,
+          message: 'This copy needs another check.',
+        );
+      }
       throw const FormatException('Fixture failure.');
     }
     if (metadataLease != null) await metadataLease!.future;
@@ -145,6 +154,60 @@ Map<String, MetadataPatch> plan(FakeMediaBridge b) => {
 };
 
 void main() {
+  test(
+    'batch failures keep the native classification even with neutral text',
+    () async {
+      final b = DurableLab(2)
+        ..reject.add(sourceId)
+        ..rejectedCode = 'readback';
+      final c = await open(b);
+      await c.processBatch(plan(b));
+      expect(c.queueFailedCount, 1);
+      expect(c.recentFailures.first, 'ERR_MEDIA_INTEGRITY');
+      final restored = await open(b);
+      expect(restored.recentFailures.first, 'ERR_MEDIA_INTEGRITY');
+    },
+  );
+
+  for (final pending in [true, false]) {
+    test(
+      'clear local projects releases broken rows and active history with cleanup pending = $pending',
+      () async {
+        final b = DurableLab(2)
+          ..reject.add(sourceId)
+          ..editorState = {
+            'schemaVersion': 1,
+            'rejectedJobs': [
+              {'broken': true},
+            ],
+          };
+        final c = await open(b);
+        expect(c.damagedJobs, 1);
+        await c.processBatch(plan(b));
+        expect(c.activity.entries, isNotEmpty);
+        expect(c.queue, hasLength(2));
+        if (pending) {
+          b.clearAfterCommitError = PlatformException(
+            code: 'cleanup_pending',
+            message: 'Retry in Storage.',
+          );
+        }
+        await c.clear();
+        expect(c.queue, isEmpty);
+        expect(c.damagedJobs, 0);
+        expect(c.activity.entries, isEmpty);
+        expect(c.error, pending ? 'Retry in Storage.' : isNull);
+        expect(c.sessions, isEmpty);
+        await c.setAppearance('light');
+        final resumed = await open(b);
+        expect(resumed.appearance, 'light');
+        expect(resumed.queue, isEmpty);
+        expect(resumed.damagedJobs, 0);
+        expect(resumed.activity.entries, isEmpty);
+      },
+    );
+  }
+
   test('a canceled native write that completed is checked once and never sent twice', () async {
     final b = DurableLab(1)..metadataLease = Completer<void>();
     final c = await open(b);

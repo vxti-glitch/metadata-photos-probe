@@ -350,7 +350,7 @@ class EditorController extends ChangeNotifier {
 
   static String classifyErrorCode(String message) {
     final text = message.toLowerCase();
-    if (text.contains('date') ||
+    if (RegExp(r'\bdates?\b').hasMatch(text) ||
         text.contains('datetimeoriginal') ||
         text.contains('iso 8601') ||
         text.contains('timestamp') ||
@@ -370,6 +370,7 @@ class EditorController extends ChangeNotifier {
     if (text.contains('integrity') ||
         text.contains('retained embedded metadata') ||
         text.contains('verification failed') ||
+        text.contains('preservation checks') ||
         text.contains('err_media_integrity')) {
       return 'ERR_MEDIA_INTEGRITY';
     }
@@ -382,7 +383,7 @@ class EditorController extends ChangeNotifier {
     }
     if (text.contains('unprocessed') ||
         text.contains('no processed copies') ||
-        text.contains('ready') ||
+        RegExp(r'\bready\b').hasMatch(text) ||
         text.contains('select and process') ||
         text.contains('err_export_unready')) {
       return 'ERR_EXPORT_UNREADY';
@@ -394,7 +395,7 @@ class EditorController extends ChangeNotifier {
       return 'ERR_PHOTOS_ACCESS';
     }
     if (text.contains('storage') ||
-        text.contains('space') ||
+        RegExp(r'\bspace\b').hasMatch(text) ||
         text.contains('quota') ||
         text.contains('disk') ||
         text.contains('err_storage_full')) {
@@ -418,7 +419,7 @@ class EditorController extends ChangeNotifier {
         'save_uncertain' ||
         'photo_save' ||
         'zip_limit' => 'ERR_EXPORT_UNREADY',
-        'storage' => 'ERR_STORAGE_FULL',
+        'storage' || 'cleanup_pending' => 'ERR_STORAGE_FULL',
         'unsupported' || 'inspection' || 'malformed' => 'ERR_UNSUPPORTED_MEDIA',
         'readback' || 'integrity' => 'ERR_MEDIA_INTEGRITY',
         'not_found' ||
@@ -1410,10 +1411,24 @@ class EditorController extends ChangeNotifier {
     _emit();
   }
 
+  // A committed removal can leave private files for the next cleanup pass.
+  // Reflect the committed rows before persisting the remaining workspace.
+  Future<void> _removeProjects(Future<void> Function() remove) async {
+    try {
+      await remove();
+    } on PlatformException catch (failure) {
+      if (failure.code != 'cleanup_pending') rethrow;
+      if (_disposed) return;
+      error = readableError(failure);
+      recordError(error!, code: classifyFailureCode(failure, error!));
+    }
+  }
+
   Future<void> delete(MediaSession session) =>
       _run(EditorOperation.deleting, (generation) async {
-        await bridge.deleteSession(session.id);
+        await _removeProjects(() => bridge.deleteSession(session.id));
         if (!_current(generation)) return;
+        _reviewedNames.remove(session.id);
         _sessions = _sessions.where((item) => item.id != session.id).toList();
         if (queue.any((q) => q.sessionId == session.id && !q.finished)) {
           activity = activity.detach();
@@ -1424,13 +1439,18 @@ class EditorController extends ChangeNotifier {
         _normalizeBatchState();
         await _persist();
         acknowledgedProcessingId = null;
-        notice = 'App-owned copies removed. Photos and provider originals are unchanged.';
+        if (error == null) {
+          notice = 'App-owned copies removed. Photos and provider originals are unchanged.';
+        }
       }, reconcileOnFailure: true);
   Future<void> clear() => _run(EditorOperation.deleting, (generation) async {
-    await bridge.clearSessions();
+    await _removeProjects(bridge.clearSessions);
     if (!_current(generation)) return;
     _sessions = const [];
     selected = null;
+    _isolatedJobs = [];
+    _reviewedNames.clear();
+    queueCompleted = 0;
     activity = activity.configure(clear: true);
     queue = [];
     batchSelection.clear();
@@ -1438,8 +1458,9 @@ class EditorController extends ChangeNotifier {
     _normalizeBatchState();
     await _persist();
     acknowledgedProcessingId = null;
-    notice =
-        'Local projects cleared. Photos and provider originals are unchanged.';
+    if (error == null) {
+      notice = 'Local projects cleared. Photos and provider originals are unchanged.';
+    }
   }, reconcileOnFailure: true);
   Future<void> openICloud() => _run(
     EditorOperation.openingBrowser,

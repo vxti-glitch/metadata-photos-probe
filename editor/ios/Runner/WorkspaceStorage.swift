@@ -60,8 +60,9 @@ extension NativeSessionStore {
 
     func clearTemporary() throws -> [String: Any] {
         try load()
-        guard activePlan == nil else { throw NativeMediaError.busy }
+        guard activePlan == nil, stagingWrites == 0 else { throw NativeMediaError.busy }
         try recoverOrphans()
+        do { try reclaimPending() } catch { throw NativeMediaError.storage }
         try removeExports()
         _ = try archiveStaging(clean: true)
         for item in sessions where item.previewName != nil { try removePreview(item.id) }

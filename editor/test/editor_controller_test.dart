@@ -911,6 +911,30 @@ void main() {
       'ERR_UNSUPPORTED_MEDIA',
     );
     expect(
+      EditorController.classifyErrorCode('An update is already available.'),
+      'ERR_PROCESSING',
+    );
+    expect(
+      EditorController.classifyErrorCode('The workspace could not start.'),
+      'ERR_PROCESSING',
+    );
+    expect(
+      EditorController.classifyErrorCode(
+        'Cannot validate metadata in this workspace.',
+      ),
+      'ERR_PROCESSING',
+    );
+    expect(
+      EditorController.classifyErrorCode('The output is not ready to export.'),
+      'ERR_EXPORT_UNREADY',
+    );
+    expect(
+      EditorController.classifyErrorCode(
+        'This copy failed preservation checks.',
+      ),
+      'ERR_MEDIA_INTEGRITY',
+    );
+    expect(
       EditorController.classifyErrorCode('Unexpected internal failure.'),
       'ERR_PROCESSING',
     );

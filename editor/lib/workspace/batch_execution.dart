@@ -154,6 +154,7 @@ extension _BatchExecution on EditorController {
             item.stage = WorkStage.interrupted;
             break;
           }
+          String? failureCode;
           try {
             _rememberInPlace(source.withoutOutput());
             final result = executor == null
@@ -186,6 +187,10 @@ extension _BatchExecution on EditorController {
             }
             item.stage = WorkStage.failed;
             item.message = readableError(failure);
+            failureCode = EditorController.classifyFailureCode(
+              failure,
+              item.message!,
+            );
             try {
               final recovered = await bridge.listSessions();
               if (!_current(generation)) {
@@ -224,9 +229,7 @@ extension _BatchExecution on EditorController {
             }
           }
           if (item.stage == WorkStage.failed) {
-            _noteFailure(
-              EditorController.classifyErrorCode(item.message ?? ''),
-            );
+            _noteFailure(failureCode ?? 'ERR_PROCESSING');
             if (preferences.pauseOnError &&
                 ids.length > 1 &&
                 queueWaitingCount > 0) {
@@ -256,6 +259,8 @@ extension _BatchExecution on EditorController {
           if (queue.isNotEmpty && queue.every((q) => q.finished)) _feedback();
           notice = _pauseRequested && queueWaitingCount > 0
               ? _pauseMessage ?? 'Batch paused. Completed copies are ready.'
+              : queueWaitingCount > 0
+              ? '$queueCompletedCount of $queueTotal ready. $queueWaitingCount waiting.'
               : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
         }
       } finally {

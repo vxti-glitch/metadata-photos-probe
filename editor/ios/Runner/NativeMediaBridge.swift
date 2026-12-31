@@ -895,6 +895,9 @@ final class NativeMediaBridge: NSObject {
             case NativeMediaError.permission: code = "permission"; message = "Allow access to the selected item in Settings → Photos, or browse Files."
         case NativeMediaError.invalidArgument, ProbeError.invalidPatch: code = "invalid_argument"; message = "Check the selected metadata values and current file."
         case NativeMediaError.notFound: code = "not_found"; message = "The selected session or current processed output is unavailable."
+        case CleanupFailure.pending:
+            code = "cleanup_pending"
+            message = "Project removed. Open Storage to retry clearing temporary files."
         case NativeMediaError.storage: code = "storage"; message = "The local media copy or session journal could not be accessed safely."
         case NativeMediaError.unsupported(let detail): code = "unsupported"; message = Self.safeUnsupportedMessage(detail)
         case ProbeError.unsupported(let detail): code = "unsupported"; message = Self.safeUnsupportedMessage(detail)

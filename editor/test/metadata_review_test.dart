@@ -12,6 +12,59 @@ import 'form_test_helpers.dart';
 
 void main() {
   testWidgets(
+    'Changes only hides matching camera values without losing the request',
+    (tester) async {
+      await tester.runAsync(loadCameraProfiles);
+      final bridge = FakeMediaBridge()
+        ..sessions = [
+          fixture(
+            additionalMetadata: {'make': 'Apple', 'model': 'iPhone 15 Pro Max'},
+          ),
+        ];
+      final controller = EditorController(bridge);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      controller.select(controller.sessions.single);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MetadataForm(
+              controller: controller,
+              session: controller.sessions.single,
+              fillAvailableSpace: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('primaryeditAction')));
+      await tester.pumpAndSettle();
+      final chip = find.byKey(const Key('changedOnly'));
+      final restoreMake = find.byKey(const Key('restore-$sourceId-make'));
+      expect(tester.widget<FilterChip>(chip).selected, isTrue);
+      expect(restoreMake, findsNothing);
+      expect(find.text('Make'), findsNothing);
+      expect(find.text('Model'), findsNothing);
+      expect(find.text('Captured date'), findsOneWidget);
+      await tester.ensureVisible(chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(restoreMake, findsOneWidget);
+      expect(find.text('Apple'), findsOneWidget);
+      expect(find.text('iPhone 15 Pro Max'), findsOneWidget);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(restoreMake, findsNothing);
+      await tester.tap(find.byKey(const Key('primaryreviewAction')));
+      await tester.pumpAndSettle();
+      expect(
+        bridge.sessions.single.processing!.metadataPatch!.values['make'],
+        'Apple',
+      );
+    },
+  );
+
+  testWidgets(
     'review freezes the resolved patch and supports returning to edit',
     (tester) async {
       await tester.runAsync(loadCameraProfiles);
