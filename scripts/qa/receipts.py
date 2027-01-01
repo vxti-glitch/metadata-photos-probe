@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from capture_clock import verify_clock
 from local import load
 from remote import allowed
 
@@ -9,6 +10,7 @@ UI = {
     "Simulator": "documents denied limited library startup admission photos renewal",
     "Keychain": "startup admission renewal",
     "Visual": "layout",
+    "Documents": "documents",
     "Driven": "checkpoint restart",
     "Workflows": "workflows",
     "Performance": "profile",
@@ -55,6 +57,8 @@ def required(job):
             stages.update(["text-scale", "appearance"])
         if mode == "Keychain":
             counts["license"] = 24
+        if mode == "Documents":
+            stages.update("seed providers verify-documents".split())
         if mode == "Simulator":
             stages.update(
                 "code-coverage seed providers reset full-reset verify-documents verify-photos results".split()
@@ -150,6 +154,14 @@ def verify(directory, job, summary):
         and metrics["model"].startswith("iPhone "),
         "simulator identity",
     )
+    if mode == "Documents":
+        d = read("checks")["documents"]
+        expect(
+            d["imports"] == d["manualFiles"] == d["verifiedOriginals"] == 1
+            and d["fields"] >= 17
+            and d["automatic"] == 1,
+            "Files handoff",
+        )
     if mode == "Simulator":
         expect(read("coverage")["ios"]["Runner"]["covered"] > 0, "app coverage")
         expect(
@@ -202,6 +214,7 @@ def verify(directory, job, summary):
             and 0 <= v["maxDriftMicroseconds"] <= 1000,
             "lost or mistimed frames",
         )
+        verify_clock(v)
         expect(v["screens"] or name == "library", "missing screenshots")
         expect(len(set(v["screens"])) == len(v["screens"]), "duplicate screenshots")
         for stem in v["screens"]:

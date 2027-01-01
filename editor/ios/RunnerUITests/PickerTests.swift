@@ -62,6 +62,10 @@ final class PickerTests: JourneyBase {
         }
         search.tap()
         app.typeText("15 Pro Max")
+        // The first open of an ordinary keyboard can display Apple's typing guide.
+        if app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch.exists {
+            _ = native(["Continue"], "dismiss-keyboard-guide", wait: 3, strict: false)
+        }
         moment("camera-filter")
         let model = see("iPhone 15 Pro Max", "phone-model")
         if !model.isHittable { app.swipeUp() }
@@ -138,6 +142,10 @@ final class PickerTests: JourneyBase {
         var openedLocation = false
         for i in 0..<10 {
             if entry.waitForExistence(timeout: 2), entry.isHittable {
+                // File Provider can be drawing placeholders when the name first appears.
+                // Let it finish loading before selecting the document.
+                RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+                guard entry.exists, entry.isHittable else { continue }
                 moment("picker-content")
                 entry.tap()
                 print("QA_TAP fixture")
@@ -163,7 +171,10 @@ final class PickerTests: JourneyBase {
                                 .withOffset(CGVector(dx: point.x - app.frame.minX,
                                                      dy: point.y - app.frame.minY)).tap()
                         }
-                        if item("Review changes").waitForExistence(timeout: 20) { return }
+                        if item("Review changes").waitForExistence(timeout: 32) { return }
+                        if entry.exists && entry.isHittable {
+                            print("QA_LIMIT document-still-in-browser")
+                        }
                         moment("failed-confirmation")
                         return XCTFail("System Files selection did not open")
                     }

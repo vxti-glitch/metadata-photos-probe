@@ -165,80 +165,155 @@ extension _History on _MetadataFormState {
       text: _relativeShift == null ? '60' : '${_relativeShift!.inSeconds}',
     );
     int unit = _relativeShift == null ? 60 : 1;
+    final problemKey = GlobalKey();
     String? error;
     final result = await _ownedControllerDialog<Duration>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, redraw) => AlertDialog(
-          title: const Text('Shift original times'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Use negative numbers to move back. Each file keeps its offsets. Missing dates stay empty. This replaces the current date edits.',
-                ),
-                TextField(
-                  key: const Key('shiftAmount'),
-                  controller: value,
-                  decoration: InputDecoration(
-                    labelText: 'Time adjustment',
-                    errorText: error,
-                  ),
-                ),
-                DropdownButton<int>(
-                  value: unit,
-                  isExpanded: true,
-                  onChanged: (v) => redraw(() => unit = v ?? unit),
-                  items: [
-                    for (final e in const {
-                      1: 'Seconds',
-                      60: 'Minutes',
-                      3600: 'Hours',
-                      86400: 'Days',
-                    }.entries)
-                      DropdownMenuItem(value: e.key, child: Text(e.value)),
+        builder: (ctx, redraw) {
+          void reject(String problem) {
+            FocusScope.of(ctx).unfocus();
+            redraw(() => error = problem);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final label = problemKey.currentContext;
+              if (label != null && label.mounted) {
+                Scrollable.ensureVisible(label, alignment: .4);
+              }
+            });
+          }
+
+          void submit() {
+            if (!mounted || widget.controller.busy) return;
+            final n = int.tryParse(value.text.trim(), radix: 10);
+            if (n == null ||
+                n == 0 ||
+                n < -(3153600000 ~/ unit) ||
+                n > 3153600000 ~/ unit) {
+              reject('Enter a nonzero whole number within 100 years.');
+              return;
+            }
+            final amount = Duration(seconds: n * unit);
+            var changed = false;
+            final sources = _sources;
+            for (final (i, source) in sources.indexed) {
+              final kind = source.inspection.kind;
+              try {
+                final patch = shiftOriginals(
+                  source,
+                  amount,
+                  widget.controller.capabilities!.fieldsFor(kind),
+                );
+                if (patch.values.isEmpty) continue;
+                if (!kind.isImage) resolveMovieHeaderDates(patch);
+                changed = true;
+              } on FormatException catch (e) {
+                reject(
+                  sources.length == 1
+                      ? e.message
+                      : 'File ${i + 1} of ${sources.length}. ${e.message}',
+                );
+                return;
+              }
+            }
+            if (!changed) {
+              reject('No supported source timestamps were found.');
+              return;
+            }
+            Navigator.pop(ctx, amount);
+          }
+
+          return Dialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 12,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Semantics(
+                      header: true,
+                      namesRoute: true,
+                      child: const Text(
+                        'Shift original times',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    TextField(
+                      key: const Key('shiftAmount'),
+                      controller: value,
+                      onSubmitted: (_) => submit(),
+                      onChanged: (_) {
+                        if (error != null) redraw(() => error = null);
+                      },
+                      decoration: const InputDecoration(
+                        labelText: 'Time adjustment',
+                        floatingLabelBehavior: FloatingLabelBehavior.always,
+                      ),
+                    ),
+                    if (error != null)
+                      Padding(
+                        key: problemKey,
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            error!,
+                            style: TextStyle(color: AppTheme.of(ctx).error),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    DropdownButton<int>(
+                      value: unit,
+                      isExpanded: true,
+                      onChanged: (v) => redraw(() {
+                        unit = v ?? unit;
+                        error = null;
+                      }),
+                      items: [
+                        for (final e in const {
+                          1: 'Seconds',
+                          60: 'Minutes',
+                          3600: 'Hours',
+                          86400: 'Days',
+                        }.entries)
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Negative numbers move times back. This replaces date edits. Time zones stay the same and missing dates stay empty.',
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed: submit,
+                          child: const Text('Apply shift'),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final n = int.tryParse(value.text.trim());
-                if (n == null ||
-                    n == 0 ||
-                    n < -(3153600000 ~/ unit) ||
-                    n > 3153600000 ~/ unit) {
-                  redraw(() => error = 'Use a whole number up to 100 years.');
-                  return;
-                }
-                final amount = Duration(seconds: n * unit);
-                try {
-                  if (!_sources.any(
-                    (s) =>
-                        shiftOriginals(s, amount, supported).values.isNotEmpty,
-                  )) {
-                    redraw(
-                      () =>
-                          error = 'No supported source timestamps were found.',
-                    );
-                    return;
-                  }
-                  Navigator.pop(ctx, amount);
-                } on FormatException catch (e) {
-                  redraw(() => error = e.message);
-                }
-              },
-              child: const Text('Apply shift'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
     value.dispose();

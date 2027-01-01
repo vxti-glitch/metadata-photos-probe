@@ -29,7 +29,8 @@ phase format "$qa_sdk/dart" format --output=none --set-exit-if-changed lib test
 phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
 entry=test/simulator_flow.dart
 runtime="26.2"
-if [[ "$QA_MODE" == Workflows || "$QA_MODE" == Documents ]]; then runtime="18.5"; fi
+if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
+if [[ "$QA_MODE" == Documents ]]; then runtime="26.5"; fi
 driven=0
 if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performance ]]; then
   entry=test/qa/drive_main.dart

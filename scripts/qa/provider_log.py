@@ -19,6 +19,13 @@ _PATTERNS = {
     "picked": r"didPickDocument|didPickURL|didSelectURL",
     "copy": r"copyItem|importDocument",
     "picker": r"documentpicker|documentbrowser",
+    "completion": r"didPickDocumentsAt|didPickDocuments|didPickDocumentAt|didFinishPickingURL",
+    "permission": r"failed to (?:issue|consume|create).*?(?:sandbox|extension|bookmark)|refused to issue|missing entitlement",
+    "urlGrant": r"grant.*?(?:extension|read|url)|startAccessingSecurityScopedResource",
+    "location": r"selectedItem|pickedItem|picked.*?url|selected.*?url",
+    "dismiss": r"dismiss.*(browser|picker)|documentPickerWasCancelled",
+    "waiting": r"stalled|unresponsive|request timed out|deadlock|hang detected",
+    "materialization": r"materializ|not downloaded|dataless",
     "crash": r"SIGABRT|SIGSEGV|EXC_BAD_ACCESS|crashed",
 }
 

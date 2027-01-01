@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import shutil
 import unittest
 from hashlib import sha256
@@ -341,6 +342,11 @@ class Events(Scratch):
             capturedFrames=100,
             nb_read_frames="100",
             maxDriftMicroseconds=0,
+            maxRawDriftMicroseconds=0,
+            clockCorrections=[],
+            maxCorrectionMicroseconds=0,
+            sourceReversals=0,
+            sourceTies=0,
             codec_name="h264",
         )
         local.save(self.d / "visual.json", {"layout": recording})
@@ -356,6 +362,37 @@ class Events(Scratch):
         self.assertRaises(
             (ValueError, av.FFmpegError), frames.decode, self.d / "clips/layout.mp4"
         )
+
+    def test_recording_duplicate_and_reversed_ticks(self):
+        from capture_clock import clock, verify_clock
+
+        ticks, rows = clock(
+            [12, 12.03, 12.03, 12.025, 12.05, 12.14, 13.0, 13.12, 14.0, 15.0]
+        )
+        self.assertEqual(
+            ticks, [0, 1800, 1801, 1802, 3000, 8400, 60000, 67200, 120000, 180000]
+        )
+        self.assertEqual(rows, [[2, 1800, 1801], [3, 1500, 1802]])
+        item = dict(
+            capturedFrames=10,
+            sourceReversals=1,
+            sourceTies=1,
+            clockCorrections=rows,
+            maxRawDriftMicroseconds=5033,
+            maxCorrectionMicroseconds=5033,
+            maxDriftMicroseconds=0,
+        )
+        verify_clock(item)
+        for changed in (
+            dict(maxDriftMicroseconds=2500),
+            dict(maxRawDriftMicroseconds=15000),
+            dict(clockCorrections=[]),
+            dict(clockCorrections=[[3, 100, 2500]]),
+            dict(capturedFrames=3),
+            dict(maxCorrectionMicroseconds=0),
+        ):
+            self.assertRaises(ValueError, verify_clock, item | changed)
+        self.assertRaises(ValueError, clock, [12, 12.03, math.nan, 12.05, 12.11])
 
     def test_springboard_requires_drawn_icons(self):
         import io

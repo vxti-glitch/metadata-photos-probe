@@ -396,50 +396,52 @@ extension _FieldPanels on _MetadataFormState {
       borderRadius: BorderRadius.circular(12),
       border: Border.all(color: AppTheme.of(context).border),
     ),
-    child: Row(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(Icons.camera_alt_outlined, color: AppTheme.of(context).accent),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
+        Row(
+          children: [
+            Icon(Icons.camera_alt_outlined, color: AppTheme.of(context).accent),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
                 'Camera profile',
                 style: TextStyle(
                   color: AppTheme.of(context).muted,
                   fontSize: 12,
                 ),
               ),
-              Text(
-                profile == null
-                    ? 'No profile selected'
-                    : '${profile!.model} · ${camera?.name ?? 'Select camera'}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
+            ),
+            IconButton(
+              key: const Key('configureProfileFromEdit'),
+              tooltip: 'Choose camera profile',
+              onPressed: widget.controller.busy
+                  ? null
+                  : () async {
+                      final profiles = widget.controller.cameras.all(
+                        await catalog,
+                      );
+                      if (mounted && context.mounted) {
+                        _openModelSearchSheet(context, profiles);
+                      }
+                    },
+              icon: const Icon(Icons.search_rounded),
+            ),
+            IconButton(
+              key: const Key('configureRandomizationFromEdit'),
+              tooltip: 'Randomization settings',
+              onPressed: widget.controller.busy
+                  ? null
+                  : _configureRandomization,
+              icon: const Icon(Icons.tune_rounded),
+            ),
+          ],
         ),
-        IconButton(
-          key: const Key('configureProfileFromEdit'),
-          tooltip: 'Choose camera profile',
-          onPressed: widget.controller.busy
-              ? null
-              : () async {
-                  final profiles = widget.controller.cameras.all(await catalog);
-                  if (mounted && context.mounted) {
-                    _openModelSearchSheet(context, profiles);
-                  }
-                },
-          icon: const Icon(Icons.search_rounded),
-        ),
-        IconButton(
-          key: const Key('configureRandomizationFromEdit'),
-          tooltip: 'Randomization settings',
-          onPressed: widget.controller.busy ? null : _configureRandomization,
-          icon: const Icon(Icons.tune_rounded),
+        Text(
+          profile == null
+              ? 'No profile selected'
+              : '${profile!.model} · ${camera?.name ?? 'Select camera'}',
+          style: const TextStyle(fontWeight: FontWeight.w600),
         ),
       ],
     ),

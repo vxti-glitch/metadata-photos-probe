@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from capture_clock import SCALE, clock, verify_clock
+
 PRIVATE = Path(os.environ["QA_PRIVATE"])
 PUBLIC = PRIVATE.parent / "qa-public"
 
@@ -208,8 +210,12 @@ def export_movie(lane, clips, incoming, item):
         "-n",
         raw,
     )
-    base = Fraction(1, 60000)
-    prev = -1
+    base = Fraction(1, SCALE)
+    ticks, corrections = clock(source)
+    item["clockCorrections"] = corrections
+    item["maxCorrectionMicroseconds"] = round(
+        max((b - a for _, a, b in corrections), default=0) * 1e6 / SCALE
+    )
     n = 0
     with av.open(
         str(raw), mode="r", format="h264", options={"protocol_whitelist": "file"}
@@ -227,19 +233,14 @@ def export_movie(lane, clips, incoming, item):
                     continue
                 if n >= len(source):
                     raise ValueError("Extra encoded frame")
-                pts = max(prev + 1, round((source[n] - source[0]) * 60000))
+                pts = ticks[n]
                 packet.pts = pts
                 packet.dts = pts
-                packet.duration = (
-                    max(1, round((source[n + 1] - source[0]) * 60000) - pts)
-                    if n + 1 < len(source)
-                    else 1000
-                )
+                packet.duration = ticks[n + 1] - pts if n + 1 < len(source) else 1000
                 packet.time_base = base
                 packet.stream = track
                 movie.mux(packet)
                 n += 1
-                prev = pts
     item["packets"] = n
     if n != len(source):
         raise ValueError("Dropped encoded frames")
@@ -252,14 +253,20 @@ def export_movie(lane, clips, incoming, item):
         or any(a >= b for a, b in zip(times, times[1:]))
     ):
         raise ValueError("Incorrect recording")
-    drift = max(abs((t - source[0]) - (u - times[0])) for t, u in zip(source, times))
-    item["maxDriftMicroseconds"] = round(drift * 1e6)
-    if drift > 0.001:
-        raise ValueError("Recording time drift")
+    raw_drift = max(
+        abs((t - source[0]) - (u - times[0])) for t, u in zip(source, times)
+    )
+    item["maxRawDriftMicroseconds"] = round(raw_drift * 1e6)
+    item["maxDriftMicroseconds"] = round(
+        1e6 * max(abs(t / SCALE - (u - times[0])) for t, u in zip(ticks, times))
+    )
     final = clips / (lane + ".mp4")
     if final.exists():
         raise ValueError("Duplicate recording")
     video.rename(final)
+    verify_clock(item)
+    if corrections:
+        print("QA_LIMIT adjusted-source-clock-" + lane)
 
 
 if __name__ == "__main__":

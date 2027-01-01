@@ -114,21 +114,28 @@ extension _DraftTime on _MetadataFormState {
           ),
         ),
         const SizedBox(height: 8),
-        SegmentedButton<String>(
-          key: const Key('dateIntentSegment'),
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'keep', label: Text('Keep original')),
-            ButtonSegment(value: 'set', label: Text('Set')),
-            ButtonSegment(value: 'randomize', label: Text('Randomize')),
-          ],
-          emptySelectionAllowed: true,
-          selected: _dateIntent == 'custom' ? {} : {_dateIntent},
-          onSelectionChanged: widget.controller.busy
-              ? null
-              : (selection) {
-                  if (selection.isNotEmpty) _setDateIntent(selection.first);
-                },
+        LayoutBuilder(
+          builder: (context, box) => SegmentedButton<String>(
+            key: const Key('dateIntentSegment'),
+            direction:
+                box.maxWidth <
+                    3 * (MediaQuery.textScalerOf(context).scale(14) * 5.5 + 24)
+                ? Axis.vertical
+                : Axis.horizontal,
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 'keep', label: Text('Keep original')),
+              ButtonSegment(value: 'set', label: Text('Set')),
+              ButtonSegment(value: 'randomize', label: Text('Randomize')),
+            ],
+            emptySelectionAllowed: true,
+            selected: _dateIntent == 'custom' ? {} : {_dateIntent},
+            onSelectionChanged: widget.controller.busy
+                ? null
+                : (selection) {
+                    if (selection.isNotEmpty) _setDateIntent(selection.first);
+                  },
+          ),
         ),
         const SizedBox(height: 6),
         Text(switch (_dateIntent) {
@@ -136,6 +143,8 @@ extension _DraftTime on _MetadataFormState {
             'Choose a capture time; supported date fields update together.',
           'randomize' =>
             'Create a randomized capture time within your date settings.',
+          'custom' when _relativeShift != null =>
+            'Each file uses its own original times. Missing dates stay empty.',
           'custom' =>
             'Custom date edits or removals are staged in Advanced metadata.',
           _ => 'Preserve each original date and time.',
