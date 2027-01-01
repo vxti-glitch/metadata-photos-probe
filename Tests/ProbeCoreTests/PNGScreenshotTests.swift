@@ -249,6 +249,38 @@ final class PNGScreenshotTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: input), bytes)
     }
 
+    func testMirrorRecognitionRequiresSingleExactStoredCaptionWithoutOtherSources() throws {
+        let input = folder.appendingPathComponent("source.png")
+        let edited = folder.appendingPathComponent("edited.png")
+        let extra = folder.appendingPathComponent("additional.png")
+        try screenshot(colorType: 6).write(to: input)
+        let patch = MetadataPatch(values: ["description": .string("Example")])
+        try StillContainerMetadata.write(source: input, output: edited, kind: .png, patch: patch)
+        var bytes = try Data(contentsOf: edited)
+        bytes.insert(contentsOf: StillContainerMetadata.pngChunk("iTXt", Data("Title\0\0\0\0\0Caption".utf8)), at: 33)
+        try bytes.write(to: extra)
+
+        let caption = kCGImagePropertyIPTCCaptionAbstract as String
+        let iptc = kCGImagePropertyIPTCDictionary as String
+        func after(_ value: Any, _ file: URL, _ text: String = "Example", tiff: String? = nil) -> [String: Any]? {
+            var fields: [String: Any] = [
+                iptc: [caption: value, "Headline": "Keep"],
+                kCGImagePropertyPNGDictionary as String: ["Description": text],
+            ]
+            if let tiff { fields[kCGImagePropertyTIFFDictionary as String] = ["ImageDescription": tiff] }
+            return MediaIntegrity.removingDerivedPNGCaption(fields, url: file)[iptc] as? [String: Any]
+        }
+        XCTAssertNil(after("Example", edited)?[caption])
+        XCTAssertNil(after(["Example"], edited, tiff: "Example")?[caption])
+        XCTAssertEqual(after("Example", edited)?["Headline"] as? String, "Keep")
+        XCTAssertNotNil(after("Other", edited)?[caption])
+        XCTAssertNotNil(after(["Example", "Other"], edited)?[caption])
+        XCTAssertNotNil(after("Other", edited, "Other")?[caption])
+        XCTAssertNotNil(after("Example", edited, tiff: "Other")?[caption])
+        XCTAssertNotNil(after("Example", input)?[caption])
+        XCTAssertNotNil(after("Example", extra)?[caption])
+    }
+
     func testTextMirrorsDoNotHideOtherPropertiesOrChangedTextChunks() async throws {
         let input = folder.appendingPathComponent("base.png")
         let edited = folder.appendingPathComponent("edited.png")

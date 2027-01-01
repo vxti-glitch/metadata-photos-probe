@@ -474,17 +474,44 @@ public enum MediaIntegrity {
         }
         return checks
     }
-    // ImageIO synthesizes an IPTC byline from a HEIF TIFF Artist. Recognize
-    // this only for a targeted tag with exact values, and no other source
-    // of descriptive text. The HEIC inventory also compares all XMP bytes.
-    private static func containsNoOtherTextStore(_ url: URL) -> Bool {
-        guard (try? HEICMetadataWriter.canResolveDescriptiveMirrors(url)) == true,
-              let bytes = try? HEICMetadataWriter.exif(url),
-              let tiff = try? ExifMetadataEditor.TIFF(bytes),
+    private static func hasNoAlternateTIFFText(_ bytes: Data) -> Bool {
+        guard let tiff = try? ExifMetadataEditor.TIFF(bytes),
               let directories = try? tiff.allDirectories() else { return false }
         return !directories.values.contains { directory in
             directory.entries.contains { [0x02bc, 0x83bb, 0x8649, 0x014a].contains($0.tag) || $0.type == 13 }
         }
+    }
+
+    // HEIF may derive a byline from a TIFF artist. The item graph and XMP
+    // checks remain independent of any dictionary-level comparison.
+    private static func containsNoOtherTextStore(_ url: URL) -> Bool {
+        guard (try? HEICMetadataWriter.canResolveDescriptiveMirrors(url)) == true,
+              let bytes = try? HEICMetadataWriter.exif(url) else { return false }
+        return hasNoAlternateTIFFText(bytes)
+    }
+
+    // Some ImageIO versions expose PNG ImageDescription in PNG and IPTC,
+    // omitting TIFF. Only accept an exact mirror of the sole stored field.
+    static func removingDerivedPNGCaption(_ properties: [String: Any], url: URL) -> [String: Any] {
+        let key = kCGImagePropertyIPTCDictionary as String
+        let caption = kCGImagePropertyIPTCCaptionAbstract as String
+        guard var iptc = properties[key] as? [String: Any], let value = iptc[caption],
+              let png = properties[kCGImagePropertyPNGDictionary as String] as? [String: Any],
+              let text = png["Description"] as? String, !text.isEmpty,
+              let layout = try? StillContainerMetadata.layout(url, kind: .png),
+              !layout.competingMetadata, let exif = layout.exif, hasNoAlternateTIFFText(exif),
+              let parsed = try? ExifMetadataEditor.inspect(exif),
+              let stored = parsed["description"], stored.utf8.elementsEqual(text.utf8) else { return properties }
+        let captions = (value as? String).map { [$0] } ?? (value as? [String]) ?? []
+        guard captions.count == 1, captions[0].utf8.elementsEqual(text.utf8) else { return properties }
+        if let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any],
+           let other = tiff["ImageDescription"] {
+            guard let original = other as? String, original.utf8.elementsEqual(text.utf8) else { return properties }
+        }
+        iptc.removeValue(forKey: caption)
+        var result = properties
+        if iptc.isEmpty { result.removeValue(forKey: key) } else { result[key] = iptc }
+        return result
     }
 
     static func removingDerivedIPTC(_ properties: [String: Any], targeted: Set<String>,
@@ -514,6 +541,9 @@ public enum MediaIntegrity {
 
     private static func retainedImageProperties(_ url: URL, kind: MediaKind, metadataPatch: MetadataPatch) throws -> String {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { throw ProbeError.malformed("No image properties") }
+        if kind == .png, metadataPatch.targetedKeys.contains("description") {
+            properties = removingDerivedPNGCaption(properties, url: url)
+        }
         if kind == .heic, properties[kCGImagePropertyIPTCDictionary as String] != nil,
            !metadataPatch.targetedKeys.isDisjoint(with: ["artist", "copyright", "description"]) {
             properties = removingDerivedIPTC(properties, targeted: metadataPatch.targetedKeys,
