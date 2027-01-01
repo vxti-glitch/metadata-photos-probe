@@ -113,6 +113,7 @@ if (
     not in (
         "Admission",
         "Documents",
+        "PickerControl",
         "Driven",
         "Workflows",
         "Visual",
@@ -122,3 +123,7 @@ if (
     and not summary["launchProbe"]
 ) or not summary["codeSign"]["identity"]:
     raise ValueError("Missing simulator proof")
+if os.environ["QA_MODE"] == "PickerControl":
+    for mode in ("external", "duplicate", "direct", "inplace"):
+        if "QA_CHECK opened-control" not in read(mode):
+            raise ValueError("System selection not confirmed " + mode)

@@ -1,7 +1,7 @@
 #!/bin/bash
 # bash · seed.sh · stock simulator on a clean hosted runner, generated UI samples only.
 set -euo pipefail
-[[ "$EDITOR_CI_HOST" == github-hosted && "$QA_LANE" == simulator && "$EDITOR_REMOTE_QA" == 1 ]]
+[[ "$EDITOR_CI_HOST" == github-hosted && ( "$QA_LANE" == simulator || "$QA_LANE" == provider ) && "$EDITOR_REMOTE_QA" == 1 ]]
 device="$1"
 bundle="$2"
 root="$(xcrun simctl get_app_container "$device" "$bundle" data)"

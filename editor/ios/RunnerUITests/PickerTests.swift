@@ -134,9 +134,10 @@ final class PickerTests: JourneyBase {
     private func chooseSample(_ alias: String) {
         let entry = item(alias)
         // Wait for the remote document browser to replace the Flutter tree.
-        // The app header behind the sheet has the same label as its folder.
+        // The input lives in another app's visible Documents folder. This
+        // requires a genuine cross-container File Provider read grant.
         let browse = see("Browse", "file-browser", exact: true, timeout: 35)
-        let section = item("Metadata Editor", exact: true)
+        let section = item("Picker Lab", exact: true)
         let local = item("On My iPhone")
         var openedFolder = false
         var openedLocation = false
@@ -195,6 +196,12 @@ final class PickerTests: JourneyBase {
             } else if !openedLocation && !openedFolder && browse.exists && browse.isHittable {
                 browse.tap()
                 print("QA_TAP browse")
+            } else if !openedFolder, let back = app.navigationBars.buttons.allElementsBoundByIndex.first(where: {
+                $0.isHittable && $0.frame.midX < 80
+            }) {
+                back.tap()
+                openedLocation = false
+                print("QA_TAP browse-parent")
             } else if i == 5 {
                 moment("document-browser")
             }
@@ -284,7 +291,7 @@ final class PickerTests: JourneyBase {
         activate()
         defer { app.terminate() }
         tap("Browse Files", "files", exact: true)
-        chooseSample("Canvas")
+        chooseSample("TestCard")
         reviewAndProcess(count: 1)
         tap("Share copy", "share")
         see("Copy", "share-open", exact: true, timeout: 25)

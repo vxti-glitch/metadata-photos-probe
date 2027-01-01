@@ -1,9 +1,13 @@
 #!/bin/bash
 # bash · picker-control.sh · UIKit-only comparator on an isolated GitHub simulator.
 set -euo pipefail
-[[ "$EDITOR_CI_HOST" == github-hosted && "$QA_LANE" == simulator && "$EDITOR_REMOTE_QA" == 1 ]]
+[[ "$EDITOR_CI_HOST" == github-hosted && ( "$QA_LANE" == simulator || "$QA_LANE" == provider ) && "$EDITOR_REMOTE_QA" == 1 ]]
 [[ "$GITHUB_ACTIONS" == true && "$GITHUB_REF" == refs/heads/codex/metadata-editor-v2-remote-qa ]]
-[[ "$QA_MODE" == PickerControl && "$1" =~ ^[a-fA-F0-9-]{36}$ ]]
+[[ "$1" =~ ^[a-fA-F0-9-]{36}$ ]]
+case "$QA_MODE" in
+  PickerControl|Documents|Simulator|Pickers|Journeys) ;;
+  *) exit 1 ;;
+esac
 root="$QA_PRIVATE/PickerControl.app"
 mkdir "$root"
 python3 - "$root/Info.plist" <<'PY'

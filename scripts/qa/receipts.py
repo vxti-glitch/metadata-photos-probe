@@ -275,10 +275,10 @@ def required(job):
         if mode == "PickerControl":
             stages.update(["seed", "comparator", "providers"])
         if mode == "Documents":
-            stages.update("seed providers verify-documents".split())
+            stages.update("seed comparator providers verify-documents".split())
         if mode == "Simulator":
             stages.update(
-                "code-coverage seed providers reset full-reset verify-documents verify-photos results".split()
+                "code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
             counts["native-tests"] = 130
     if lane == "native" or mode == "Simulator":
@@ -407,7 +407,13 @@ def verify(directory, job, summary):
             and all(s[5] or not s[2] or s[6] for s in trace),
             "launch artwork removed before the first rendered view, or still attached after it",
         )
-    if mode == "Documents":
+    if mode == "PickerControl":
+        for label in UI[mode].split():
+            expect(
+                ["CHECK", "opened-control"] in tests[label]["markers"],
+                "unopened " + label,
+            )
+    if mode in ("Documents", "Simulator"):
         d = read("checks")["documents"]
         expect(
             d["imports"] == d["manualFiles"] == d["verifiedOriginals"] == 1

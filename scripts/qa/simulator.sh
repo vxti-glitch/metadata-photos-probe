@@ -120,10 +120,10 @@ fi
 if [[ "$QA_MODE" == PickerControl ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
   phase comparator bash "$qa_path/picker-control.sh" "$device"
-  ui_run inplace PickerTests testOpenInPlace
+  ui_run external PickerTests testOpenExternal
   ui_run duplicate PickerTests testOpenCopy
   ui_run direct PickerTests testOpenSingle
-  ui_run external PickerTests testOpenExternal
+  ui_run inplace PickerTests testOpenInPlace
   phase providers python3 "$qa_path/provider_log.py" "$device" || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
@@ -140,6 +140,7 @@ if [[ "$QA_MODE" == Keychain ]]; then
 fi
 if [[ "$QA_MODE" != Admission ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
+  phase comparator bash "$qa_path/picker-control.sh" "$device"
   ui_run documents PickerTests testDocumentEditHandoffs
   phase providers python3 "$qa_path/provider_log.py" "$device" || qa_failed=1
   phase verify-documents python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" documents || qa_failed=1

@@ -44,9 +44,9 @@ def matrix(mode):
     if mode == "Compare":
         return {
             "include": [
-                dict(host="macos-15", lane="pro", mode="Visual", timeout=34),
+                *matrix("Documents")["include"],
                 dict(
-                    host="macos-15", lane="simulator", mode="PickerControl", timeout=42
+                    host="macos-15", lane="provider", mode="PickerControl", timeout=42
                 ),
             ]
         }

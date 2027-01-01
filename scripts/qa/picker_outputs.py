@@ -14,7 +14,14 @@ m = v.m
 require = m.require
 
 
-def inspect(data, lab, phase):
+def inspect(data, lab, phase, external):
+    # The last-used folder selected by the public Save sheet can be either
+    # container. The source must survive and exactly one delivery must exist.
+    def saved_copy(name, expected):
+        targets = [d for d in (docs, external) if (d / name).is_file()]
+        require(len(targets) == 1, "missing or duplicate export")
+        m.local(targets[0], name, expected)
+
     store = data / "Library/Application Support/MediaWorkspace2"
     database = m.local(store, "workspace-v2.sqlite")
     with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
@@ -27,6 +34,7 @@ def inspect(data, lab, phase):
         ]
     samples = {"png": lab / "picker/Canvas.png", "mp4": lab / "picker/Motion.mp4"}
     docs = data / "Documents"
+    m.local(external, "TestCard.png", m.digest(samples["png"]))
     for p in samples.values():
         m.local(docs, p.name, m.digest(p))
     origins = Counter((r["origin"], r["inspection"]["kind"]) for _, r in sessions)
@@ -52,7 +60,7 @@ def inspect(data, lab, phase):
             result = rec.get("processing")
             if verified_files:
                 require(result and not rec["history"], "lost prior result")
-                m.local(docs, result["outputDisplayName"], result["outputSHA256"])
+                saved_copy(result["outputDisplayName"], result["outputSHA256"])
             if result and result.get("autoExportFolder"):
                 automatic.add(result["outputDisplayName"])
                 m.local(
@@ -100,7 +108,7 @@ def inspect(data, lab, phase):
                 "premature publication",
             )
         if rec["origin"] == "Files":
-            m.local(docs, name, m.digest(edited))
+            saved_copy(name, m.digest(edited))
         proof = result["integrity"]
         counts[proof["status"]] += 1
         patch = result["metadataPatch"]
@@ -178,6 +186,26 @@ if __name__ == "__main__":
     private = Path(os.environ["QA_PRIVATE"])
     summary = private / "checks.json"
     info = json.loads(summary.read_bytes()) if summary.exists() else {}
-    info[phase] = inspect(root, private, phase)
+    other = Path(
+        subprocess.check_output(
+            [
+                "xcrun",
+                "simctl",
+                "get_app_container",
+                device,
+                "io.local.fixture.PickerControl",
+                "data",
+            ],
+            text=True,
+            timeout=30,
+        ).strip()
+    ).resolve(strict=True)
+    require(
+        other != root
+        and f"/CoreSimulator/Devices/{device}/data/Containers/Data/Application/"
+        in str(other),
+        "separate fixture container required",
+    )
+    info[phase] = inspect(root, private, phase, other / "Documents")
     summary.write_text(json.dumps(info))
     print("QA_CHECK", phase + "-readback")
