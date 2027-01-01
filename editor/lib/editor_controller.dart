@@ -1740,12 +1740,26 @@ class EditorController extends ChangeNotifier {
     }
   }
 
+  int _profileRevision = 0;
+  String? _matchedNotice;
+
   Future<void> rememberSelectedProfile({
     String? brand,
     String? profileId,
     String? cameraId,
+  }) => _rememberProfile(brand, profileId, cameraId);
+
+  Future<void> _rememberProfile(
+    String? brand,
+    String? profileId,
+    String? cameraId, {
+    String? matchedModel,
   }) async {
     if (!_canStoreChoices) return;
+    final revision = ++_profileRevision;
+    final generation = _generation;
+    if (notice == _matchedNotice) notice = null;
+    _matchedNotice = null;
     selectedBrand = brand;
     selectedProfileId = profileId;
     selectedCameraId = cameraId;
@@ -1753,6 +1767,11 @@ class EditorController extends ChangeNotifier {
       final saving = _persist(visit: profileId);
       _emit();
       await saving;
+      if (matchedModel != null &&
+          _current(generation) &&
+          revision == _profileRevision) {
+        notice = _matchedNotice = 'Matched device: $matchedModel';
+      }
       _emit();
     } catch (failure) {
       // Profile selection is also invoked from UI callbacks that intentionally
@@ -1765,18 +1784,27 @@ class EditorController extends ChangeNotifier {
   Future<Map<String, String>?> getHostDevice() => bridge.getHostDevice();
 
   Future<void> matchHostDevice() async {
+    if (!_canStoreChoices) return;
+    final generation = _generation;
+    final revision = ++_profileRevision;
+    Map<String, String>? host;
     try {
-      final host = await getHostDevice();
-      if (_canStoreChoices && host != null && host['profileId'] != null) {
-        await rememberSelectedProfile(
-          brand: host['brand'] ?? 'Apple',
-          profileId: host['profileId'],
-          cameraId: 'main',
-        );
-        if (!_canStoreChoices) return;
-        notice = 'Matched device: ${host['model'] ?? 'iPhone'}';
-      }
-    } catch (_) {}
+      host = await getHostDevice();
+    } catch (_) {
+      return;
+    }
+    if (!_current(generation) ||
+        revision != _profileRevision ||
+        host == null ||
+        host['profileId']?.trim().isNotEmpty != true) {
+      return;
+    }
+    await _rememberProfile(
+      host['brand'] ?? 'Apple',
+      host['profileId'],
+      'main',
+      matchedModel: host['model'] ?? 'iPhone',
+    );
   }
 
   Future<void> resetPresets() => _run(EditorOperation.presets, (_) async {
