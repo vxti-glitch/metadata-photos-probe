@@ -6,6 +6,7 @@ import re
 import statistics
 import subprocess
 import threading
+import time
 from xml.etree import ElementTree
 
 
@@ -66,7 +67,7 @@ def parse_trace(path):
                     if key:
                         stacks[key] = stacks.get(key, 0) + 1
                 element.clear()
-    if not rows:
+    if not rows or not samples_count or not stacks:
         raise ValueError("No profile samples")
     return dict(
         status="samples",
@@ -76,6 +77,53 @@ def parse_trace(path):
         topStack=max(stacks.values(), default=0),
         mainThread=main,
     )
+
+
+def confirm_target(device):
+    # Prime Instruments and wait for the same booted simctl UDID to be
+    # enumerated. Device lists remain private to the ephemeral Mac.
+    for attempt in range(3):
+        try:
+            found = subprocess.check_output(
+                ["xcrun", "xctrace", "list", "devices"],
+                stderr=subprocess.STDOUT,
+                timeout=75,
+                text=True,
+            ).splitlines()
+            if any(
+                device.lower() in row.lower()
+                and "offline" not in row.lower()
+                and "unavailable" not in row.lower()
+                for row in found
+            ):
+                print("QA_PROFILE simulator-enumerated")
+                return
+        except subprocess.SubprocessError:
+            pass
+        if attempt < 2:
+            time.sleep(4)
+    raise RuntimeError("Instruments cannot see the active simulator")
+
+
+def trace_error(details):
+    for label, phrase in (
+        ("permission", r"permission|not authori[zs]ed|not permitted|denied|privilege"),
+        (
+            "unavailable",
+            r"not available|not connected|not found|could not find|not running|unavailable|invalid device",
+        ),
+        ("busy", r"already recording|busy|in progress"),
+        ("timed-out", r"timed out|timeout|did not respond"),
+        ("unsupported", r"not support|incompatible"),
+        ("terminated", r"exited|terminated|lost connection|disconnected"),
+        ("template", r"invalid template|template .*not"),
+        ("attach", r"failed to attach|unable to attach|cannot attach"),
+        ("device", r"device .*failed|device .*error|device .*issue"),
+        ("target", r"attach|process|device"),
+    ):
+        if re.search(phrase, details, re.I):
+            return label
+    return "record"
 
 
 class Probe:
@@ -95,6 +143,7 @@ class Probe:
         self.tracer = None
         self.trace = dict(status="unrequested")
         self.failed = 0
+        self.ready = False
 
     def monitor(self):
         while not self.stop.is_set():
@@ -146,27 +195,50 @@ class Probe:
             raise ValueError("Duplicate trace")
         self.trace = dict(status="starting")
         bundle = self.private / "sample.trace"
-        with (self.private / "profiler.txt").open("wb") as log:
-            self.tracer = subprocess.Popen(
-                [
-                    "xcrun",
-                    "xctrace",
-                    "record",
-                    "--template",
-                    "Time Profiler",
-                    "--device",
-                    self.device,
-                    "--attach",
-                    str(self.pid),
-                    "--time-limit",
-                    "15s",
-                    "--no-prompt",
-                    "--output",
-                    str(bundle),
-                ],
-                stdout=log,
-                stderr=log,
-            )
+        key = "io.local.editor.profile." + str(self.pid)
+        # A successful spawn is not evidence that the trace is sampling.
+        # Hold only the test driver's next tap until the Darwin notification.
+        with subprocess.Popen(
+            ["/usr/bin/notifyutil", "-1", key],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as listener:
+            try:
+                with (self.private / "profiler.txt").open("wb") as log:
+                    self.tracer = subprocess.Popen(
+                        [
+                            "xcrun",
+                            "xctrace",
+                            "record",
+                            "--template",
+                            "Time Profiler",
+                            "--device",
+                            self.device,
+                            "--attach",
+                            str(self.pid),
+                            "--time-limit",
+                            "15s",
+                            "--notify-tracing-started",
+                            key,
+                            "--no-prompt",
+                            "--output",
+                            str(bundle),
+                        ],
+                        stdout=log,
+                        stderr=log,
+                    )
+                until = time.monotonic() + 65
+                while (
+                    listener.poll() is None
+                    and self.tracer.poll() is None
+                    and time.monotonic() < until
+                ):
+                    time.sleep(0.05)
+                self.ready = listener.poll() == 0 and self.tracer.poll() is None
+                print("QA_PROFILE " + ("sampling" if self.ready else "no-start-signal"))
+            finally:
+                if listener.poll() is None:
+                    listener.terminate()
 
     def inspect_trace(self):
         if self.tracer is None:
@@ -180,22 +252,7 @@ class Probe:
             return
         if code:
             details = (self.private / "profiler.txt").read_text(errors="replace")
-            kind = next(
-                (
-                    k
-                    for k, phrase in (
-                        (
-                            "permission",
-                            r"permission|not authori[zs]ed|permitted|denied|privilege",
-                        ),
-                        ("unsupported", r"not support|unavailable|invalid device"),
-                        ("target", r"attach|process|device"),
-                        ("template", r"template"),
-                    )
-                    if re.search(phrase, details, re.I)
-                ),
-                "record",
-            )
+            kind = trace_error(details)
             self.trace = dict(status=kind, exitCode=code)
             return
         command = [
@@ -241,6 +298,7 @@ class Probe:
                 ]
             )
         }
+        self.trace["readyBeforeResume"] = self.ready
         result.update(missing=self.failed, instruments=self.trace)
         (self.private / "process.json").write_text(json.dumps(result, allow_nan=False))
         print("QA_PROFILE " + self.trace["status"])
@@ -250,5 +308,5 @@ class Probe:
             or result["openDescriptors"].get("maximum", 0) < 1
         ):
             raise RuntimeError("Process metrics incomplete")
-        if self.trace["status"] != "samples":
+        if self.trace["status"] != "samples" or not self.ready:
             raise RuntimeError("No validated Time Profiler rows")

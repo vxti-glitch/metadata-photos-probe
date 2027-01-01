@@ -284,8 +284,12 @@ def drive(sim, app, private, root, phase):
                             "expected same process after resume",
                         )
                         print("QA_JOURNEY switched-apps")
-                    if name == "continuing" and phase == "profile":
+                    if name == "start-trace" and phase == "profile":
                         probe.record()
+                        pending = root / "sampling-ack"
+                        with pending.open("x") as signal_file:
+                            signal_file.write("active" if probe.ready else "failed")
+                        pending.rename(root / "sampling-ready")
                     if name == "interrupt" and phase == "checkpoint":
                         require(3 <= count < 50, "termination timing")
                         run(*sim, "terminate", device, app, limit=155)
@@ -323,21 +327,23 @@ def drive(sim, app, private, root, phase):
                 recording.send_signal(signal.SIGINT)
             code = recording.wait(timeout=60)
             observe(private, root)
-            if probe is not None:
-                probe.finish()
-            require(code == 0, "recording incomplete")
-            if profile:
-                files = sorted(destination.glob("*.profraw"))
-                for path in files:
-                    require(
-                        path.is_file() and not path.is_symlink(), "invalid counters"
+            try:
+                require(code == 0, "recording incomplete")
+                if profile:
+                    files = sorted(destination.glob("*.profraw"))
+                    for path in files:
+                        require(
+                            path.is_file() and not path.is_symlink(), "invalid counters"
+                        )
+                    require(files, "no Simulator profile")
+                    shutil.copytree(
+                        destination,
+                        private / destination.name,
+                        ignore=shutil.ignore_patterns("*.tmp"),
                     )
-                require(files, "no Simulator profile")
-                shutil.copytree(
-                    destination,
-                    private / destination.name,
-                    ignore=shutil.ignore_patterns("*.tmp"),
-                )
+            finally:
+                if probe is not None:
+                    probe.finish()
 
 
 def verify_delivery_groups(outputs, rows):
@@ -906,6 +912,8 @@ if __name__ == "__main__":
                 )
             )
         )
+        if os.environ["QA_LANE"] == "profile":
+            resources.confirm_target(device)
         corpus(root, total=100 if os.environ["QA_LANE"] == "profile" else 50)
     elif step == "verify":
         independent(private, root, base / "MediaWorkspace2")

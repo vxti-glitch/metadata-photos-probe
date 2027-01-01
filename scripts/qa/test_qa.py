@@ -27,6 +27,7 @@ import picker_outputs
 import reader
 import receipts
 import remote
+import resources
 import upgrade
 from plan import matrix
 
@@ -298,6 +299,46 @@ class LineReports(unittest.TestCase):
 
 
 class DriverEvents(unittest.TestCase):
+    def test_instruments_activation_is_a_measured_precondition(self):
+        with (
+            patch(
+                "resources.subprocess.check_output",
+                side_effect=["iPhone (other)", "iPhone (sim-id)"],
+            ),
+            patch("resources.time.sleep"),
+        ):
+            resources.confirm_target("SIM-ID")
+        with (
+            patch(
+                "resources.subprocess.check_output",
+                return_value="unavailable iPhone (sim-id)",
+            ),
+            patch("resources.time.sleep"),
+        ):
+            self.assertRaises(RuntimeError, resources.confirm_target, "sim-id")
+        self.assertEqual(
+            resources.trace_error("launch target on device: permission denied"),
+            "permission",
+        )
+        self.assertEqual(resources.trace_error("attach device timed out"), "timed-out")
+        with TemporaryDirectory() as d:
+            path = Path(d) / "trace.xml"
+            path.write_text("<result><row/></result>")
+            self.assertRaises(ValueError, resources.parse_trace, path)
+            path.write_text(
+                '<result><row><thread id="7" fmt="Main Thread"/><backtrace id="1"/></row><row><thread ref="7"/><backtrace ref="1"/></row></result>'
+            )
+            result = resources.parse_trace(path)
+            self.assertEqual(
+                (
+                    result["mainThread"],
+                    result["rows"],
+                    result["topStack"],
+                    result["uniqueStacks"],
+                ),
+                (2, 2, 2, 1),
+            )
+
     def test_live_driver_and_invalid_widget_keys(self):
         controller.check_driver_events(
             (local.EDITOR / "test/qa/driven.dart").read_text(encoding="utf-8")

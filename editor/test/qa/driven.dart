@@ -1301,6 +1301,15 @@ class _Drive {
       );
       await waitFor(() => key('retryUnfinishedBatch').evaluate().length == 1);
       await shot('interrupted');
+      // Measure the actual resumed writes even on a cold Instruments host.
+      // A failed attachment still runs the batch and fails the outer check.
+      event('start-trace', c.queueCompletedCount);
+      final trigger = file('sampling-ready');
+      await waitFor(trigger.existsSync, seconds: 90);
+      event(
+        trigger.readAsStringSync() == 'active' ? 'sampling' : 'missed-trace',
+        c.queueCompletedCount,
+      );
       await tap('retryUnfinishedBatch');
       event('continuing', c.queueCompletedCount);
       var completed = c.queueCompletedCount;

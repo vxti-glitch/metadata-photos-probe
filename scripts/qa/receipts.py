@@ -670,6 +670,24 @@ def verify(directory, job, summary):
     if mode in ("Driven", "Performance", "Workflows"):
         c = read("checks")
         result = c["readback"]
+        if mode == "Performance":
+            process = metrics["process"]
+            trace = process["instruments"]
+            events = [e[1] for e in c["profile"]["events"]]
+            expect(
+                trace["status"] == "samples"
+                and trace["readyBeforeResume"] is True
+                and 0 < trace["uniqueStacks"] <= trace["backtraces"] <= trace["rows"]
+                and process["rssKB"]["count"] >= 5
+                and process["openDescriptors"]["maximum"] > 0
+                and "missed-trace" not in events
+                and events.index("foreground")
+                < events.index("start-trace")
+                < events.index("sampling")
+                < events.index("continuing")
+                < events.index("complete"),
+                "Time Profiler and process evidence",
+            )
         if lane == "upgrade":
             expect(
                 ["CHECK", "old-source"] in tests["previous-source"]["markers"]
