@@ -433,7 +433,7 @@ void main() {
         patch,
         sourceDigest: hashFor(1),
         planId: newPlanId(),
-        reservedName: 'IMG_3714.JPG',
+        reservedName: 'IMG_3714.HEIC',
       );
       b.editorState = {
         'schemaVersion': 1,
@@ -457,7 +457,7 @@ void main() {
       patch,
       sourceDigest: hashFor(1),
       planId: newPlanId(),
-      reservedName: 'IMG_3714.JPG',
+      reservedName: 'IMG_3714.HEIC',
       automaticSave: false,
     );
     final earlier = const ActivityLog().starting([old], null);
@@ -494,7 +494,7 @@ void main() {
         patch,
         sourceDigest: hashFor(1),
         planId: newPlanId(),
-        reservedName: 'IMG_3714.JPG',
+        reservedName: 'IMG_3714.HEIC',
         automaticSave: false,
       );
       final log = const ActivityLog().starting([old], null);
@@ -536,7 +536,7 @@ void main() {
       patch,
       sourceDigest: hashFor(1),
       planId: newPlanId(),
-      reservedName: 'IMG_3714.JPG',
+      reservedName: 'IMG_3714.HEIC',
       automaticSave: false,
       catalogRevision: '2026-11-10',
     );

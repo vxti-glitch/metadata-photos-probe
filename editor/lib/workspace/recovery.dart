@@ -114,6 +114,12 @@ class QueueItem {
 
   bool recoveredCommit = false;
 
+  bool get attemptsExhausted => attempt >= 1000000;
+  void requireReview() {
+    stage = WorkStage.review;
+    message = 'Check earlier copies before starting a new edit.';
+  }
+
   /// Restore never starts a second write. Only an exact receipt can repair
   /// a running checkpoint. A 1.x checkpoint has no reliable operation ID.
   void restore(MediaSession? session) {
@@ -131,7 +137,9 @@ class QueueItem {
       message = 'Check the previous copy before starting a new edit.';
       return;
     }
-    if (stage == WorkStage.running ||
+    if (stage == WorkStage.pending &&
+            (planId != null || processingId != null || attemptsExhausted) ||
+        stage == WorkStage.running ||
         stage == WorkStage.interrupted ||
         stage == WorkStage.failed) {
       if (planId != null && matches(session)) {
@@ -144,6 +152,10 @@ class QueueItem {
               planId == null && matches(session, requireIdentity: false))) {
         stage = WorkStage.review;
         message = 'A copy may already exist. Check it before processing again.';
+        return;
+      }
+      if (processingId != null || attemptsExhausted) {
+        requireReview();
         return;
       }
       if (stage == WorkStage.running) {
@@ -252,6 +264,7 @@ class RestoredWorkspace {
         rejectedPresets.add(item);
       }
     }
+    final names = <String>{};
     for (final item in _records(raw['queue'])) {
       try {
         final row = QueueItem.decode(item);
@@ -260,8 +273,23 @@ class RestoredWorkspace {
             row.planId != null && !plans.add(row.planId!.toLowerCase())) {
           throw const FormatException('Duplicate or excess job.');
         }
+        final source = sources[row.sessionId];
         itemIds.add(row.sessionId.toLowerCase());
-        row.restore(sources[row.sessionId]);
+        row.restore(source);
+        final name = row.reservedName;
+        if (name != null && row.stage != WorkStage.skipped) {
+          final legacy = row.planId == null && row.stage == WorkStage.completed;
+          if (source != null &&
+                  !validReservation(
+                    legacy ? name.toUpperCase() : name,
+                    source.inspection.kind,
+                  ) ||
+              !names.add(name.toUpperCase())) {
+            // Keep a possibly committed copy tied to the row. Dropping it
+            // would remove the export hold and expose an unverified result.
+            row.requireReview();
+          }
+        }
         jobs.add(row);
       } on FormatException {
         rejectedJobs.add(item);

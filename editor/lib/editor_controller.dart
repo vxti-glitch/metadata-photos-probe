@@ -926,6 +926,21 @@ class EditorController extends ChangeNotifier {
 
   bool _current(int generation) => !_disposed && generation == _generation;
 
+  void _validateReservations(Iterable<String> ids, Map<String, String> names) {
+    final kinds = {for (final s in _sessions) s.id: s.inspection.kind};
+    final unique = <String>{};
+    if (names.length != ids.length ||
+        ids.any((id) {
+          final kind = kinds[id], name = names[id];
+          return kind == null ||
+              name == null ||
+              !validReservation(name, kind) ||
+              !unique.add(name.toUpperCase());
+        })) {
+      throw const FormatException('Invalid output name reservation.');
+    }
+  }
+
   Future<Map<String, String>> reserveOutputNames(
     List<String> sessionIds, {
     bool background = false,
@@ -956,25 +971,7 @@ class EditorController extends ChangeNotifier {
       final reserved = stems == null
           ? await bridge.reserveOutputNames(List.of(sessionIds))
           : await (bridge as NamedCopies).reserveFilenames(stems);
-      if (reserved.length != sessionIds.length ||
-          reserved.values.map((v) => v.toUpperCase()).toSet().length !=
-              reserved.length) {
-        throw const FormatException('Invalid output name reservation.');
-      }
-      for (final id in sessionIds) {
-        final kind = _sessions.firstWhere((s) => s.id == id).inspection.kind;
-        final extensions = switch (kind) {
-          MediaKind.jpeg => ['JPG', 'JPEG'],
-          MediaKind.heic => ['HEIC', 'HEIF'],
-          _ => [kind.name.toUpperCase()],
-        };
-        final name = reserved[id];
-        if (name == null ||
-            !validOutputName(name) ||
-            !extensions.any((ext) => name.endsWith('.$ext'))) {
-          throw const FormatException('Invalid output name reservation.');
-        }
-      }
+      _validateReservations(sessionIds, reserved);
       if (_current(generation)) {
         names = reserved;
         _reviewedNames.addAll(names);
@@ -1321,6 +1318,7 @@ class EditorController extends ChangeNotifier {
       );
       if (!_current(generation) || matched == null) return;
       if (matched.sourceDigest != digest ||
+          !validReservation(missing.reservedName!, matched.inspection.kind) ||
           queue.any((q) => q.sessionId == matched.id) ||
           matched.processing != null ||
           matched.previous.isNotEmpty) {

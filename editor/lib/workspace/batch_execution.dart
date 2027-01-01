@@ -2,6 +2,44 @@
 part of '../editor_controller.dart';
 
 extension _BatchExecution on EditorController {
+  Future<bool> _checkpointCommitted() async {
+    try {
+      final state = await bridge.loadEditorState();
+      final stored = state['queue'] ?? const [];
+      if ((state.isNotEmpty && state['schemaVersion'] != 1) ||
+          stored is! List) {
+        throw const FormatException('Check saved edits.');
+      }
+      if (_sameRecords(stored, queue.map((q) => q.toMap()).toList())) {
+        _editorState = state;
+        return true;
+      }
+      if (_sameRecords(stored, _editorState['queue'] ?? const [])) return false;
+    } catch (_) {
+      // The commit outcome is unknown. Recovery on startup owns this journal.
+    }
+    _stateWriteBlocked = true;
+    capabilities = null;
+    return false;
+  }
+
+  static bool _sameRecords(Object? left, Object? right) {
+    if (left is List && right is List) {
+      return left.length == right.length &&
+          left.asMap().entries.every(
+            (e) => _sameRecords(e.value, right[e.key]),
+          );
+    }
+    if (left is Map && right is Map) {
+      return left.length == right.length &&
+          left.keys.every(
+            (key) =>
+                right.containsKey(key) && _sameRecords(left[key], right[key]),
+          );
+    }
+    return left == right;
+  }
+
   Future<void> _processReviewedBatch(
     Map<String, MetadataPatch> patches, {
     bool retry = false,
@@ -74,19 +112,21 @@ extension _BatchExecution on EditorController {
           final nameless = ids
               .where((id) => !_reviewedNames.containsKey(id))
               .toList();
-          if (nameless.isNotEmpty) {
-            final assigned = await bridge.reserveOutputNames(nameless);
-            if (!_current(generation)) return;
-            _reviewedNames.addAll(assigned);
-          }
-          if (ids.any(
-            (id) =>
-                sources[id]?.sourceDigest == null || _reviewedNames[id] == null,
-          )) {
+          final assigned = nameless.isEmpty
+              ? <String, String>{}
+              : await bridge.reserveOutputNames(nameless);
+          if (!_current(generation)) return;
+          _validateReservations(nameless, assigned);
+          final names = {
+            for (final id in ids) id: assigned[id] ?? _reviewedNames[id]!,
+          };
+          _validateReservations(ids, names);
+          if (ids.any((id) => sources[id]?.sourceDigest == null)) {
             throw const FormatException(
               'The original or its filename could not be confirmed.',
             );
           }
+          _reviewedNames.addAll(assigned);
         }
         final prior = queue;
         final priorLog = activity;
@@ -114,8 +154,12 @@ extension _BatchExecution on EditorController {
         try {
           await _persist();
         } catch (_) {
-          activity = priorLog;
-          queue = prior;
+          // A failed platform reply does not tell us whether SQLite committed.
+          // Never let a later diagnostics write overwrite an admitted batch.
+          if (retry || !await _checkpointCommitted()) {
+            activity = priorLog;
+            queue = prior;
+          }
           rethrow;
         }
         _emit();
@@ -242,6 +286,7 @@ extension _BatchExecution on EditorController {
           }
           if (item.stage == WorkStage.failed) {
             _noteFailure(failureCode ?? 'ERR_PROCESSING');
+            if (item.attemptsExhausted) item.requireReview();
             if (preferences.pauseOnError &&
                 ids.length > 1 &&
                 queueWaitingCount > 0) {

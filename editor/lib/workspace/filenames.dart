@@ -79,6 +79,16 @@ bool validOutputName(String name) {
       validStem(name.substring(0, i));
 }
 
+bool validReservation(String name, MediaKind kind) {
+  if (!validOutputName(name)) return false;
+  final ext = name.substring(name.lastIndexOf('.') + 1);
+  return switch (kind) {
+    MediaKind.jpeg => ext == 'JPG' || ext == 'JPEG',
+    MediaKind.heic => ext == 'HEIC' || ext == 'HEIF',
+    _ => ext == kind.name.toUpperCase(),
+  };
+}
+
 String extensionFor(MediaSession source) {
   final ext = source.displayName.split('.').last.toUpperCase();
   return switch (source.inspection.kind) {
