@@ -23,6 +23,11 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
     private var timeout: Task<Void, Never>?
     private let searchBar = UISearchBar()
     private let locate = UIButton(type: .system)
+    private var stacked: [NSLayoutConstraint] = []
+    private var inline: [NSLayoutConstraint] = []
+    private var sideBySide = false
+    private var lineHeightFloor: NSLayoutConstraint?
+    private var lineHeightCeiling: NSLayoutConstraint?
 
     init(initialLat: Double?, initialLng: Double?, onSelect: @escaping (CLLocationCoordinate2D?) -> Void) {
         self.initialLat = initialLat
@@ -48,6 +53,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         searchBar.backgroundColor = .secondarySystemBackground
         searchBar.layer.cornerRadius = 15
         searchBar.placeholder = "Search for a place or address"
+        searchBar.searchTextField.accessibilityLabel = searchBar.placeholder
         searchBar.returnKeyType = .search
         searchBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(searchBar)
@@ -60,13 +66,19 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         locate.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(locate)
         let guide = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
+        stacked = [
+            searchBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
+            locate.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 8)
+        ]
+        inline = [
+            searchBar.trailingAnchor.constraint(equalTo: locate.leadingAnchor, constant: -8),
+            locate.centerYAnchor.constraint(equalTo: searchBar.centerYAnchor)
+        ]
+        NSLayoutConstraint.activate(stacked + [
             searchBar.topAnchor.constraint(equalTo: guide.topAnchor, constant: 8),
             searchBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
             searchBar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
-            searchBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
-            locate.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 8),
-            locate.trailingAnchor.constraint(equalTo: searchBar.trailingAnchor),
+            locate.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
             locate.widthAnchor.constraint(equalToConstant: 46),
             locate.heightAnchor.constraint(equalToConstant: 46)
         ])
@@ -110,10 +122,14 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         third.priority = UILayoutPriority(850)
         let touchRoom = frame.topAnchor.constraint(greaterThanOrEqualTo: locate.bottomAnchor, constant: 56)
         touchRoom.priority = UILayoutPriority(980)
+        let belowSearch = frame.topAnchor.constraint(greaterThanOrEqualTo: searchBar.bottomAnchor, constant: 56)
+        belowSearch.priority = touchRoom.priority
         let minimum = frame.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        lineHeightFloor = minimum
+        lineHeightCeiling = third
         minimum.priority = UILayoutPriority(990)
         NSLayoutConstraint.activate([
-            fit, third, touchRoom, minimum,
+            fit, third, touchRoom, belowSearch, minimum,
             instructionView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
             instructionView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
             instructionView.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -16),
@@ -131,11 +147,33 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         }
     }
 
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let size = view.safeAreaLayoutGuide.layoutFrame.size
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let compact = size.height < 390 || large
+        if compact != sideBySide {
+            NSLayoutConstraint.deactivate(sideBySide ? inline : stacked)
+            sideBySide = compact
+            NSLayoutConstraint.activate(sideBySide ? inline : stacked)
+        }
+        let hint = large ? "Search" : "Search for a place or address"
+        if searchBar.placeholder != hint { searchBar.placeholder = hint }
+        let line = ceil(instructionLabel.font.lineHeight)
+        let minimum = max(44, line + 20)
+        if let floor = lineHeightFloor, floor.constant != minimum { floor.constant = minimum }
+        // For long messages, finish the first viewport at a full line.
+        let allowance = size.height / 3
+        let lines = max(1, ((allowance - 20) / line).rounded(.down))
+        let extra = large ? max(minimum, lines * line + 20) - allowance : 0
+        if let limit = lineHeightCeiling, limit.constant != extra { limit.constant = extra }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // Keep the map's attribution and built-in controls clear of both panels.
         let space = view.safeAreaLayoutGuide.layoutFrame
-        let top = max(0, locate.frame.maxY - view.bounds.minY + 8)
+        let top = max(locate.frame.maxY, searchBar.frame.maxY) - view.bounds.minY + 8
         let bottom = max(0, view.bounds.maxY - instructionView.frame.minY + 8)
         let margins = UIEdgeInsets(top: top, left: space.minX + 12, bottom: bottom, right: view.bounds.maxX - space.maxX + 12)
         if mapView.layoutMargins != margins { mapView.layoutMargins = margins }

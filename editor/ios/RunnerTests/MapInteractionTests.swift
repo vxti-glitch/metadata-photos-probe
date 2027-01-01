@@ -66,7 +66,9 @@ final class MapInteractionTests: XCTestCase {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
-        let png = renderer.pngData { context in view.layer.render(in: context.cgContext) }
+        let png = renderer.pngData { _ in
+            XCTAssertTrue(view.drawHierarchy(in: view.bounds, afterScreenUpdates: true))
+        }
         let snap = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         snap.name = "qa-map-" + name
         snap.lifetime = .keepAlways
@@ -129,7 +131,14 @@ final class MapInteractionTests: XCTestCase {
                         if text != hint { try record(picker.view, condition) }
                         XCTAssertGreaterThanOrEqual(panel.frame.minY - max(locate.frame.maxY, search.frame.maxY), 56, condition)
                         XCTAssertTrue(picker.view.bounds.contains(panel.frame))
-                        XCTAssertGreaterThanOrEqual(panel.frame.height, 44)
+                        XCTAssertGreaterThanOrEqual(panel.frame.height, max(44, ceil(label.font.lineHeight) + 20))
+                        XCTAssertFalse(search.frame.intersects(locate.frame))
+                        XCTAssertTrue(picker.view.bounds.contains(locate.frame))
+                        XCTAssertGreaterThanOrEqual(search.frame.height, 48)
+                        if scale.isAccessibilityCategory {
+                            XCTAssertEqual(search.placeholder, "Search")
+                            XCTAssertGreaterThan(search.frame.width, 225)
+                        }
                         let required = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
                         XCTAssertGreaterThanOrEqual(label.bounds.height + 1, required.height)
                         if required.height > panel.bounds.height - 19 {
