@@ -472,6 +472,45 @@ void main() {
         'imageDirection': 170,
       });
     });
+    test('A magnetic compass reading is never copied as true north', () {
+      for (final ref in ['M', '?', null]) {
+        final data = read([
+          const InspectedTag('GPS', 'ImgDirection', '170'),
+          if (ref != null) InspectedTag('GPS', 'ImgDirectionRef', ref),
+        ]);
+        expect(
+          data.canTransfer('imageDirection', data.allowed),
+          isFalse,
+          reason: 'ref $ref',
+        );
+        expect(
+          () => data.copyValues({'imageDirection'}, data.allowed),
+          throwsFormatException,
+        );
+        expect(data.canTransfer('latitude', data.allowed), isTrue);
+      }
+    });
+    test('Only explicit agreeing direction references may be transferred', () {
+      const heading = InspectedTag('GPS', 'ImgDirection', '170');
+      const north = InspectedTag('GPS', 'ImgDirectionRef', 'T');
+      final data = read(const [heading, north]);
+      expect(data.copyValues({'imageDirection'}, data.allowed), {
+        'imageDirection': 170,
+      });
+      for (final tags in [
+        const <InspectedTag>[],
+        const [heading, north, InspectedTag('GPS', 'ImgDirectionRef', 'M')],
+        const [
+          heading,
+          north,
+          InspectedTag('ImageIO tags', 'exif:GPSImgDirection', '170/1'),
+          InspectedTag('ImageIO tags', 'exif:GPSImgDirectionRef', 'M'),
+        ],
+      ]) {
+        final data = read(tags);
+        expect(data.canTransfer('imageDirection', data.allowed), isFalse);
+      }
+    });
     test(
       'Contrary hemisphere, altitude reference and direction stay distinct',
       () {

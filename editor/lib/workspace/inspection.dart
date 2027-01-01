@@ -74,7 +74,7 @@ class Inspection {
     'offsetTimeOriginal': 'The difference between capture time and UTC.',
     'movieCreateDate': 'The creation timestamp recorded in the movie header.',
     'trackCreateDate': 'Creation time recorded for a track in the movie.',
-    'imageDirection': 'The direction in degrees in the embedded GPS block.',
+    'imageDirection': 'The camera heading in degrees. Only headings confirmed relative to true north can be copied.',
     'orientation': 'Display orientation recorded with the pixels.',
     'depth': 'Reported precision of each color component.',
     'profileName': 'The profile the viewer uses to interpret color.',
@@ -393,6 +393,17 @@ class Inspection {
   };
   bool differs(String key) => _conflicts[key] ?? false;
 
+  // The writer emits GPSImgDirectionRef=T. Copying a magnetic bearing
+  // unchanged would change its meaning. Keep the original available to read.
+  late final bool _trueHeading = _hasTrueHeading();
+  bool _hasTrueHeading() {
+    final refs = _refs.entries.where(
+      (e) => e.key.$2 == 'imgdirectionref' || e.key.$2 == 'imagedirectionref',
+    );
+    return refs.isNotEmpty &&
+        refs.every((e) => e.value.length == 1 && e.value.single == 'T');
+  }
+
   bool canTransfer(String key, Set<String> target) {
     bool available(String k) =>
         allowed.contains(k) &&
@@ -400,6 +411,7 @@ class Inspection {
         canonicalValues.containsKey(k) &&
         !differs(k);
     if (scanFailed || !available(key)) return false;
+    if (key == 'imageDirection') return _trueHeading;
     if (_axes.contains(key)) {
       return (source.location == null ||
               source.location!['state'] == 'present') &&

@@ -377,7 +377,7 @@ class _GenerationScreenState extends State<GenerationScreen> {
           data: theme.copyWith(
             inputDecorationTheme: theme.inputDecorationTheme.copyWith(
               contentPadding: const EdgeInsets.symmetric(
-                horizontal: 6,
+                horizontal: 4,
                 vertical: 14,
               ),
             ),
