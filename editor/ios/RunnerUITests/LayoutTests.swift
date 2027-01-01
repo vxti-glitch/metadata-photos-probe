@@ -269,18 +269,39 @@ final class LayoutTests: JourneyBase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.65))
         _ = scrollTo("Use last ranges", "options")
         try inspect("defaults")
+        // A Dynamic Type audit changes the text scale several times. Wait
+        // for the same enabled switch to settle, tap once, then give storage
+        // time to finish. A second tap could mask a missed or delayed change.
         let opt = scrollTo("Use last ranges", "option")
-        let before = opt.value as? String
-        opt.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        moment("changed")
-        let after = opt.value as? String
-        if let before, let after {
-            XCTAssertNotEqual(before, after)
-            print("QA_CHECK switch-value")
-        } else {
-            print("QA_LIMIT switch-value")
+        let deadlineForLayout = ProcessInfo.processInfo.systemUptime + 10
+        var prior = CGRect.null
+        var stable = 0
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            let rect = opt.exists ? opt.frame : CGRect.null
+            if !rect.isNull && rect == prior && opt.isHittable && opt.isEnabled {
+                stable += 1
+            } else {
+                stable = 0
+            }
+            prior = rect
+        } while stable < 3 && ProcessInfo.processInfo.systemUptime < deadlineForLayout
+        guard stable >= 3, (opt.value as? String) == "0" else {
+            moment("switch-unready")
+            return XCTFail("Expected the original switch to settle off")
         }
+        let t0 = ProcessInfo.processInfo.systemUptime
+        opt.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        var changed = false
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            changed = opt.exists && opt.isEnabled && opt.value as? String == "1"
+        } while !changed && ProcessInfo.processInfo.systemUptime - t0 < 12
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+        moment("changed")
+        XCTAssertTrue(changed && opt.isEnabled && opt.value as? String == "1")
+        print("QA_CHECK switch-value")
+        print("QA_CHECK switch-ms-\(Int((ProcessInfo.processInfo.systemUptime - t0) * 1000))")
         let wide = rotate(.landscapeRight, "defaults-wide")
         _ = scrollTo("Pause batch on error", "pause")
         moment(wide ? "end-wide" : "end-still-portrait")

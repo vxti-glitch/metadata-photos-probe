@@ -1,0 +1,32 @@
+#!/bin/bash
+# bash · picker-control.sh · UIKit-only comparator on an isolated GitHub simulator.
+set -euo pipefail
+[[ "$EDITOR_CI_HOST" == github-hosted && "$QA_LANE" == simulator && "$EDITOR_REMOTE_QA" == 1 ]]
+[[ "$GITHUB_ACTIONS" == true && "$GITHUB_REF" == refs/heads/codex/metadata-editor-v2-remote-qa ]]
+[[ "$QA_MODE" == PickerControl && "$1" =~ ^[a-fA-F0-9-]{36}$ ]]
+root="$QA_PRIVATE/PickerControl.app"
+mkdir "$root"
+python3 - "$root/Info.plist" <<'PY'
+from pathlib import Path
+import sys, plistlib
+Path(sys.argv[1]).write_bytes(plistlib.dumps(dict(
+    CFBundleExecutable="PickerControl", CFBundleName="PickerControl",
+    CFBundleDisplayName="Picker Lab", CFBundlePackageType="APPL",
+    CFBundleIdentifier="io.local.fixture.PickerControl", CFBundleVersion="1",
+    CFBundleShortVersionString="1.0", MinimumOSVersion="17.0",
+    UILaunchScreen={}, UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes":False},
+    UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
+    CFBundleSupportedPlatforms=["iPhoneSimulator"], UIDeviceFamily=[1],
+)))
+PY
+sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+xcrun --sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -sdk "$sdk" \
+  -target "$(uname -m)-apple-ios17.0-simulator" "$QA_ROOT/scripts/qa/PickerControl.swift" \
+  -o "$root/PickerControl"
+codesign -s - "$root"
+xcrun simctl install "$1" "$root"
+data="$(xcrun simctl get_app_container "$1" io.local.fixture.PickerControl data)"
+[[ -d "$data" && "$data" == */CoreSimulator/Devices/"$1"/data/Containers/Data/Application/* ]]
+mkdir -p "$data/Documents"
+cp -n "$QA_PRIVATE/picker/Canvas.png" "$data/Documents/TestCard.png"
+echo "QA_CHECK picker-control-built"

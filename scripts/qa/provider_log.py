@@ -24,6 +24,12 @@ _PATTERNS = {
     "urlGrant": r"grant.*?(?:extension|read|url)|startAccessingSecurityScopedResource",
     "location": r"selectedItem|pickedItem|picked.*?url|selected.*?url",
     "dismiss": r"dismiss.*(browser|picker)|documentPickerWasCancelled",
+    "issue": r"failed to issue|refus(?:ing|ed) to issue",
+    "missingEntitlement": r"missing entitlement",
+    "createBookmark": r"fail.*creat.*bookmark|creat.*bookmark.*fail",
+    "readBookmark": r"fail.*(consum|resolv).*bookmark|bookmark.*(denied|not found)",
+    "sandboxGrant": r"fail.*(issu|consum|creat).*sandbox|sandbox.*(fail|missing)",
+    "deniedExtension": r"fail.*(issu|consum|creat).*extension|denied.*extension",
     "waiting": r"stalled|unresponsive|request timed out|deadlock|hang detected",
     "materialization": r"materializ|not downloaded|dataless",
     "crash": r"SIGABRT|SIGSEGV|EXC_BAD_ACCESS|crashed",
@@ -42,6 +48,25 @@ def count(data):
     return dict(
         totalLines=len(lines),
         mentions=category,
+        pickedContext=[
+            {
+                k: sum(
+                    1
+                    for line in lines[max(0, n - 10) : n + 11]
+                    if re.search(pattern, line, re.I)
+                )
+                for k, pattern in _PATTERNS.items()
+                if any(
+                    re.search(pattern, line, re.I)
+                    for line in lines[max(0, n - 10) : n + 11]
+                )
+            }
+            for n in [
+                i
+                for i, s in enumerate(lines)
+                if re.search(_PATTERNS["picked"], s, re.I)
+            ][:12]
+        ],
         codes={f"{d}-{n}": c for (d, n), c in errors.most_common(12)},
     )
 
@@ -53,7 +78,7 @@ if __name__ == "__main__":
     )
     device = sys.argv[1]
     assert re.fullmatch("[A-Fa-f0-9-]{36}", device)
-    predicate = 'process IN {"Runner","fileproviderd","FileProvider","DocumentsApp","DocumentManagerService","FileProviderUI"} OR subsystem BEGINSWITH "com.apple.FileProvider" OR subsystem BEGINSWITH "com.apple.DocumentManager"'
+    predicate = 'process IN {"Runner","PickerControl","fileproviderd","FileProvider","DocumentsApp","DocumentManagerService","FileProviderUI"} OR subsystem BEGINSWITH "com.apple.FileProvider" OR subsystem BEGINSWITH "com.apple.DocumentManager"'
     raw = subprocess.run(
         [
             "xcrun",

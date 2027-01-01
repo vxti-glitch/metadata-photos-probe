@@ -41,6 +41,15 @@ def matrix(mode):
             )
         suite.extend(matrix("Visual" if mode == "All" else "Layout")["include"])
         return {"include": suite}
+    if mode == "Compare":
+        return {
+            "include": [
+                dict(host="macos-15", lane="pro", mode="Visual", timeout=34),
+                dict(
+                    host="macos-15", lane="simulator", mode="PickerControl", timeout=42
+                ),
+            ]
+        }
     if mode == "Startup":
         return {
             "include": [

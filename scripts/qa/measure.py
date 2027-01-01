@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sqlite3
 from pathlib import Path
 
 private = Path(os.environ["QA_PRIVATE"])
@@ -67,6 +68,17 @@ if os.environ.get("QA_VIEW_CLOCK"):
     ):
         raise ValueError("Unexpected launch measurements")
     summary["launchViews"] = samples
+    library = Path(os.environ["QA_VIEW_CLOCK"]).parents[1]
+    db = library / "Application Support/MediaWorkspace2/workspace-v2.sqlite"
+    summary["rangesStored"] = False
+    if db.is_file():
+        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
+            row = conn.execute("SELECT body FROM settings WHERE id='editor'").fetchone()
+            if row:
+                summary["rangesStored"] = (
+                    json.loads(row[0]).get("preferences", {}).get("useLastRanges")
+                    is True
+                )
 if (private / "providers.json").is_file():
     summary["providers"] = json.loads((private / "providers.json").read_bytes())
 if (private / "process.json").is_file():

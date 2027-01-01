@@ -12,7 +12,7 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Admission|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Admission|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
@@ -114,6 +114,17 @@ if [[ "$QA_MODE" == Visual ]]; then
   if [[ "$container" == */CoreSimulator/Devices/*/data/Containers/Data/Application/* ]]; then
     export QA_VIEW_CLOCK="$container/Library/Caches/editor-launch-clock.json"
   fi
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
+if [[ "$QA_MODE" == PickerControl ]]; then
+  phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
+  phase comparator bash "$qa_path/picker-control.sh" "$device"
+  ui_run inplace PickerTests testOpenInPlace
+  ui_run duplicate PickerTests testOpenCopy
+  ui_run direct PickerTests testOpenSingle
+  ui_run external PickerTests testOpenExternal
+  phase providers python3 "$qa_path/provider_log.py" "$device" || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

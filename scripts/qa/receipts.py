@@ -15,6 +15,7 @@ UI = {
     "Keychain": "startup admission renewal",
     "Visual": "layout",
     "Documents": "documents",
+    "PickerControl": "inplace duplicate direct external",
     "Driven": "checkpoint restart",
     "Workflows": "workflows",
     "Performance": "profile",
@@ -271,6 +272,8 @@ def required(job):
             stages.update(["text-scale", "appearance"])
         if mode == "Keychain":
             counts["license"] = 24
+        if mode == "PickerControl":
+            stages.update(["seed", "comparator", "providers"])
         if mode == "Documents":
             stages.update("seed providers verify-documents".split())
         if mode == "Simulator":
@@ -389,6 +392,7 @@ def verify(directory, job, summary):
         "simulator identity",
     )
     if mode == "Visual":
+        expect(metrics.get("rangesStored") is True, "switch persisted after one tap")
         trace = metrics.get("launchViews", [])
         expect(
             trace

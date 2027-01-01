@@ -203,6 +203,83 @@ final class PickerTests: JourneyBase {
         XCTFail("No seeded sample in Files")
     }
 
+    // A separate UIKit executable runs on this same simulator. This tests the
+    // public Files picker with no editor, Flutter, licensing or metadata code.
+    private func compareProvider(_ flags: [String]) {
+        continueAfterFailure = false
+        let control = XCUIApplication(bundleIdentifier: "io.local.fixture.PickerControl")
+        control.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + flags
+        control.launch()
+        defer { control.terminate() }
+        func match(_ label: String, _ exact: Bool = false) -> XCUIElement {
+            control.descendants(matching: .any).matching(NSPredicate(
+                format: exact ? "label ==[c] %@" : "label CONTAINS[c] %@", label
+            )).firstMatch
+        }
+        let external = flags.contains("--external")
+        let entry = match(external ? "Canvas" : "TestCard")
+        let section = match(external ? "Metadata Editor" : "Picker Lab", true)
+        let local = match("On My iPhone")
+        let browse = match("Browse", true)
+        let ready = match("Opened control PNG")
+        let back = control.navigationBars.buttons.firstMatch
+        guard browse.waitForExistence(timeout: 45) || entry.exists else {
+            moment("no-browser")
+            return XCTFail("Control picker did not open")
+        }
+        moment("initial")
+        var root = false
+        var inFolder = false
+        for step in 0..<9 {
+            if entry.waitForExistence(timeout: 2), entry.isHittable { break }
+            if !inFolder && section.exists && section.isHittable && section.frame.midY > 100 {
+                section.tap()
+                inFolder = true
+            } else if !root && !inFolder && local.exists && local.isHittable {
+                local.tap()
+                root = true
+            } else if !root && !inFolder && step < 2 && browse.isHittable {
+                browse.tap()
+            } else if !inFolder && back.exists && back.isHittable && back.frame.midX < 82 {
+                back.tap()
+            }
+        }
+        guard entry.exists && entry.isHittable else {
+            moment("no-sample")
+            return XCTFail("Could not select comparator fixture")
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        moment("contents")
+        entry.tap()
+        print("QA_TAP control-fixture")
+        if !flags.contains("--single") && !ready.waitForExistence(timeout: 1) {
+            let open = control.buttons.matching(NSPredicate(format: "label IN[c] %@",
+                                               ["Open", "Done"] as NSArray)).firstMatch
+            guard open.waitForExistence(timeout: 14), open.isHittable && open.isEnabled else {
+                moment("unavailable")
+                return XCTFail("Control selection disabled")
+            }
+            moment("selected")
+            open.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            print("QA_TAP control-open")
+        }
+        let received = ready.waitForExistence(timeout: 19)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        moment("outcome")
+        if !received {
+            if entry.exists { print("QA_LIMIT system-picker-retained") }
+            if match("Unreadable selection").exists { print("QA_LIMIT unreadable-provider") }
+            if match("System cancellation").exists { print("QA_LIMIT provider-cancel") }
+            return XCTFail("UIKit control did not read the selection")
+        }
+        print("QA_CHECK opened-control")
+    }
+
+    func testOpenInPlace() { compareProvider([]) }
+    func testOpenCopy() { compareProvider(["--copy"]) }
+    func testOpenSingle() { compareProvider(["--single"]) }
+    func testOpenExternal() { compareProvider(["--external"]) }
+
     func testDocumentEditHandoffs() {
         activate()
         defer { app.terminate() }
