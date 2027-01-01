@@ -196,6 +196,83 @@ def swift(output):
     return probe_rows(lines, expected)
 
 
+def ios_rows(archive_dump, report):
+    data = file_index(archive_dump, report)
+    distinct = {}
+    different = {}
+    for name, (hits, total) in report.items():
+        values = data.get(name, {})
+        taken, measured = sum(values.values()), len(values)
+        distinct[name] = taken, measured
+        if (taken, measured) != (hits, total):
+            different[Path(name).name] = [taken, measured, hits, total]
+    if different:
+        for label, counts in different.items():
+            print(
+                "QA_CHECK profile-"
+                + label.split(".")[0]
+                + "-"
+                + "-".join(map(str, counts))
+            )
+    return data, distinct, different
+
+
+def check_archive(raw, data, files):
+    # xccov's report can count a source line once per function. The archive
+    # contains one row per source line. Reconcile the two archive encodings.
+    if not isinstance(raw, dict):
+        raise ValueError("Archive is not indexed by file")
+    for key in files:
+        values = raw.get(key)
+        if not isinstance(values, list) or not values:
+            print("QA_MISS archive-shape")
+            raise ValueError("Missing archive records")
+        fields = set(values[0])
+        keys = (
+            "line",
+            "lineNumber",
+            "isExecutable",
+            "executionCount",
+            "count",
+            "isCovered",
+            "hasCode",
+            "number",
+            "executable",
+        )
+        if key == next(iter(files)):
+            print("QA_CHECK archive-" + "-".join(k for k in keys if k in fields))
+        check = {}
+        for v in values:
+            n = v.get("line", v.get("lineNumber"))
+            if type(n) is not int or n <= 0:
+                raise ValueError("Missing archive line")
+            if not v["isExecutable"]:
+                continue
+            count = v["executionCount"]
+            if type(count) is not int or count < 0 or n in check:
+                raise ValueError("Invalid archive count")
+            check[n] = count > 0
+        if data.get(key) != check:
+            raise ValueError("Distinct line records disagree")
+
+
+def runner_lines(bundle, files):
+    data, counts, different = ios_rows(
+        tool("xccov", "view", "--archive", bundle), files
+    )
+    if different:
+        check_archive(
+            json.loads(tool("xccov", "view", "--archive", "--json", bundle)),
+            data,
+            files,
+        )
+    if any(total and not counts[name][1] for name, (_, total) in files.items()):
+        raise ValueError("Missing Runner line records")
+    row = gather(counts, data, IOS, True)
+    row["reportDifferences"] = different
+    return row
+
+
 def archive(bundle):
     report = json.loads(tool("xccov", "view", "--report", "--json", bundle))
     files = {}
@@ -207,14 +284,7 @@ def archive(bundle):
                     raise ValueError("Conflicting Runner target lines")
     if not files:
         return None
-    data = file_index(tool("xccov", "view", "--archive", bundle), files)
-    for name, expected in files.items():
-        entries = data.get(name, {})
-        if (sum(entries.values()), len(entries)) != expected:
-            data[name] = numbers(
-                tool("xccov", "view", "--archive", "--file", name, bundle)
-            )
-    return gather(files, data, IOS, True)
+    return runner_lines(bundle, files)
 
 
 def simulator(folder):
@@ -233,5 +303,8 @@ def simulator(folder):
     merged = merge(rows.values())
     merged["sources"] = {name: [d["covered"], d["lines"]] for name, d in rows.items()}
     merged["omittedSimulatorOnly"] = next(iter(rows.values()))["omittedSimulatorOnly"]
+    merged["reportDifferences"] = {
+        k: v["reportDifferences"] for k, v in rows.items() if v["reportDifferences"]
+    }
     merged["absentStages"] = missing
     return merged

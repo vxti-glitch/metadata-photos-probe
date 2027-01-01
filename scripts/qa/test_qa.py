@@ -54,6 +54,25 @@ class LineReports(unittest.TestCase):
             {"a.swift": {2: False, 3: True, 4: False}},
         )
 
+    def test_ios_distinct_archive_rows_reconcile_when_report_repeats_function(self):
+        files = {"/a.swift": (2, 3)}
+        data, measured, differences = line_coverage.ios_rows(
+            "/a.swift:\n  1: *\n  2: 1\n  3: 0\n", files
+        )
+        self.assertEqual(measured["/a.swift"], (1, 2))
+        self.assertEqual(differences, {"a.swift": [1, 2, 2, 3]})
+        archive = {
+            "/a.swift": [
+                {"line": 1, "isExecutable": False},
+                {"line": 2, "isExecutable": True, "executionCount": 1},
+                {"line": 3, "isExecutable": True, "executionCount": 0},
+            ]
+        }
+        line_coverage.check_archive(archive, data, files)
+        archive["/a.swift"][2]["executionCount"] = 1
+        with self.assertRaises(ValueError):
+            line_coverage.check_archive(archive, data, files)
+
     def test_llvm_function_total_is_not_a_distinct_line_count(self):
         with TemporaryDirectory() as td:
             file = Path(td) / "Example.swift"
