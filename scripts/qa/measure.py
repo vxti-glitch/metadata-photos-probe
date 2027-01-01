@@ -110,6 +110,7 @@ if os.environ["QA_MODE"] in {"Driven", "Workflows", "Performance"}:
     (private / "ios-coverage.json").write_text(json.dumps(ios))
 elif os.environ["QA_MODE"] in {
     "Simulator",
+    "Workspace",
     "Places",
     "Presentation",
     "Documents",
@@ -128,6 +129,7 @@ if (
     os.environ["QA_MODE"]
     not in (
         "Admission",
+        "Workspace",
         "Documents",
         "PickerControl",
         "Driven",

@@ -12,10 +12,12 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Admission|Presentation|Places|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Workspace|Admission|Presentation|Places|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
-if [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
+if [[ "$QA_MODE" == Workspace ]]; then
+  : # XCTest only. No recording or external media reader.
+elif [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
   phase independent-tools brew install --quiet ffmpeg
   phase python-tools python3 -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r scripts/qa/readers.txt
@@ -130,6 +132,12 @@ if [[ "$driven" == 1 ]]; then
   if [[ "$qa_failed" == 0 || ( "$QA_MODE" == Performance && -e "$QA_PRIVATE/process.json" ) ]]; then
     phase independent python3 "$qa_path/driven.py" "$device" "$qa_app" "$verify" || qa_failed=1
   fi
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
+if [[ "$QA_MODE" == Workspace ]]; then
+  phase workspace "${target[@]}" -only-testing:RunnerTests/WorkspaceTests -resultBundlePath "$QA_PRIVATE/workspace.xcresult" test-without-building || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 38 testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

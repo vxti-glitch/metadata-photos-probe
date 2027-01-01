@@ -13,6 +13,32 @@ import 'fake_media_bridge.dart';
 import 'form_test_helpers.dart';
 
 void main() {
+  test('a compact 500-item file under the portable limit is valid', () {
+    List<SavedPreset> collection(int bytes) {
+      final text = 'A' * bytes;
+      return List.generate(
+        500,
+        (i) => SavedPreset(
+          '43296DBC-6FB1-4EF4-820F-${(i + 1).toString().padLeft(12, '0')}',
+          'Studio ${i + 1}',
+          MetadataPatch(values: {'artist': text, 'copyright': text}),
+        ),
+      );
+    }
+
+    final document = PresetBundle.write(collection(935));
+    expect(
+      utf8.encode(jsonEncode(document)).length,
+      lessThan(PresetBundle.maxBytes),
+    );
+    expect(
+      utf8.encode(const JsonEncoder.withIndent('  ').convert(document)).length,
+      greaterThan(PresetBundle.maxBytes),
+    );
+    expect(PresetBundle.read(document), hasLength(500));
+    expect(() => PresetBundle.write(collection(1024)), throwsFormatException);
+  });
+
   final a = SavedPreset(
     sourceId,
     'Studio',

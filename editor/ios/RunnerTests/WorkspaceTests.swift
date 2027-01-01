@@ -431,6 +431,68 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertLessThan(many.rows[0]["value"]?.utf8.count ?? 9999, 1100)
     }
 
+    func testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow() async throws {
+        func presets(length: Int) -> [String: Any] {
+            let detail = String(repeating: "A", count: length)
+            let rows: [[String: Any]] = (1...500).map { index in
+                let patch: [String: Any] = [
+                    "values": ["artist": detail, "copyright": detail],
+                    "removals": [String]()
+                ]
+                return ["id": UUID().uuidString, "name": "Studio \(index)", "schemaVersion": 1, "patch": patch]
+            }
+            return ["document": "presets", "version": 1, "items": rows]
+        }
+        let group = WorkspaceDocument.presets
+        let portable = presets(length: 935)
+        let compact = try JSONSerialization.data(withJSONObject: portable)
+        XCTAssertLessThan(compact.count, WorkspaceDocument.maximum)
+        let spaced = try JSONSerialization.data(withJSONObject: portable, options: [.prettyPrinted])
+        XCTAssertGreaterThan(spaced.count, WorkspaceDocument.maximum)
+        let heavy = presets(length: 1024)
+        XCTAssertThrowsError(try group.encoded(heavy))
+        let output = try group.stage(portable)
+        defer { group.release(output) }
+        XCTAssertLessThanOrEqual(try Data(contentsOf: output).count, WorkspaceDocument.maximum)
+        let reopened = try await group.read(output)
+        XCTAssertEqual(NSDictionary(dictionary: reopened), NSDictionary(dictionary: portable))
+    }
+
+    func testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent() async throws {
+        let exchange = WorkspaceDocument.presets
+        let patch: [String: Any] = ["values": ["artist": "City"], "removals": [String]()]
+        var item: [String: Any] = ["name": "Tint", "id": UUID().uuidString, "patch": patch, "schemaVersion": 1]
+        let file = folder.appendingPathComponent("import.json")
+        func write(_ payload: [String: Any]) throws {
+            try JSONSerialization.data(withJSONObject: payload).write(to: file, options: .atomic)
+        }
+        try write(item)
+        let legacy = try await exchange.read(file)
+        XCTAssertEqual((legacy["items"] as? [[String: Any]])?.first?["name"] as? String, "Tint")
+        let cancelled = Task { () throws -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await exchange.read(file)
+            return true
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("A canceled request returned a configuration")
+        } catch is CancellationError { }
+        for invalid: Any in [true, 2, "1", NSNull()] as [Any] {
+            item["schemaVersion"] = invalid
+            try write(item)
+            do {
+                _ = try await exchange.read(file)
+                XCTFail("Legacy format accepted invalid version")
+            } catch NativeMediaError.unsupported { }
+            try write(["version": invalid, "document": "presets", "items": [item]])
+            do {
+                _ = try await exchange.read(file)
+                XCTFail("Unexpected envelope version reached the bridge")
+            } catch NativeMediaError.unsupported { }
+        }
+    }
+
     func testReviewedDocumentRoundTripHasFixedNameAndBounds() async throws {
         let exchange = WorkspaceDocument.cameras
         let payload: [String: Any] = ["document": "cameras", "version": 1, "profiles": [["model": "One"]]]

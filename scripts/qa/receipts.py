@@ -302,6 +302,8 @@ def required(job):
                 + " boot analyze compile wire format install springboard signature device-summary"
             ).split()
         )
+        if mode == "Workspace":
+            return stages | {"workspace"}, {"workspace": 38}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -494,6 +496,26 @@ def verify(directory, job, summary):
                 and media["removals"] >= 12,
                 "real media",
             )
+    if mode == "Workspace":
+        metrics = read("metrics")
+        expect(
+            metrics["codeSign"]["identity"]
+            and metrics["model"].startswith("iPhone ")
+            and metrics["runtime"],
+            "simulator identity",
+        )
+        verify_lines(
+            read("coverage")["ios"]["Runner"], line_coverage.IOS, {"workspace"}
+        )
+        cases = {c["test"] for c in tests["workspace"]["tests"]}
+        expect(
+            {
+                "testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow",
+                "testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent",
+            }
+            <= cases,
+            "missing workspace limits",
+        )
     if mode not in UI:
         return
     if mode in {

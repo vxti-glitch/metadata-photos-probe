@@ -168,6 +168,7 @@ def matrix(mode):
         "Admission": ["simulator"],
         "Performance": ["profile"],
         "Documents": ["simulator"],
+        "Workspace": ["simulator"],
         "Pickers": ["simulator"],
         "Journeys": ["simulator"],
         "Driven": ["simulator"],
