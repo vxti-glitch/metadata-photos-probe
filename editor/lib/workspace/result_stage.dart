@@ -113,6 +113,30 @@ extension _ResultStage on _MetadataFormState {
       for (final item in controller.queue) item.sessionId: item,
     };
     final withOutput = _newBatchOutputs();
+    final readyIds = withOutput.map((s) => s.id).toSet();
+    final jobs = queueById.values.where(
+      (q) => _attemptedBatchIds.contains(q.sessionId),
+    );
+    final active = jobs.where((q) => q.stage == WorkStage.running).length;
+    final waiting = jobs.where((q) => q.canResume).length;
+    final skipped = jobs.where((q) => q.stage == WorkStage.skipped).length;
+    final attention =
+        _attemptedBatchIds.length -
+        readyIds.length -
+        active -
+        waiting -
+        skipped;
+    final summary = [
+      if (withOutput.length == 1)
+        _viewingExistingCopy ? '1 saved copy available' : '1 new copy created'
+      else
+        '${withOutput.length} ${_viewingExistingCopy ? 'saved copies available' : 'new copies created'}',
+      if (active > 0) '$active processing',
+      if (waiting > 0) '$waiting waiting',
+      if (skipped > 0) '$skipped skipped',
+      if (attention > 0)
+        attention == 1 ? '1 needs attention' : '$attention need attention',
+    ].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -125,10 +149,7 @@ extension _ResultStage on _MetadataFormState {
               : {},
         ),
         const SizedBox(height: 4),
-        Text(
-          '${withOutput.length} ${_viewingExistingCopy ? 'saved copies available' : 'new copies created'} · ${_attemptedBatchIds.length - withOutput.length} attempted files need attention',
-          style: TextStyle(color: AppTheme.of(context).muted),
-        ),
+        Text(summary, style: TextStyle(color: AppTheme.of(context).muted)),
         if (withOutput.any(
           (session) =>
               session.processing!.integrity.hasAdditionalDetailsWarning,
@@ -151,81 +172,16 @@ extension _ResultStage on _MetadataFormState {
           ),
         ],
         const SizedBox(height: 12),
-        for (final session in sessions)
-          Card(
-            color: AppTheme.of(context).surface,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Column(
-                children: [
-                  ListTile(
-                    title: Text(session.displayName),
-                    subtitle: Text(
-                      !_attemptedBatchIds.contains(session.id)
-                          ? 'Unchanged — no copy created'
-                          : queueById[session.id]?.status == 'completed' &&
-                                session.processing != null &&
-                                session.processing!.id !=
-                                    _processingIdsBefore[session.id]
-                          ? '${session.processing!.outputDisplayName ?? 'Processed copy'}\n${_viewingExistingCopy ? 'Saved copy' : 'Copy created'} · ${_integrityStatusLabel(session.processing!.integrity)}'
-                          : queueById[session.id]?.message ??
-                                'No new copy created',
-                    ),
-                    trailing: Icon(
-                      !_attemptedBatchIds.contains(session.id)
-                          ? Icons.remove_circle_outline
-                          : queueById[session.id]?.status == 'completed' &&
-                                session.processing != null &&
-                                session.processing!.id !=
-                                    _processingIdsBefore[session.id]
-                          ? (session
-                                    .processing!
-                                    .integrity
-                                    .hasAdditionalDetailsWarning
-                                ? Icons.info_outline
-                                : Icons.check_circle_outline)
-                          : Icons.error_outline,
-                      color: !_attemptedBatchIds.contains(session.id)
-                          ? AppTheme.of(context).muted
-                          : queueById[session.id]?.status == 'completed' &&
-                                session.processing != null &&
-                                session.processing!.id !=
-                                    _processingIdsBefore[session.id]
-                          ? (session
-                                    .processing!
-                                    .integrity
-                                    .hasAdditionalDetailsWarning
-                                ? AppTheme.of(context).warning
-                                : AppTheme.of(context).accent)
-                          : AppTheme.of(context).warning,
-                    ),
-                  ),
-                  if (_attemptedBatchIds.contains(session.id) &&
-                      session.processing != null &&
-                      session.processing!.id !=
-                          _processingIdsBefore[session.id]) ...[
-                    _integritySummary(
-                      session.processing!.integrity,
-                      session.processing!.id,
-                    ),
-                    _openComparison(session, session.processing!),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        if (controller.queue.any(
-          (item) =>
-              _attemptedBatchIds.contains(item.sessionId) && !item.finished,
-        )) ...[
+        if (jobs.any((q) => !q.finished)) ...[
           FilledButton.tonalIcon(
             key: const Key('openRecovery'),
-            onPressed: () => BatchScreen.open(context, controller),
+            onPressed: controller.busy
+                ? null
+                : () => BatchScreen.open(context, controller),
             icon: const Icon(CupertinoIcons.list_bullet),
             label: const Text('Review individual files'),
           ),
-          if (controller.queueFailedCount > 0 ||
-              controller.queueWaitingCount > 0)
+          if (jobs.any((q) => q.canRetry) || waiting > 0)
             OutlinedButton.icon(
               key: const Key('retryUnfinishedBatch'),
               onPressed: controller.busy || !controller.ready
@@ -235,20 +191,27 @@ extension _ResultStage on _MetadataFormState {
                         _acknowledgeBatchExport = false;
                         _acknowledgedBatchOutputs = null;
                       });
-                      if (controller.queueWaitingCount > 0) {
+                      if (waiting > 0) {
                         controller.resumeWaiting();
                       } else {
                         controller.retryFailures();
                       }
                     },
-              icon: const Icon(Icons.refresh),
+              icon: Icon(
+                waiting > 0 ? Icons.play_arrow_rounded : Icons.refresh,
+              ),
               label: Text(
-                controller.queueWaitingCount > 0
-                    ? 'Resume waiting files'
-                    : 'Retry failed files',
+                waiting > 0 ? 'Resume waiting files' : 'Retry failed files',
               ),
             ),
         ],
+        for (final session in sessions)
+          _batchResultRow(
+            context,
+            session,
+            queueById[session.id],
+            readyIds.contains(session.id),
+          ),
         if (withOutput.any(
           (session) => session.processing!.integrity.needsAcknowledgment,
         ))
@@ -269,6 +232,66 @@ extension _ResultStage on _MetadataFormState {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _batchResultRow(
+    BuildContext context,
+    MediaSession session,
+    QueueItem? row,
+    bool ready,
+  ) {
+    final theme = AppTheme.of(context);
+    final output = ready ? session.processing : null;
+    final (status, icon, tint) = switch (row?.stage) {
+      _ when !_attemptedBatchIds.contains(session.id) => (
+        'Unchanged — no copy created',
+        Icons.remove_circle_outline,
+        theme.muted,
+      ),
+      WorkStage.skipped => ('Skipped', Icons.skip_next_rounded, theme.muted),
+      WorkStage.pending || WorkStage.interrupted => (
+        widget.controller.busy &&
+                widget.controller.operation == EditorOperation.processing
+            ? 'Waiting'
+            : 'Waiting to resume',
+        Icons.schedule,
+        theme.muted,
+      ),
+      WorkStage.running => ('Processing…', Icons.hourglass_empty, theme.accent),
+      WorkStage.completed when output != null => (
+        '${output.outputDisplayName ?? 'Processed copy'}\n${_viewingExistingCopy ? 'Saved copy' : 'Copy created'} · ${_integrityStatusLabel(output.integrity)}',
+        output.integrity.hasAdditionalDetailsWarning
+            ? Icons.info_outline
+            : Icons.check_circle_outline,
+        output.integrity.hasAdditionalDetailsWarning
+            ? theme.warning
+            : theme.accent,
+      ),
+      _ => (
+        row?.message ?? 'No new copy created',
+        Icons.error_outline,
+        theme.warning,
+      ),
+    };
+    return Card(
+      color: theme.surface,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          children: [
+            ListTile(
+              title: Text(session.displayName),
+              subtitle: Text(status),
+              trailing: Icon(icon, color: tint),
+            ),
+            if (output != null) ...[
+              _integritySummary(output.integrity, output.id),
+              _openComparison(session, output),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

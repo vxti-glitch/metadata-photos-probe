@@ -68,6 +68,25 @@ void main() {
       },
     );
   }
+  for (final earlyMemory in [true, false]) {
+    test(
+      'Background description survives concurrent resource pressure, memory first $earlyMemory',
+      () async {
+        final b = lab.DurableLab(3)..metadataLease = Completer<void>();
+        final c = await lab.open(b);
+        final work = c.processBatch(lab.plan(b));
+        await Future<void>.delayed(Duration.zero);
+        c.pauseForResources(memoryPressure: earlyMemory);
+        c.pauseForResources(memoryPressure: !earlyMemory);
+        b.metadataLease!.complete();
+        await work;
+        expect(c.notice, contains('background'));
+        expect(c.queueCompletedCount, 1);
+        expect(c.queueWaitingCount, 2);
+        expect(c.queueFailedCount, 0);
+      },
+    );
+  }
   test('A single operation still completes during a resource signal', () async {
     final b = lab.DurableLab(1)..metadataLease = Completer<void>();
     final c = await lab.open(b);

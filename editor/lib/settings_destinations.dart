@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsRole;
+
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
@@ -39,25 +41,31 @@ class SettingsDestination extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 720),
           child: AnimatedBuilder(
             animation: controller,
-            builder: (context, _) => ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-              children: [
-                if (controller.statePersistenceError != null)
-                  SettingsMessage(
-                    message: 'This preference could not be saved. Try again before closing the app.',
-                    isError: true,
-                    key: const Key('settingsPersistenceWarning'),
-                  ),
-                if (controller.error != null)
-                  SettingsMessage(message: controller.error!, isError: true),
-                if (controller.operation == EditorOperation.importing)
-                  TransferProgress(controller: controller)
-                else if (controller.busy)
-                  SettingsMessage(message: controller.progressLabel)
-                else if (controller.notice != null)
-                  SettingsMessage(message: controller.notice!),
-                ...builder(context),
-              ],
+            builder: (context, _) => Semantics(
+              container: true,
+              explicitChildNodes: true,
+              role: SemanticsRole.region,
+              label: '$title options',
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                children: [
+                  if (controller.statePersistenceError != null)
+                    SettingsMessage(
+                      message: 'This preference could not be saved. Try again before closing the app.',
+                      isError: true,
+                      key: const Key('settingsPersistenceWarning'),
+                    ),
+                  if (controller.error != null)
+                    SettingsMessage(message: controller.error!, isError: true),
+                  if (controller.operation == EditorOperation.importing)
+                    TransferProgress(controller: controller)
+                  else if (controller.busy)
+                    SettingsMessage(message: controller.progressLabel)
+                  else if (controller.notice != null)
+                    SettingsMessage(message: controller.notice!),
+                  ...builder(context),
+                ],
+              ),
             ),
           ),
         ),

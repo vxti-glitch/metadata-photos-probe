@@ -689,6 +689,7 @@ class _Drive {
       check(
         c.queueCompletedCount == 4 &&
             c.queueWaitingCount == 46 &&
+            c.notice?.contains('background') == true &&
             !c.pauseRequested &&
             c.queueFailedCount == 0,
         'paused-background',

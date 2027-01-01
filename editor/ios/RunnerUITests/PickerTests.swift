@@ -142,27 +142,31 @@ final class PickerTests: JourneyBase {
                 entry.tap()
                 print("QA_TAP fixture")
                 if entry.waitForNonExistence(timeout: 1) { return }
-                _ = native(["Open", "Done"], "open", wait: 8, strict: false)
-                if !entry.waitForNonExistence(timeout: 5) {
-                    moment("browser-after-open")
-                    let choice = app.buttons.matching(NSPredicate(format: "label IN[c] %@",
-                                                       ["Open", "Done"] as NSArray))
-                        .allElementsBoundByIndex.first { button in
-                            button.isEnabled && button.isHittable && button.frame.midX > app.frame.midX
-                        }
-                    guard let choice else {
-                        return XCTFail("Files did not confirm a seeded item")
+                let choices = app.buttons.matching(NSPredicate(format: "label IN[c] %@",
+                                                                 ["Open", "Done"] as NSArray))
+                let deadline = ProcessInfo.processInfo.systemUptime + 16
+                repeat {
+                    for button in choices.allElementsBoundByIndex where button.isEnabled && button.isHittable {
+                        let point = button.frame.centerPoint
+                        guard point.x > app.frame.midX, app.frame.contains(point) else { continue }
+                        RunLoop.current.run(until: Date().addingTimeInterval(1.3))
+                        moment("selected-document")
+                        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.06)
+                        print("QA_TAP open")
+                        // The editor also includes the source name. The
+                        // document browser, not that label, has to disappear.
+                        if browse.waitForNonExistence(timeout: 15) || item("Review changes").exists { return }
+                        moment("browser-after-open")
+                        print("QA_LIMIT browser-open-repeated")
+                        if button.exists && button.isHittable && button.isEnabled { button.tap() }
+                        if browse.waitForNonExistence(timeout: 16) || item("Review changes").exists { return }
+                        moment("failed-confirmation")
+                        return XCTFail("System Files selection did not open")
                     }
-                    let point = choice.frame.centerPoint
-                    guard app.frame.contains(point) else {
-                        return XCTFail("Files action outside window")
-                    }
-                    app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-                        .withOffset(CGVector(dx: point.x, dy: point.y)).tap()
-                    print("QA_LIMIT open-repeated")
-                    XCTAssertTrue(entry.waitForNonExistence(timeout: 12))
-                }
-                return
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+                } while ProcessInfo.processInfo.systemUptime < deadline
+                moment("missing-open")
+                return XCTFail("Files did not allow selection")
             }
             if i == 0 { moment("picker-open") }
             if !openedFolder && section.exists && section.isHittable && section.frame.midY > 100 {

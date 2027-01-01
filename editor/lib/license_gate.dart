@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'dart:ui' show SemanticsRole;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -391,223 +393,239 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     final info = accessHelp(_access?.reason);
     final enter = _newKey || _access?.hasStoredKey != true;
     final issue = info.code.isNotEmpty;
+    final compact =
+        MediaQuery.sizeOf(context).height <= 720 &&
+        MediaQuery.textScalerOf(context).scale(16) >= 19;
     return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Center(
-                child: issue
-                    ? Icon(info.icon, size: 40, color: c.accent)
-                    : const MetadataMark(size: 68),
-              ),
-              const SizedBox(height: 20),
-              Semantics(
-                header: true,
-                liveRegion: true,
-                child: Text(
-                  info.title,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 26,
-                    letterSpacing: -.65,
-                    color: c.text,
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        role: SemanticsRole.region,
+        label: 'License options',
+        child: SingleChildScrollView(
+          padding: EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: compact ? 12 : 26,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: issue
+                      ? Icon(info.icon, size: 40, color: c.accent)
+                      : MetadataMark(size: compact ? 48 : 68),
+                ),
+                SizedBox(height: compact ? 10 : 20),
+                Semantics(
+                  header: true,
+                  liveRegion: true,
+                  child: Text(
+                    info.title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 26,
+                      letterSpacing: -.65,
+                      color: c.text,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                info.detail,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 15, height: 1.42, color: c.muted),
-              ),
-              if (enter) ...[
-                const SizedBox(height: 22),
-                Semantics(
-                  identifier: 'activation.key',
-                  child: TextField(
-                    controller: _key,
-                    obscureText: !_reveal,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    enableIMEPersonalizedLearning: false,
-                    autofillHints: null,
-                    smartDashesType: SmartDashesType.disabled,
-                    smartQuotesType: SmartQuotesType.disabled,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _submit(),
-                    decoration: InputDecoration(
-                      labelText: 'License key',
-                      suffixIcon: IconButton(
-                        tooltip: _reveal
-                            ? 'Hide license key'
-                            : 'Show license key',
-                        onPressed: () => setState(() => _reveal = !_reveal),
-                        icon: Icon(
-                          _reveal
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
+                const SizedBox(height: 8),
+                Text(
+                  info.detail,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15, height: 1.42, color: c.muted),
+                ),
+                if (enter) ...[
+                  SizedBox(height: compact ? 12 : 22),
+                  Semantics(
+                    identifier: 'activation.key',
+                    child: TextField(
+                      controller: _key,
+                      obscureText: !_reveal,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enableIMEPersonalizedLearning: false,
+                      autofillHints: null,
+                      smartDashesType: SmartDashesType.disabled,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _submit(),
+                      decoration: InputDecoration(
+                        labelText: 'License key',
+                        suffixIcon: IconButton(
+                          tooltip: _reveal
+                              ? 'Hide license key'
+                              : 'Show license key',
+                          onPressed: () => setState(() => _reveal = !_reveal),
+                          icon: Icon(
+                            _reveal
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
-              const SizedBox(height: 18),
-              InsetGroup(
-                children: [
-                  ActionRow(
-                    icon: Icons.mail_outline_rounded,
-                    title: 'Contact support',
-                    onTap: _contact,
-                  ),
-                  if (issue)
+                ],
+                const SizedBox(height: 18),
+                InsetGroup(
+                  children: [
                     ActionRow(
-                      icon: Icons.info_outline,
-                      title: _details ? 'Hide details' : 'Show details',
-                      onTap: () => setState(() => _details = !_details),
+                      icon: Icons.mail_outline_rounded,
+                      title: 'Contact support',
+                      onTap: _contact,
+                    ),
+                    if (issue)
+                      ActionRow(
+                        icon: Icons.info_outline,
+                        title: _details ? 'Hide details' : 'Show details',
+                        onTap: () => setState(() => _details = !_details),
+                        trailing: Icon(
+                          _details
+                              ? Icons.keyboard_arrow_up
+                              : Icons.keyboard_arrow_down,
+                          color: c.muted,
+                        ),
+                      ),
+                    if (_details && issue)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: SelectableText(
+                          '${info.code}  ·  ${info.title}\nYour license key and files stay out of support messages.',
+                          style: TextStyle(
+                            height: 1.45,
+                            color: c.muted,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    if (issue && _details)
+                      ActionRow(
+                        icon: Icons.copy,
+                        title: _copied ? 'Error copied' : 'Copy error',
+                        onTap: () async {
+                          try {
+                            await Clipboard.setData(
+                              ClipboardData(
+                                text: '${info.code} · ${info.title}',
+                              ),
+                            );
+                            if (mounted) {
+                              setState(() {
+                                _copied = true;
+                                _copyFailed = false;
+                              });
+                            }
+                          } catch (_) {
+                            if (mounted) setState(() => _copyFailed = true);
+                          }
+                        },
+                      ),
+                    if (_access?.hasStoredKey == true)
+                      ActionRow(
+                        icon: Icons.key_outlined,
+                        title: 'Use a different key',
+                        onTap: () {
+                          _key.clear();
+                          setState(() => _newKey = true);
+                        },
+                      ),
+                    ActionRow(
+                      icon: Icons.help_outline_rounded,
+                      title: 'Installation help',
+                      onTap: () => setState(() => _help = !_help),
                       trailing: Icon(
-                        _details
+                        _help
                             ? Icons.keyboard_arrow_up
                             : Icons.keyboard_arrow_down,
                         color: c.muted,
                       ),
                     ),
-                  if (_details && issue)
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: SelectableText(
-                        '${info.code}  ·  ${info.title}\nYour license key and files stay out of support messages.',
-                        style: TextStyle(
-                          height: 1.45,
-                          color: c.muted,
-                          fontSize: 14,
+                    if (_help || info.code == 'APP-02')
+                      ActionRow(
+                        icon: Icons.open_in_new,
+                        title: 'Open Zlarp updates',
+                        onTap: () async {
+                          bool opened = false;
+                          try {
+                            opened = await _support.openUpdate();
+                          } catch (_) {}
+                          if (mounted) setState(() => _updateFailed = !opened);
+                        },
+                      ),
+                    if (_help)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text(
+                          'Open your purchase on Zlarp to find your key. Restore with the same key after an update. If iOS prevents the app from opening, check your signing tool and installation status first. Keep your existing app and data until you have a backup.',
+                          style: TextStyle(fontSize: 14, height: 1.45),
                         ),
                       ),
-                    ),
-                  if (issue && _details)
-                    ActionRow(
-                      icon: Icons.copy,
-                      title: _copied ? 'Error copied' : 'Copy error',
-                      onTap: () async {
-                        try {
-                          await Clipboard.setData(
-                            ClipboardData(text: '${info.code} · ${info.title}'),
-                          );
-                          if (mounted) {
-                            setState(() {
-                              _copied = true;
-                              _copyFailed = false;
-                            });
-                          }
-                        } catch (_) {
-                          if (mounted) setState(() => _copyFailed = true);
-                        }
-                      },
-                    ),
-                  if (_access?.hasStoredKey == true)
-                    ActionRow(
-                      icon: Icons.key_outlined,
-                      title: 'Use a different key',
-                      onTap: () {
-                        _key.clear();
-                        setState(() => _newKey = true);
-                      },
-                    ),
-                  ActionRow(
-                    icon: Icons.help_outline_rounded,
-                    title: 'Installation help',
-                    onTap: () => setState(() => _help = !_help),
-                    trailing: Icon(
-                      _help
-                          ? Icons.keyboard_arrow_up
-                          : Icons.keyboard_arrow_down,
-                      color: c.muted,
+                  ],
+                ),
+                if (_diagnostics) ...[
+                  const SizedBox(height: 12),
+                  CheckPanel(
+                    service: _support,
+                    report: (checks) => DiagnosticReport(
+                      checks: checks,
+                      startup: null,
+                      activated: false,
+                      reason: _access?.reason,
+                      lastVerified: _access?.verifiedAt,
                     ),
                   ),
-                  if (_help || info.code == 'APP-02')
-                    ActionRow(
-                      icon: Icons.open_in_new,
-                      title: 'Open Zlarp updates',
-                      onTap: () async {
-                        bool opened = false;
-                        try {
-                          opened = await _support.openUpdate();
-                        } catch (_) {}
-                        if (mounted) setState(() => _updateFailed = !opened);
-                      },
-                    ),
-                  if (_help)
-                    const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text(
-                        'Open your purchase on Zlarp to find your key. Restore with the same key after an update. If iOS prevents the app from opening, check your signing tool and installation status first. Keep your existing app and data until you have a backup.',
-                        style: TextStyle(fontSize: 14, height: 1.45),
-                      ),
-                    ),
                 ],
-              ),
-              if (_diagnostics) ...[
-                const SizedBox(height: 12),
-                CheckPanel(
-                  service: _support,
-                  report: (checks) => DiagnosticReport(
-                    checks: checks,
-                    startup: null,
-                    activated: false,
-                    reason: _access?.reason,
-                    lastVerified: _access?.verifiedAt,
+                if (_updateFailed)
+                  const SelectableText(
+                    'Open https://zlarp.com/apps/metadata-editor/update in Safari.',
                   ),
+                if (_copyFailed) const Text('Select and copy the code above.'),
+                if (_mailFailed)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SelectableText(
+                      'Email vxti.dev@gmail.com with the subject Metadata Editor Support. Leave out keys and personal files.',
+                    ),
+                  ),
+                const SizedBox(height: 22),
+                MainAction(
+                  label: _remaining > 0
+                      ? 'Retry in ${_remaining}s'
+                      : enter
+                      ? 'Activate / retry'
+                      : 'Restore license',
+                  onPressed: _remaining > 0 ? null : _submit,
+                ),
+                if (enter && _access?.hasStoredKey == true)
+                  TextButton(
+                    onPressed: _remaining > 0
+                        ? null
+                        : () {
+                            _key.clear();
+                            setState(() => _newKey = false);
+                            _submit();
+                          },
+                    child: const Text('Restore saved license'),
+                  ),
+                TextButton.icon(
+                  key: const Key('activationChecks'),
+                  onPressed: () => setState(() => _diagnostics = !_diagnostics),
+                  icon: const Icon(Icons.monitor_heart_outlined),
+                  label: Text(
+                    _diagnostics ? 'Close diagnostics' : 'Diagnostics',
+                  ),
+                ),
+                const Footnote(
+                  'Verification sends your key and an installation ID to Zlarp. Your media stays on this device.',
+                  centered: true,
                 ),
               ],
-              if (_updateFailed)
-                const SelectableText(
-                  'Open https://zlarp.com/apps/metadata-editor/update in Safari.',
-                ),
-              if (_copyFailed) const Text('Select and copy the code above.'),
-              if (_mailFailed)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: SelectableText(
-                    'Email vxti.dev@gmail.com with the subject Metadata Editor Support. Leave out keys and personal files.',
-                  ),
-                ),
-              const SizedBox(height: 22),
-              MainAction(
-                label: _remaining > 0
-                    ? 'Retry in ${_remaining}s'
-                    : enter
-                    ? 'Activate / retry'
-                    : 'Restore license',
-                onPressed: _remaining > 0 ? null : _submit,
-              ),
-              if (enter && _access?.hasStoredKey == true)
-                TextButton(
-                  onPressed: _remaining > 0
-                      ? null
-                      : () {
-                          _key.clear();
-                          setState(() => _newKey = false);
-                          _submit();
-                        },
-                  child: const Text('Restore saved license'),
-                ),
-              TextButton.icon(
-                key: const Key('activationChecks'),
-                onPressed: () => setState(() => _diagnostics = !_diagnostics),
-                icon: const Icon(Icons.monitor_heart_outlined),
-                label: Text(_diagnostics ? 'Close diagnostics' : 'Diagnostics'),
-              ),
-              const Footnote(
-                'Verification sends your key and an installation ID to Zlarp. Your media stays on this device.',
-                centered: true,
-              ),
-            ],
+            ),
           ),
         ),
       ),

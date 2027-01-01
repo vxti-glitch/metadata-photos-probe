@@ -12,7 +12,7 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Admission|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Admission|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
@@ -108,6 +108,12 @@ if [[ "$QA_MODE" == Visual ]]; then
 fi
 if [[ "$QA_MODE" != Admission ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
+  ui_run documents PickerTests testDocumentEditHandoffs
+  phase verify-documents python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" documents || qa_failed=1
+  if [[ "$QA_MODE" == Documents ]]; then
+    phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+    exit "$qa_failed"
+  fi
   ui_run denied PickerTests testDenyThenOpenFiles
   phase reset xcrun simctl privacy "$device" reset photos "$qa_app"
   ui_run limited PickerTests testLimitedAccess
@@ -119,8 +125,6 @@ if [[ "$QA_MODE" != Pickers ]]; then
   ui_run admission JourneyTests testAdmissionAndAppearance
 fi
 if [[ "$QA_MODE" != Admission ]]; then
-  ui_run documents PickerTests testDocumentEditHandoffs
-  phase verify-documents python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" documents || qa_failed=1
   ui_run photos PickerTests testPickPhotosBatch
   phase verify-photos python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" photos || qa_failed=1
   if [[ "$QA_MODE" != Pickers ]]; then ui_run renewal PickerTests testInterruptedActivationAndRevocation; fi

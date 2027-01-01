@@ -16,10 +16,15 @@ def matrix(mode):
                 )
             ]
         }
-    if mode == "Followup":
+    if mode in {"Followup", "Access"}:
         return {
             "include": [
-                dict(host="macos-15", lane="simulator", mode="Pickers", timeout=45),
+                dict(
+                    host="macos-15",
+                    lane="simulator",
+                    mode="Documents" if mode == "Access" else "Pickers",
+                    timeout=45,
+                ),
                 dict(host="macos-15", lane="small", mode="Visual", timeout=34),
             ]
         }
@@ -55,6 +60,7 @@ def matrix(mode):
         "Simulator": ["simulator"],
         "Admission": ["simulator"],
         "Performance": ["profile"],
+        "Documents": ["simulator"],
         "Pickers": ["simulator"],
         "Journeys": ["simulator"],
         "Driven": ["simulator"],

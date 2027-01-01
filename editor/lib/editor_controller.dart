@@ -1307,7 +1307,10 @@ class EditorController extends ChangeNotifier {
   /// Finish the current write and leave the remaining reviewed plans on disk.
   /// A temporary interruption (such as Control Center) does not trigger this.
   void pauseForResources({bool memoryPressure = false}) {
-    if (!canPause || !_multipleJobs) return;
+    if (!_multipleJobs || !_batchRunning || cancellationRequested) return;
+    // iOS can send a memory warning just before the background transition.
+    // Preserve explicit pauses and describe the transition the person saw.
+    if (_pauseRequested && (_pauseMessage == null || memoryPressure)) return;
     _pauseMessage = memoryPressure
         ? 'Batch paused to free memory. Resume when ready.'
         : 'Batch paused in the background. Resume when ready.';

@@ -1,5 +1,8 @@
 // Dart · home.dart · Flutter · native selection and recovery
 import 'package:flutter/cupertino.dart';
+
+import 'dart:ui' show SemanticsRole;
+
 import 'package:flutter/material.dart';
 
 import '../app_brand.dart';
@@ -109,81 +112,89 @@ class ImportHome extends StatelessWidget {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 2, 20, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Choose a source',
-                style: TextStyle(
-                  fontSize: 23,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -.45,
+        child: Semantics(
+          container: true,
+          explicitChildNodes: true,
+          role: SemanticsRole.region,
+          label: 'Import options',
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 2, 20, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Choose a source',
+                  style: TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -.45,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              InsetGroup(
-                children: [
-                  ActionRow(
-                    key: const Key('importPhotos'),
-                    title: 'Photos',
-                    detail: 'Original photos and videos',
-                    icon: CupertinoIcons.photo_on_rectangle,
-                    onTap: () => Navigator.pop(context, ImportSource.original),
-                  ),
-                  ActionRow(
-                    key: const Key('importFiles'),
-                    title: 'Files',
-                    detail: 'Choose from your device or iCloud Drive',
-                    icon: CupertinoIcons.folder,
-                    onTap: () => Navigator.pop(context, ImportSource.files),
-                  ),
-                  if (controller.canImportEdits)
-                    ActionRow(
-                      key: const Key('importEdited'),
-                      title: 'Edits from Photos',
-                      detail: 'Use a full-size edited version when available',
-                      icon: CupertinoIcons.slider_horizontal_3,
-                      onTap: () => Navigator.pop(context, ImportSource.edited),
-                    ),
-                ],
-              ),
-              const Footnote('Edit JPEG, HEIC, PNG, MOV and MP4.'),
-              if (controller.canInspectFiles ||
-                  controller.canInspectPhotos) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: 18),
                 InsetGroup(
                   children: [
-                    if (controller.canInspectPhotos)
+                    ActionRow(
+                      key: const Key('importPhotos'),
+                      title: 'Photos',
+                      detail: 'Original photos and videos',
+                      icon: CupertinoIcons.photo_on_rectangle,
+                      onTap: () =>
+                          Navigator.pop(context, ImportSource.original),
+                    ),
+                    ActionRow(
+                      key: const Key('importFiles'),
+                      title: 'Files',
+                      detail: 'Choose from your device or iCloud Drive',
+                      icon: CupertinoIcons.folder,
+                      onTap: () => Navigator.pop(context, ImportSource.files),
+                    ),
+                    if (controller.canImportEdits)
                       ActionRow(
-                        key: const Key('inspectPhotos'),
-                        icon: CupertinoIcons.photo,
-                        title: 'Inspect in Photos',
-                        detail:
-                            'Read one original or both parts of a Live Photo',
+                        key: const Key('importEdited'),
+                        title: 'Edits from Photos',
+                        detail: 'Use a full-size edited version when available',
+                        icon: CupertinoIcons.slider_horizontal_3,
                         onTap: () =>
-                            Navigator.pop(context, _InspectionAction.photos),
-                      ),
-                    if (controller.canInspectFiles)
-                      ActionRow(
-                        key: const Key('inspectFiles'),
-                        icon: CupertinoIcons.doc_text_search,
-                        title: 'Inspect files',
-                        detail: 'Read or compare two files, including supported RAW, TIFF and M4V',
-                        onTap: () =>
-                            Navigator.pop(context, _InspectionAction.report),
+                            Navigator.pop(context, ImportSource.edited),
                       ),
                   ],
                 ),
+                const Footnote('Edit JPEG, HEIC, PNG, MOV and MP4.'),
+                if (controller.canInspectFiles ||
+                    controller.canInspectPhotos) ...[
+                  const SizedBox(height: 14),
+                  InsetGroup(
+                    children: [
+                      if (controller.canInspectPhotos)
+                        ActionRow(
+                          key: const Key('inspectPhotos'),
+                          icon: CupertinoIcons.photo,
+                          title: 'Inspect in Photos',
+                          detail:
+                              'Read one original or both parts of a Live Photo',
+                          onTap: () =>
+                              Navigator.pop(context, _InspectionAction.photos),
+                        ),
+                      if (controller.canInspectFiles)
+                        ActionRow(
+                          key: const Key('inspectFiles'),
+                          icon: CupertinoIcons.doc_text_search,
+                          title: 'Inspect files',
+                          detail: 'Read or compare two files, including supported RAW, TIFF and M4V',
+                          onTap: () =>
+                              Navigator.pop(context, _InspectionAction.report),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
               ],
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
