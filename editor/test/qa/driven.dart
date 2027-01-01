@@ -535,14 +535,73 @@ class _Drive {
     c.dismissMessage();
   }
 
+  Future<void> stageClockEdits() async {
+    const settle = Duration(milliseconds: 550);
+    await tap('chooseMainCamera');
+    await tap('lens-ultra');
+    await shot('clock-lens');
+    await tap('lensGuide');
+    await waitFor(
+      () => find.byTooltip('Back').hitTestable().evaluate().isNotEmpty,
+    );
+    await shot('clock-guide');
+    await tap('guide-back', finder: find.byTooltip('Back').last);
+    await driver.pump(settle);
+    await tap('useCamera');
+    await driver.pump(settle);
+    await tap('manualEditing');
+    await driver.pump(settle);
+    await tap('shiftTime');
+    await shot('clock-shift');
+    await tap('apply-shift', finder: find.text('Apply shift'));
+    await driver.pump(settle);
+    await tap('batchTimestampStagger');
+    await driver.pump(settle);
+    await tap('spacing', finder: find.text('+10s').last);
+    await driver.pump(settle);
+    await tap('privacyScrubFromManual');
+    await tap('date-panel', finder: find.text('Dates and time zones'));
+    await driver.pump(settle);
+    await tap('remove-modifyDate');
+    await shot('clock-select');
+    await tap('applyPrivacyScrub');
+    await driver.pump(settle);
+    await tap('advancedMetadata');
+    await driver.pump(settle);
+    await tap('date-actions', finder: find.text('Dates').last);
+    await driver.pump(settle);
+    final original = key('dateTimeOriginalMode');
+    await waitFor(() => original.evaluate().length == 1);
+    await Scrollable.ensureVisible(original.evaluate().single, alignment: .25);
+    await shot('clock-fields');
+    check(
+      driver.widget<DropdownButton<String>>(original).value == 'shift' &&
+          driver.widget<DropdownButton<String>>(key('createDateMode')).value ==
+              'shift' &&
+          driver.widget<DropdownButton<String>>(key('modifyDateMode')).value ==
+              'remove' &&
+          driver
+                  .widget<DropdownButton<int>>(key('batchTimestampStagger'))
+                  .value ==
+              10,
+      'clock-fields',
+    );
+    await tap('collapse-clock', finder: find.text('Manual editing'));
+    await driver.pump(settle);
+  }
+
   Future<void> repeatedBatches() async {
     final delayed = c.bridge as _DelayedReply;
     final all = <String>{for (final s in c.sessions) s.id};
     final archive = <Map<String, Object?>>[];
-    for (final group in ['odd', 'conflict']) {
+    for (final group in ['odd', 'conflict', 'clock']) {
       final cancel = group == 'conflict';
       final count = cancel ? 4 : 2;
-      final sink = cancel ? 'saved' : 'copies';
+      final sink = group == 'clock'
+          ? 'timed'
+          : cancel
+          ? 'saved'
+          : 'copies';
       final theme = cancel ? 'dark' : 'light';
       final start = delayed.committed;
       final started = all.length;
@@ -576,6 +635,7 @@ class _Drive {
         'retained-$group',
       );
       await shot('$group-return');
+      if (group == 'clock') await stageClockEdits();
       await tap('primaryeditAction');
       await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
       await shot('$group-review');
@@ -744,9 +804,9 @@ class _Drive {
       await shot('$group-home');
     }
     check(
-      archive.length == 6 &&
-          c.sessions.length == 9 &&
-          c.appearance == 'dark' &&
+      archive.length == 8 &&
+          c.sessions.length == 11 &&
+          c.appearance == 'light' &&
           !c.hasWorkToResume,
       'batch-series',
     );

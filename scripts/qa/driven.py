@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -122,6 +123,17 @@ def corpus(root):
             case = f"{dest}/{name}"
             shutil.copyfile(root / name, root / case)
             original[case] = m.digest(root / case)
+    # Two independent time bases. The visible order is stable in the
+    # disposable picker, so the second file receives another ten seconds.
+    (root / "clock").mkdir()
+    for i, day in enumerate(("2024:02:29", "2025:12:31")):
+        case = f"clock/Frame-{i}.jpg"
+        with m.Image.open(root / "tall.jpg") as frame:
+            stamps = m.Image.Exif()
+            stamps[0x0132] = day + " 23:04:11"
+            stamps[0x8769] = {0x9003: day + " 23:12:55", 0x9004: day + " 23:34:42"}
+            frame.save(root / case, quality=91, exif=stamps)
+        original[case] = m.digest(root / case)
     (root / "expected.json").write_text(json.dumps(original))
     move = ["blue.png", "tall.jpg", "h.mp4", "u.mov", "slim.png"]
     for i in range(50):
@@ -440,17 +452,70 @@ def independent(private, root, workspace):
     print("QA_CHECK verified-batch")
 
 
+def checked_shift(r, originals, tags):
+    """Derive clock edits from independently read input, not the Dart plan."""
+    index = [originals[f"clock/Frame-{i}.jpg"] for i in range(2)].index(r["source"])
+    source_day = ("2024:02:29", "2025:12:31")[index]
+    patch = r["patch"]
+    values = patch["values"]
+    require(
+        r["kind"] == "jpeg"
+        and r["status"] in {"verified", "incomplete"}
+        and not r["rejected"]
+        and bool(r["limitations"] or r["unavailable"]) == (r["status"] == "incomplete")
+        and v.filename_matches(r["name"], sequential=False),
+        "clock edit not verified",
+    )
+    require(
+        patch["removals"] == ["modifyDate"]
+        and not set(values).intersection(
+            (
+                "modifyDate",
+                "offsetTime",
+                "offsetTimeOriginal",
+                "offsetTimeDigitized",
+                "latitude",
+                "longitude",
+                "imageDirection",
+                "altitude",
+            )
+        )
+        and values["make"] == "Apple"
+        and values["model"] == "iPhone 15 Pro Max"
+        and values["lensModel"] == "iPhone 15 Pro Max back triple camera 2.22mm f/2.2"
+        and values["focalLength35mm"] == 13
+        and values["fNumber"] == 2.2
+        and values["focalLength"] == 2.22
+        and 40 <= values["iso"] <= 1000
+        and "exposureTime" in values
+        and "software" in values,
+        "unexpected clock edit scope",
+    )
+    for name, field, time_ in [
+        ("DateTimeOriginal", "dateTimeOriginal", "23:12:55"),
+        ("CreateDate", "createDate", "23:34:42"),
+    ]:
+        src = source_day + " " + time_
+        require(set(m.tags_for(tags, name).values()) == {src}, "incorrect source time")
+        fmt = "%Y:%m:%d %H:%M:%S"
+        expected = datetime.strptime(src, fmt) + timedelta(hours=1, seconds=10 * index)
+        require(values[field] == expected.strftime(fmt), "wrong shift or spacing")
+    return {
+        k: x for k, x in values.items() if k not in {"dateTimeOriginal", "createDate"}
+    }
+
+
 def separate_batches(multi, originals, manifests, workspace, root):
     inputs = []
     require(
-        [r["group"] for r in multi] == ["odd"] * 2 + ["conflict"] * 4,
+        [r["group"] for r in multi] == ["odd"] * 2 + ["conflict"] * 4 + ["clock"] * 2,
         "wrong consecutive batches",
     )
     for label in ("plan", "processing"):
         require(
-            len({r[label] for r in multi if r[label]}) == 6, "reused plan or output"
+            len({r[label] for r in multi if r[label]}) == 8, "reused plan or output"
         )
-    for group, sink in (("odd", "copies"), ("conflict", "saved")):
+    for group, sink in (("odd", "copies"), ("conflict", "saved"), ("clock", "timed")):
         rows = [r for r in multi if r["group"] == group]
         require(
             Counter(r["source"] for r in rows)
@@ -486,7 +551,8 @@ def separate_batches(multi, originals, manifests, workspace, root):
     fields = 0
     conflicting = 0
     for r, a, b in inputs:
-        profile = v.validate_plan(r)
+        clock = r["group"] == "clock"
+        profile = checked_shift(r, originals, tags[a]) if clock else v.validate_plan(r)
         require(
             profile == profiles.setdefault(r["group"], profile), "shared values drifted"
         )
@@ -513,13 +579,21 @@ def separate_batches(multi, originals, manifests, workspace, root):
                         and stamp not in m.tags_for(tags[b], key).values(),
                         "unresolved dates",
                     )
-            result = m.check_picture(values, [], tags[a], tags[b], False)
-        require(set(result["fields"]) == set(values), "unverified repeat field")
+            result = m.check_picture(
+                values, r["patch"]["removals"], tags[a], tags[b], False
+            )
+        require(
+            set(result["fields"]) == set(values) | set(r["patch"]["removals"]),
+            "unverified repeat field",
+        )
         fields += len(values)
     require(conflicting == 1, "missing date control")
     return dict(
-        batches=2,
-        files=6,
+        batches=3,
+        files=8,
+        shifted=4,
+        removed=2,
+        alternateLens=2,
         fields=fields,
         interrupted=2,
         retained=2,
@@ -553,7 +627,7 @@ def verify_series(private, root, workspace):
             for key, body in db.execute("SELECT id,body FROM manifests")
         }
     require(
-        set(manifests) == {r["id"] for r in records + multi} and len(manifests) == 9,
+        set(manifests) == {r["id"] for r in records + multi} and len(manifests) == 11,
         "unexpected project",
     )
     expected_sources = {
@@ -646,8 +720,8 @@ def verify_series(private, root, workspace):
             preserved=True,
         )
     report["readback"] = dict(
-        files=9,
-        media=9,
+        files=11,
+        media=11,
         rejected=2,
         workflows=results,
         manualPNG=4,

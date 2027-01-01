@@ -497,9 +497,12 @@ def verify(directory, job, summary):
             )
         if mode == "Workflows":
             expect(
-                result["files"] == 9
-                and result["repeated"]["files"] == 6
-                and result["repeated"]["fields"] >= 100
+                result["files"] == 11
+                and result["repeated"]["files"] == 8
+                and result["repeated"]["fields"] >= 130
+                and result["repeated"]["shifted"] == 4
+                and result["repeated"]["removed"] == 2
+                and result["repeated"]["alternateLens"] == 2
                 and result["repeated"]["interrupted"] == 2
                 and result["repeated"]["retained"] == 2
                 and result["repeated"]["conflicting"] == 1

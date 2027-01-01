@@ -72,7 +72,7 @@ enum SimulatorProvider {
         }
         media.selectDocuments = {
             guard let name = try? String(contentsOf: root.appendingPathComponent("source"), encoding: .utf8),
-                  ["volume", "partial", "video", "photo", "removal", "odd", "conflict"].contains(name) else { return [] }
+                  ["volume", "partial", "video", "photo", "removal", "odd", "conflict", "clock"].contains(name) else { return [] }
             let input = root.appendingPathComponent(name, isDirectory: true)
             guard let listing = fm.enumerator(at: input, includingPropertiesForKeys: [.isRegularFileKey],
                                                options: [.skipsHiddenFiles]) else { return [] }
@@ -86,7 +86,7 @@ enum SimulatorProvider {
         media.exportDocuments = { urls in
             let mode = try String(contentsOf: root.appendingPathComponent("sink"), encoding: .utf8)
             guard mode != "reject" else { throw NativeMediaError.storage }
-            guard ["copies", "bundle", "saved", "solo"].contains(mode) else { throw NativeMediaError.invalidArgument }
+            guard ["copies", "bundle", "saved", "solo", "timed"].contains(mode) else { throw NativeMediaError.invalidArgument }
             let destination = root.appendingPathComponent(mode, isDirectory: true)
             try fm.createDirectory(at: destination, withIntermediateDirectories: true)
             return try urls.map { value in
