@@ -799,6 +799,106 @@ void main() {
       }
     },
   );
+  for (final width in [320, 390]) {
+    for (final strategy in ['apply', 'undo', 'redo', 'clear', 'only']) {
+      testWidgets('Privacy over saved file exceptions $strategy at $width', (
+        t,
+      ) async {
+        await mount(t, [
+          input(sourceId),
+          input(second, kind: MediaKind.png),
+        ], width: width);
+        await c.savePreset(
+          'Photo credit',
+          MetadataPatch(
+            values: {
+              'latitude': 1.25,
+              'longitude': -5.25,
+              'iso': 119,
+              'dateTimeOriginal': '2023:05:12 10:26:00',
+            },
+          ),
+        );
+        expect(c.presets.last.name, 'Photo credit');
+        await t.pumpAndSettle();
+        await key(t, 'manualEditing');
+        await space(t);
+        await key(t, 'primaryeditAction');
+        final names = {...bridge.reservedOutputNames};
+        await edit(t, second);
+        await choose(t, 'Photo credit');
+        await key(t, 'useExceptions');
+        await key(t, 'returnToEdit');
+        if (by('privacyScrubFromManual').evaluate().isEmpty)
+          await key(t, 'manualEditing');
+        Future<void> scrub() async {
+          await key(t, 'privacyScrubFromManual');
+          for (final group in ['Location', 'Dates and time zones']) {
+            final item = by('category-$group');
+            final scroll = find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+            if (item.evaluate().isEmpty)
+              await t.scrollUntilVisible(item, 160, scrollable: scroll);
+            await key(t, 'category-$group');
+          }
+          if (strategy == 'only') {
+            if (by('removalOnly').evaluate().isEmpty)
+              await t.scrollUntilVisible(
+                by('removalOnly'),
+                160,
+                scrollable: find
+                    .descendant(
+                      of: find.byType(ListView),
+                      matching: find.byType(Scrollable),
+                    )
+                    .first,
+              );
+            await key(t, 'removalOnly');
+          }
+          await key(t, 'applyPrivacyScrub');
+        }
+
+        await scrub();
+        if (strategy == 'clear') await scrub();
+        if (strategy == 'undo' || strategy == 'redo') {
+          await key(t, 'undoEdit');
+          if (strategy == 'redo') await key(t, 'redoEdit');
+        }
+        await key(t, 'primaryeditAction');
+        expect(bridge.reservedOutputNames, names);
+        await snap(t, 'privacy-$strategy-$width');
+        await key(t, 'primaryreviewAction');
+        expect(bridge.processes, 2, reason: c.error);
+        final sensitive = {
+          ...linkedDateFields,
+          ...linkedLocationFields,
+        }.intersection(imageFields.toSet());
+        if (strategy == 'undo') {
+          expect(output(second).values, c.presets.last.patch.values);
+          expect(output(second).removals, isEmpty);
+        } else {
+          for (final id in [sourceId, second]) {
+            expect(
+              output(id).values.keys.toSet().intersection(sensitive),
+              isEmpty,
+            );
+            expect(
+              output(id).removals,
+              strategy == 'clear' ? isEmpty : containsAll(sensitive),
+            );
+            if (strategy == 'only') expect(output(id).values, isEmpty);
+          }
+          if (strategy != 'only') expect(output(second).values, {'iso': 119});
+        }
+        expect(c.error, isNull);
+        expect(t.takeException(), isNull);
+      });
+    }
+  }
   for (final w in [320, 390, 430]) {
     for (final n in [2, 3]) {
       testWidgets('Batch preview symbols clear controls at $w and $n items', (
