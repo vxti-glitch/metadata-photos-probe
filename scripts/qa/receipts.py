@@ -440,7 +440,16 @@ def verify(directory, job, summary):
             and ["CHECK", "photo-bytes"] in tests["receipt"]["markers"],
             "location and Photos handoff",
         )
+    if mode in ("Keychain", "Simulator"):
+        expect(
+            ["JOURNEY", "explicit-restore"] in tests["renewal"]["markers"],
+            "missing explicit restore",
+        )
     if mode in ("Documents", "Simulator"):
+        expect(
+            ["JOURNEY", "replacement-cancelled"] in tests["documents"]["markers"],
+            "missing replacement cancellation",
+        )
         d = read("checks")["documents"]
         expect(
             d["imports"] == d["manualFiles"] == d["verifiedOriginals"] == 1
@@ -450,6 +459,17 @@ def verify(directory, job, summary):
         )
     if mode == "Simulator":
         expect(read("coverage")["ios"]["Runner"]["covered"] > 0, "app coverage")
+        expect(
+            ["JOURNEY", "selection-restored"] in tests["photos"]["markers"],
+            "missing file restoration",
+        )
+        expect(
+            any(
+                t["test"] == "testVerifyOriginalPickerMatchesImportForHEIF"
+                for t in tests["native-tests"]["tests"]
+            ),
+            "missing HEIF picker check",
+        )
         expect(metrics["workspaceChecks"], "workspace channels and cleanup")
         expect(
             metrics["launchProbe"]

@@ -29,6 +29,9 @@ jobs:
     name: "${{ matrix.lane }} / ${{ matrix.host }}"
     strategy:
       fail-fast: false
+      # Keep later lanes off the hosted queue until earlier ones complete.
+      # Long arm64 queues can expire before getting a machine.
+      max-parallel: 3
       matrix: ${{ fromJSON(needs.plan.outputs.jobs) }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: ${{ matrix.timeout }}

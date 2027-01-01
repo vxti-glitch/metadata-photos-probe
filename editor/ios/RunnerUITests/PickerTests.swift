@@ -62,7 +62,9 @@ final class PickerTests: JourneyBase {
             moment("missing-model-search")
             return XCTFail("Search field not accessible")
         }
-        search.tap()
+        search.doubleTap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        print("QA_ACT double-tap-search")
         app.typeText("15 Pro Max")
         // The first open of an ordinary keyboard can display Apple's typing guide.
         if app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch.exists {
@@ -76,7 +78,37 @@ final class PickerTests: JourneyBase {
         print("QA_JOURNEY model-selection")
     }
 
-    private func reviewAndProcess(count: Int) {
+    private func restoreSelectedFile() {
+        tap("Change selection", "edit-selection")
+        see("Selected files", "checked-list")
+        moment("both")
+        tap("PNG", "omit-image")
+        tap("Use 1 file", "apply-one", exact: true)
+        see("Review 1 file", "one-included")
+        moment("one-included")
+        tap("Change selection", "restore-selection")
+        see("Selected files", "recover-list")
+        tap("Select all", "restore-both", exact: true)
+        tap("Use 2 files", "apply-two", exact: true)
+        see("Review 2 files", "both-included")
+        moment("both-included")
+        print("QA_JOURNEY selection-restored")
+    }
+
+    private func cancelReplacement() {
+        tap("Choose different files", "replace")
+        see("Current file", "swap-options")
+        moment("swap")
+        tap("Choose from Files", "replace-files")
+        _ = native(["Cancel", "Close"], "cancel-replacement", wait: 24)
+        see("Review changes", "same-draft", timeout: 25)
+        XCTAssertFalse(item("Current file").exists)
+        XCTAssertFalse(item(home).exists)
+        moment("same-draft")
+        print("QA_JOURNEY replacement-cancelled")
+    }
+
+    private func reviewAndProcess(count: Int, verifySwap: Bool = false) {
         let batch = count > 1
         let review = batch ? "Review \(count) files" : "Review changes"
         see(review, "editor", timeout: 45)
@@ -87,6 +119,11 @@ final class PickerTests: JourneyBase {
         }
         XCTAssertTrue(reviewButton.isEnabled)
         moment("editor")
+        if batch {
+            restoreSelectedFile()
+        } else if verifySwap {
+            cancelReplacement()
+        }
         chooseCamera()
         tap(review, "review-copy")
         let submit = batch ? "Create \(count) copies" : "Create edited copy"
@@ -294,7 +331,7 @@ final class PickerTests: JourneyBase {
         defer { app.terminate() }
         tap("Browse Files", "files", exact: true)
         chooseSample("TestCard")
-        reviewAndProcess(count: 1)
+        reviewAndProcess(count: 1, verifySwap: true)
         tap("Share copy", "share")
         see("Copy", "share-open", exact: true, timeout: 25)
         moment("share")
@@ -497,6 +534,18 @@ final class PickerTests: JourneyBase {
         XCTAssertFalse(item(home).exists)
         moment("inactive")
         print("QA_JOURNEY rejected-renewal")
+        untilHittable("Use a different key", "replacement").tap()
+        see("Show license key", "new-key")
+        untilHittable("Activate / retry", "submit-empty").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(item(home).exists)
+        moment("empty-key")
+        // A controlled refusal must leave the saved identity recoverable.
+        untilHittable("Restore saved license", "restore-saved", tries: 8).tap()
+        see("Use a different key", "still-inactive", timeout: 25)
+        XCTAssertFalse(item(home).exists)
+        moment("restored-refusal")
+        print("QA_JOURNEY explicit-restore")
         app.terminate()
         launch("--qa-connected")
         see(home, "restored-again", timeout: 25)
