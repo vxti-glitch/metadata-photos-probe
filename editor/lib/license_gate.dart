@@ -108,7 +108,8 @@ class NativeLicenseBridge implements LicenseBridge {
   Future<void> clear() async {
     final state = await _channel.invokeMapMethod<String, dynamic>('clear');
     if (state?['allowed'] != false ||
-        state?['reason'] != 'activation_required') {
+        state?['reason'] != 'activation_required' ||
+        state?['hasStoredKey'] != false) {
       throw const FormatException('Check secure storage before changing keys.');
     }
   }
@@ -170,6 +171,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   static const _replyLimit = Duration(seconds: 30);
   static const _localLimit = Duration(seconds: 8);
   final _key = TextEditingController();
+  final _activationFocus = FocusNode();
   LicenseAccess? _access;
   DateTime? _lastRefresh;
   Future<void>? _operation;
@@ -178,6 +180,10 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   int _remaining = 0;
   bool _details = false;
   bool _mailFailed = false;
+  bool _missingEntry = false;
+  int _copyRequest = 0;
+  int _mailRequest = 0;
+  int _updateRequest = 0;
   bool _newKey = false;
   final _support = NativeMediaBridge();
   bool _diagnostics = false;
@@ -208,6 +214,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _lockTimer?.cancel();
+    _activationFocus.dispose();
     _key.dispose();
     super.dispose();
   }
@@ -281,7 +288,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _access = result;
-        _copied = false;
+        _resetFeedback();
         _diagnostics = false;
         _remaining = result.retryAfterSeconds ?? 0;
         _newKey = !result.hasStoredKey || result.reason == 'invalid_key';
@@ -362,6 +369,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
         allowed: false,
         reason: cleared ? 'missing_key' : 'secure_storage_unavailable',
       );
+      _resetFeedback();
       _key.clear();
       _newKey = true;
       _reveal = false;
@@ -376,8 +384,22 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     if (_busy || _remaining > 0 || _suspended || _operation != null) return;
     FocusScope.of(context).unfocus();
     final entered = _key.text.trim();
+    final entryRequired =
+        _access?.hasStoredKey == true ||
+        _access?.reason == 'activation_required' ||
+        _access?.reason == 'missing_key';
+    if (_newKey && entered.isEmpty && entryRequired) {
+      _key.clear();
+      _activationFocus.requestFocus();
+      setState(() {
+        _missingEntry = true;
+        _reveal = false;
+      });
+      return;
+    }
     if (_newKey && utf8.encode(entered).length > 256) {
       setState(() {
+        _resetFeedback();
         _access = LicenseAccess(
           allowed: false,
           reason: 'bad_request',
@@ -395,12 +417,48 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
     );
   }
 
+  // A platform reply can arrive after the screen is showing a new issue,
+  // or after a second tap has already completed.
+  void _resetFeedback() {
+    _copyRequest++;
+    _mailRequest++;
+    _updateRequest++;
+    _missingEntry = false;
+    _copied = false;
+    _copyFailed = false;
+    _mailFailed = false;
+    _updateFailed = false;
+  }
+
   Future<void> _contact() async {
+    final request = ++_mailRequest;
+    var failed = false;
     try {
-      await NativeMediaBridge().openSupportEmail();
+      await _support.openSupportEmail();
     } catch (_) {
-      if (mounted) setState(() => _mailFailed = true);
+      failed = true;
     }
+    if (mounted && request == _mailRequest) {
+      setState(() => _mailFailed = failed);
+    }
+  }
+
+  Future<void> _copyError(AccessHelp info) async {
+    final request = ++_copyRequest;
+    var copied = false;
+    try {
+      await Clipboard.setData(
+        ClipboardData(text: '${info.code} · ${info.title}'),
+      );
+      copied = true;
+    } catch (_) {
+      // Keep the selectable error in reach if the system declines the copy.
+    }
+    if (!mounted || request != _copyRequest) return;
+    setState(() {
+      _copied = copied;
+      _copyFailed = !copied;
+    });
   }
 
   Widget _activation(BuildContext context) {
@@ -460,6 +518,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                     identifier: 'activation.key',
                     child: TextField(
                       controller: _key,
+                      focusNode: _activationFocus,
                       obscureText: !_reveal,
                       autocorrect: false,
                       enableSuggestions: false,
@@ -468,9 +527,20 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                       smartDashesType: SmartDashesType.disabled,
                       smartQuotesType: SmartQuotesType.disabled,
                       textInputAction: TextInputAction.done,
+                      onChanged: (_) {
+                        if (_missingEntry) {
+                          setState(() => _missingEntry = false);
+                        }
+                      },
                       onSubmitted: (_) => _submit(),
                       decoration: InputDecoration(
                         labelText: 'License key',
+                        errorText: _missingEntry
+                            ? _access?.hasStoredKey == true
+                                  ? 'Enter a different key or restore the saved one.'
+                                  : 'Enter your key to activate.'
+                            : null,
+                        errorMaxLines: 4,
                         suffixIcon: IconButton(
                           tooltip: _reveal
                               ? 'Hide license key'
@@ -522,25 +592,14 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                       ActionRow(
                         icon: Icons.copy,
                         title: _copied ? 'Error copied' : 'Copy error',
-                        onTap: () async {
-                          try {
-                            await Clipboard.setData(
-                              ClipboardData(
-                                text: '${info.code} · ${info.title}',
-                              ),
-                            );
-                            if (mounted) {
-                              setState(() {
-                                _copied = true;
-                                _copyFailed = false;
-                              });
-                            }
-                          } catch (_) {
-                            if (mounted) setState(() => _copyFailed = true);
-                          }
-                        },
+                        onTap: () => _copyError(info),
                       ),
-                    if (_access?.hasStoredKey == true)
+                    if (issue && _details && _copyFailed)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('Select and copy the code above.'),
+                      ),
+                    if (!enter && _access?.hasStoredKey == true)
                       ActionRow(
                         icon: Icons.key_outlined,
                         title: 'Use a different key',
@@ -565,11 +624,14 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                         icon: Icons.open_in_new,
                         title: 'Open Zlarp updates',
                         onTap: () async {
+                          final request = ++_updateRequest;
                           bool opened = false;
                           try {
                             opened = await _support.openUpdate();
                           } catch (_) {}
-                          if (mounted) setState(() => _updateFailed = !opened);
+                          if (mounted && request == _updateRequest) {
+                            setState(() => _updateFailed = !opened);
+                          }
                         },
                       ),
                     if (_help)
@@ -599,7 +661,6 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                   const SelectableText(
                     'Open https://zlarp.com/apps/metadata-editor/update in Safari.',
                   ),
-                if (_copyFailed) const Text('Select and copy the code above.'),
                 if (_mailFailed)
                   const Padding(
                     padding: EdgeInsets.all(12),

@@ -115,6 +115,7 @@ void main() {
     );
     await tester.pump();
     expect(mounts, 0);
+    await tester.enterText(find.byType(TextField), 'sample');
     bridge.access = active();
     await tester.tap(find.text('Activate / retry'));
     await tester.pumpAndSettle();
@@ -467,6 +468,7 @@ void main() {
   ) async {
     final bridge = FakeLicenseBridge();
     await showGate(tester, bridge);
+    await tester.enterText(find.byType(TextField), 'sample');
     bridge.pending = Completer<LicenseAccess>();
     await tester.tap(find.text('Activate / retry'));
     await tester.tap(find.text('Activate / retry'));
