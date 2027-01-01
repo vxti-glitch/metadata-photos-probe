@@ -463,6 +463,25 @@ final class PickerTests: JourneyBase {
         print("QA_JOURNEY permission-limited")
     }
 
+    private func visibleAssetFrames(_ query: XCUIElementQuery) -> [CGRect] {
+        // PHPicker uses a separate view service. On some runtimes isHittable
+        // is false for every thumbnail despite valid accessible bounds.
+        let assets = query.allElementsBoundByIndex
+        let screen = app.frame
+        var rectangles: [CGRect] = []
+        for element in assets {
+            let bounds: CGRect = element.frame
+            guard bounds.width > 35, bounds.width < screen.width / 2,
+                  bounds.height > 35, screen.contains(bounds.centerPoint) else { continue }
+            rectangles.append(bounds)
+        }
+        rectangles.sort { (a: CGRect, b: CGRect) -> Bool in
+            if a.minY == b.minY { return a.minX < b.minX }
+            return a.minY < b.minY
+        }
+        return rectangles
+    }
+
     private func chooseMovie(_ stage: String) {
         let movie = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH[c] 'Video,'")
@@ -473,9 +492,7 @@ final class PickerTests: JourneyBase {
         }
         // Use the first visible video cell. The readback separately verifies
         // its bytes against the generated original; a wrong selection fails.
-        let visible = movie.allElementsBoundByIndex.map(\.frame).filter {
-            $0.width > 35 && $0.width < app.frame.width / 2 && $0.height > 35 && app.frame.contains($0.centerPoint)
-        }.sorted { a, b in a.minY == b.minY ? a.minX < b.minX : a.minY < b.minY }
+        let visible = visibleAssetFrames(movie)
         guard let rect = visible.first else {
             moment("missing-cell-" + stage)
             return XCTFail("No visible video cell")
@@ -575,21 +592,8 @@ final class PickerTests: JourneyBase {
             return XCTFail("Unable to locate media in picker")
         }
         moment("photos")
-        // PHPicker uses a separate view service. On some runtimes isHittable
-        // is false for every thumbnail despite valid accessible bounds.
-        let assets = photo.allElementsBoundByIndex
         let screen = app.frame
-        var rectangles: [CGRect] = []
-        for element in assets {
-            let bounds: CGRect = element.frame
-            guard bounds.width > 35, bounds.width < screen.width / 2,
-                  bounds.height > 35, screen.contains(bounds.centerPoint) else { continue }
-            rectangles.append(bounds)
-        }
-        rectangles.sort { (a: CGRect, b: CGRect) -> Bool in
-            if a.minY == b.minY { return a.minX < b.minX }
-            return a.minY < b.minY
-        }
+        let rectangles = visibleAssetFrames(photo)
         let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
         let header = item("Photos", exact: true)
         print("QA_STATE bounded-assets-\(rectangles.count)")
