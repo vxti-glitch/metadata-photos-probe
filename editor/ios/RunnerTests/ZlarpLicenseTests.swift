@@ -68,6 +68,131 @@ final class ZlarpLicenseTests: XCTestCase {
         return try JSONSerialization.data(withJSONObject: ["ok": true, "token": token, "expires_at": clock.timeIntervalSince1970 + 3600])
     }
 
+    func testSavedVerificationReportsCachedThroughOutageThenRecovers() async throws {
+        let storage = ZlarpKeychainStorage(account: "test-" + UUID().uuidString)
+        defer { try? storage.delete() }
+        let signing = Curve25519.Signing.PrivateKey()
+        var calls = 0
+        var now = clock
+        func relaunch() -> ZlarpLicenseService {
+            ZlarpLicenseService(storage: storage, now: { now }, publicKey: signing.publicKey.rawRepresentation) { request in
+                calls += 1
+                if calls == 2 { throw URLError(.timedOut) }
+                return (try self.lease(request, signing: signing), self.response())
+            }
+        }
+        let initial = await relaunch().refresh(key: "test-only")
+        XCTAssertEqual(initial["reason"] as? String, "active")
+        now.addTimeInterval(120)
+        let freshProcess = relaunch()
+        XCTAssertEqual(freshProcess.status["reason"] as? String, "offline")
+        let interrupted = await freshProcess.refresh()
+        XCTAssertEqual(interrupted["reason"] as? String, "offline")
+        XCTAssertEqual(interrupted["allowed"] as? Bool, true)
+        now.addTimeInterval(10)
+        let resuming = relaunch()
+        XCTAssertEqual(resuming.status["reason"] as? String, "offline")
+        XCTAssertEqual(resuming.status["condition"] as? String, "timeout")
+        XCTAssertEqual(resuming.status["verifiedAt"] as? Double, clock.timeIntervalSince1970)
+        let deferred = await resuming.refresh()
+        XCTAssertEqual(deferred["retryAfterSeconds"] as? Double, 20)
+        XCTAssertEqual(calls, 2)
+        now.addTimeInterval(21)
+        let restored = await resuming.refresh()
+        XCTAssertEqual(restored["allowed"] as? Bool, true)
+        XCTAssertEqual(restored["reason"] as? String, "active")
+        XCTAssertEqual(restored["verifiedAt"] as? Double, now.timeIntervalSince1970)
+        XCTAssertNil(restored["condition"])
+        XCTAssertEqual(calls, 3)
+        try storage.delete()
+        XCTAssertNil(try storage.load())
+    }
+
+    func testUnavailableStorageDuringBackoffKeepsRecoveryReason() async throws {
+        let signing = Curve25519.Signing.PrivateKey()
+        for delayed in [false, true] {
+            let storage = MemoryLicenseStorage()
+            var now = clock
+            var calls = 0
+            let service = ZlarpLicenseService(storage: storage, now: { now }, publicKey: signing.publicKey.rawRepresentation) { request in
+                calls += 1
+                if calls == 2 { return (Data(), self.response(429, headers: ["Retry-After": "180"])) }
+                return (try self.lease(request, signing: signing), self.response())
+            }
+            _ = await service.refresh(key: "test-only")
+            if delayed { _ = await service.refresh() }
+            now.addTimeInterval(70)
+            storage.writeFailure = .locked
+            let state = await service.refresh()
+            XCTAssertEqual(state["allowed"] as? Bool, false)
+            XCTAssertEqual(state["reason"] as? String, "protected_data")
+            XCTAssertEqual(calls, 2)
+            storage.writeFailure = nil
+            now.addTimeInterval(181)
+            let retry = await service.refresh()
+            XCTAssertEqual(retry["allowed"] as? Bool, true)
+            XCTAssertEqual(calls, 3)
+        }
+    }
+
+    func testFailedClearPreservesRecoveryDuringInvalidAndConcurrentSubmissions() async throws {
+        let signing = Curve25519.Signing.PrivateKey()
+        for concurrent in [false, true] {
+            let storage = MemoryLicenseStorage()
+            var pending: CheckedContinuation<Void, Never>?
+            var calls = 0
+            let service = ZlarpLicenseService(storage: storage, now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { request in
+                calls += 1
+                if calls == 2 { await withCheckedContinuation { pending = $0 } }
+                return (try self.lease(request, signing: signing), self.response())
+            }
+            _ = await service.refresh(key: "test-only")
+            let request = Task { if concurrent { _ = await service.refresh() } }
+            if concurrent {
+                for _ in 0..<1000 where pending == nil { await Task.yield() }
+                guard pending != nil else { request.cancel(); return XCTFail("No pending refresh") }
+            }
+            storage.writeFailure = .signing
+            let state = await service.refresh(key: concurrent ? "other" : "  ")
+            XCTAssertEqual(state["reason"] as? String, "installation_identity")
+            XCTAssertEqual(state["allowed"] as? Bool, false)
+            pending?.resume()
+            await request.value
+            XCTAssertFalse(service.allowsAccess)
+            storage.writeFailure = nil
+            let retry = await service.refresh()
+            XCTAssertEqual(retry["reason"] as? String, "activation_required")
+            XCTAssertEqual(retry["hasStoredKey"] as? Bool, false)
+            XCTAssertEqual(calls, concurrent ? 2 : 1)
+        }
+    }
+
+    func testUnrecognizedProviderRefusalCannotRetainAccessOrLeakArbitraryReason() async throws {
+        let signing = Curve25519.Signing.PrivateKey()
+        for code in [400, 403, 409, 500] {
+            let storage = MemoryLicenseStorage()
+            var calls = 0
+            let service = ZlarpLicenseService(storage: storage, now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { request in
+                calls += 1
+                if calls == 2 {
+                    return (try JSONSerialization.data(withJSONObject: ["reason": "already_activated"]), self.response(code))
+                }
+                return (try self.lease(request, signing: signing), self.response())
+            }
+            _ = await service.refresh(key: "test-only")
+            XCTAssertTrue(service.allowsAccess)
+            let refusal = await service.refresh()
+            XCTAssertEqual(refusal["reason"] as? String, code == 400 ? "bad_request" : "verification_failed")
+            XCTAssertEqual(refusal["allowed"] as? Bool, false)
+            XCTAssertEqual(calls, 2)
+            let next = ZlarpLicenseService(storage: storage, now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { _ in
+                XCTFail("Unexpected request")
+                throw URLError(.cancelled)
+            }
+            XCTAssertFalse(next.allowsAccess)
+        }
+    }
+
     func testKeychainRoundTripAndColdIdentityWithoutNetwork() throws {
         // Isolate this test from the host installation and any personal data.
         let account = "test-" + UUID().uuidString

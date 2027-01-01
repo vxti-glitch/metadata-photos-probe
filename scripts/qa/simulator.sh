@@ -221,7 +221,7 @@ if [[ "$QA_MODE" == Keychain ]]; then
   ui_run renewal PickerTests testInterruptedActivationAndRevocation
   bundle="$QA_PRIVATE/license.xcresult"
   phase license "${target[@]}" -only-testing:RunnerTests/ZlarpLicenseTests -resultBundlePath "$bundle" test-without-building || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/license.log" 24 testKeychainRoundTripAndColdIdentityWithoutNetwork testMalformedKeychainRecordNeverAllowsAccess || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/license.log" 28 testSavedVerificationReportsCachedThroughOutageThenRecovers testKeychainRoundTripAndColdIdentityWithoutNetwork testMalformedKeychainRecordNeverAllowsAccess || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

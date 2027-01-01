@@ -322,7 +322,7 @@ def required(job):
         if mode == "Visual":
             stages.update(["text-scale", "appearance"])
         if mode == "Keychain":
-            counts["license"] = 24
+            counts["license"] = 28
         if mode == "Reconnect":
             stages.update(
                 ["seed", "comparator", "disconnect", "grant", "verify-reconnect"]
