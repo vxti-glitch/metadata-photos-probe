@@ -267,6 +267,10 @@ def required(job):
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
             stages.update(["drive-seed", "independent", *captures])
+            if lane == "upgrade":
+                stages.update(
+                    "previous-source previous-dependencies previous-analysis previous-configure previous-sync previous-compile previous-version update current-version".split()
+                )
         else:
             counts.update({k: 1 for k in captures})
         if mode == "Visual":
@@ -514,6 +518,16 @@ def verify(directory, job, summary):
     if mode in ("Driven", "Performance", "Workflows"):
         c = read("checks")
         result = c["readback"]
+        if lane == "upgrade":
+            expect(
+                ["CHECK", "old-source"] in tests["previous-source"]["markers"]
+                and ["CHECK", "installed-prior"] in tests["previous-version"]["markers"]
+                and ["CHECK", "installed-update"] in tests["current-version"]["markers"]
+                and c["checkpoint"]["events"][-1][1] == "interrupt"
+                and ["recovered", 4] in [row[1:] for row in c["restart"]["events"]]
+                and "check-persisted" in [row[1] for row in c["restart"]["events"]],
+                "upgrade transition",
+            )
         if mode == "Driven":
             expect(
                 result["confirmedNames"] == 50 and result["zipControls"] is True,

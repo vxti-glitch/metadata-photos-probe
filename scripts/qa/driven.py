@@ -771,7 +771,7 @@ if __name__ == "__main__":
         os.environ.get("EDITOR_CI_HOST") == "github-hosted"
         and os.environ.get("EDITOR_REMOTE_QA") == "1"
         and os.environ.get("QA_LANE")
-        in ("simulator", "series", "interruption", "profile"),
+        in ("simulator", "series", "interruption", "upgrade", "profile"),
         "disposable Simulator only",
     )
     sim = ["xcrun", "simctl"]

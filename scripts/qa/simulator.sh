@@ -58,7 +58,23 @@ target=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configurati
 phase compile "${target[@]}" build-for-testing
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 phase boot xcrun simctl bootstatus "$device" -b
-phase install xcrun simctl install "$device" "$app_path"
+if [[ "$QA_LANE" == upgrade ]]; then
+  phase previous-source python3 "$qa_path/upgrade.py" prepare
+  (
+    cd "$QA_PRIVATE/upgrade/editor"
+    phase previous-dependencies "$qa_sdk/flutter" --suppress-analytics pub get --enforce-lockfile --offline
+    phase previous-analysis "$qa_sdk/dart" analyze test/qa
+    phase previous-configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry" --no-pub
+    phase previous-sync ruby "$QA_PRIVATE/upgrade/scripts/editor-sync-project.rb"
+    phase previous-compile xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+      -destination "$destination" -derivedDataPath "$QA_PRIVATE/previous-build" \
+      FLUTTER_TARGET="$entry" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
+  )
+  phase install xcrun simctl install "$device" "$QA_PRIVATE/previous-build/Build/Products/Debug-iphonesimulator/Runner.app"
+  phase previous-version python3 "$qa_path/upgrade.py" initial "$device"
+else
+  phase install xcrun simctl install "$device" "$app_path"
+fi
 phase springboard python3 "$qa_path/ready.py" "$device"
 phase signature /usr/bin/codesign -d -vvv --entitlements - "$app_path"
 phase flutter-info "$qa_sdk/flutter" --suppress-analytics --version --machine
@@ -90,6 +106,10 @@ if [[ "$driven" == 1 ]]; then
   if [[ "$QA_MODE" == Performance ]]; then stages=(profile); verify=verify; fi
   phase drive-seed python3 "$qa_path/driven.py" "$device" "$qa_app" seed
   for lane in "${stages[@]}"; do
+    if [[ "$QA_LANE" == upgrade && "$lane" == restart ]]; then
+      phase update xcrun simctl install "$device" "$app_path"
+      phase current-version python3 "$qa_path/upgrade.py" replace "$device"
+    fi
     phase "$lane" python3 "$qa_path/driven.py" "$device" "$qa_app" "$lane" || qa_failed=1
     phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
     if [[ "$qa_failed" == 1 ]]; then break; fi

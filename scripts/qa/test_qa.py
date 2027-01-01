@@ -23,6 +23,7 @@ import numpy as np
 import reader
 import receipts
 import remote
+import upgrade
 from plan import matrix
 
 SHA = "a" * 40
@@ -95,6 +96,21 @@ class Isolation(Scratch):
             self.assertCountEqual(re.findall(r"'(\w+)'", declaration[1]), modes)
         self.assertIn("Diagnostics", controller.REMOTE_MODES)
         self.assertIn("Controls", controller.REMOTE_MODES)
+
+    def test_upgrade_adapter_requires_distinct_builds(self):
+        job = matrix("Upgrade")["include"][0]
+        self.assertIn(job, matrix("All")["include"])
+        self.assertTrue(
+            {"previous-version", "update", "current-version"}
+            <= receipts.required(job)[0]
+        )
+        with self.assertRaises(ValueError):
+            upgrade.span("x x a", "x", "a")
+        workflow = (local.ROOT / ".github/workflows/remote-qa.yml").read_text(
+            encoding="utf8"
+        )
+        self.assertIn("ref: " + upgrade.PRIOR, workflow)
+        self.assertIn("if: matrix.lane == 'upgrade'", workflow)
 
     def test_all_command_plans_have_checks(self):
         for m in local.MODES:

@@ -43,6 +43,13 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Get the pinned pre-QA source for a disposable upgrade
+        if: matrix.lane == 'upgrade'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 78adbde0a610a238071d9ffa1c9bc46fee942fc2
+          path: build/qa-previous
+          persist-credentials: false
       - name: Check revision and inventory Apple tools
         env:
           EDITOR_CI_HOST: ${{ runner.environment }}

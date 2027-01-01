@@ -5,6 +5,12 @@ from pathlib import Path
 
 
 def matrix(mode):
+    if mode == "Upgrade":
+        return {
+            "include": [
+                dict(host="macos-15", lane="upgrade", mode="Driven", timeout=65)
+            ]
+        }
     if mode == "Exchange":
         return {
             "include": [
@@ -49,6 +55,8 @@ def matrix(mode):
                     job("profile", "Performance", 50),
                 ]
             )
+        if mode == "All":
+            suite.extend(matrix("Upgrade")["include"])
         suite.extend(matrix("Visual" if mode == "All" else "Layout")["include"])
         return {"include": suite}
     if mode == "ModernMedia":
