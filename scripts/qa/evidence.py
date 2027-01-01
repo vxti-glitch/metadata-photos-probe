@@ -85,12 +85,41 @@ def parse(data):
             note += " warning"
         if note not in diagnosis:
             diagnosis.append(note)
+    # Never expose arbitrary warning text or local paths.
+    warnings = {}
+    for line in data.splitlines():
+        match = REF.search(line)
+        if not match or "warning:" not in line:
+            continue
+        category = next(
+            (
+                key
+                for key, expr in [
+                    (
+                        "conformance",
+                        r"cannot be used to satisfy|conformance of .* to protocol",
+                    ),
+                    ("isolated", r"actor-isolated"),
+                    ("sendable", r"sendable|data races"),
+                    ("deprecated", r"deprecated"),
+                    ("unused", r"unused|never used|never mutated"),
+                    ("closure", r"trailing closure"),
+                    ("concurrent", ISSUES["concurrency"]),
+                ]
+                if re.search(expr, line, re.I)
+            ),
+            "other",
+        )
+        key = match[1] + ":" + match[2]
+        if len(warnings) < 80:
+            warnings[key] = category
     events = MARK.findall(data)
     summary = dict(
         tests=tests,
         counts=dict(Counter(row["status"] for row in tests)),
         diagnostics={k: n for k, n in signals.items() if n},
         locations=diagnosis[:60],
+        warnings=warnings,
         markers=events,
         actions=sum(kind in ("ACT", "TAP") for kind, _ in events),
         journeys=[s for k, s in events if k == "JOURNEY"],

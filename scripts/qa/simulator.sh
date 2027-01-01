@@ -110,6 +110,10 @@ if [[ "$QA_MODE" == Visual ]]; then
   phase appearance xcrun simctl ui "$device" appearance "$style"
   phase text-scale xcrun simctl ui "$device" content_size "$level"
   ui_run layout LayoutTests testRotationAndAccessibility
+  container="$(xcrun simctl get_app_container "$device" "$qa_app" data)"
+  if [[ "$container" == */CoreSimulator/Devices/*/data/Containers/Data/Application/* ]]; then
+    export QA_VIEW_CLOCK="$container/Library/Caches/editor-launch-clock.json"
+  fi
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

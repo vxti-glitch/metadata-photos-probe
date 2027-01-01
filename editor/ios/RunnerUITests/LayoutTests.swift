@@ -222,7 +222,7 @@ final class LayoutTests: JourneyBase {
     func testRotationAndAccessibility() throws {
         continueAfterFailure = false
         app.launchEnvironment["TZ"] = "Europe/London"
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB", "--qa-reset"]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB", "--qa-reset", "--qa-clock"]
         app.launch()
         defer {
             XCUIDevice.shared.orientation = .portrait

@@ -72,6 +72,32 @@ def decode(path):
     return frames
 
 
+def blank_spans(frames):
+    """Flag the graphite launch mark -> black surface -> drawn UI signature.
+
+    Review only. SpringBoard on a cold simulator, Photos and Files can also
+    present blank surfaces. Do not classify a frame by luminance alone.
+    """
+    hits = []
+    first = None
+    for i, row in enumerate(frames):
+        if row["dark"] > 0.985 and row["mean"] < 4:
+            if first is None:
+                first = i
+            continue
+        if first and 9.5 <= frames[first - 1]["mean"] <= 22 and row["mean"] > 8:
+            hits.append(
+                dict(
+                    first=first,
+                    last=i - 1,
+                    startMs=frames[first]["ms"],
+                    untilMs=row["ms"],
+                )
+            )
+        first = None
+    return hits
+
+
 def selection(frames, step, extra):
     picks = {0: {"start"}, len(frames) - 1: {"end"}}
 
@@ -79,6 +105,9 @@ def selection(frames, step, extra):
         if 0 <= i < len(frames):
             picks.setdefault(i, set()).add(label)
 
+    for span in blank_spans(frames):
+        for k in (span["first"] - 1, span["first"], span["last"], span["last"] + 1):
+            mark(k, "blank-check")
     last = -step
     last_scene = -1000
     bursts = []
@@ -185,6 +214,7 @@ def extract(file, output, step=1500, extra=None):
         "stepMs": step,
         "selected": selected,
         "bursts": bursts,
+        "blankChecks": blank_spans(frames),
         "gapsOver380": sum(1 for r in frames if r.get("gap", 0) > 380),
         "frames": frames,
     }

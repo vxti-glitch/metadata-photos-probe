@@ -55,6 +55,18 @@ summary = {
         )
     ],
 }
+if os.environ.get("QA_VIEW_CLOCK"):
+    raw = txt(Path(os.environ["QA_VIEW_CLOCK"]))
+    samples = json.loads(raw) if raw else []
+    if len(samples) > 60 or not all(
+        len(row) == 6
+        and all(type(x) is int for x in row)
+        and 0 <= row[0] < 100000
+        and set(row[1:]) <= {0, 1}
+        for row in samples
+    ):
+        raise ValueError("Unexpected launch measurements")
+    summary["launchViews"] = samples
 if (private / "providers.json").is_file():
     summary["providers"] = json.loads((private / "providers.json").read_bytes())
 if (private / "process.json").is_file():

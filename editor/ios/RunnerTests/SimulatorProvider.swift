@@ -3,10 +3,46 @@
 import CryptoKit
 import Foundation
 import Flutter
+import UIKit
 
 @MainActor
 enum SimulatorProvider {
+    // Observe the default Flutter launch transition on the disposable device.
+    // Store only elapsed milliseconds and view presence flags in Caches.
+    static func observeLaunch() {
+        guard ProcessInfo.processInfo.arguments.contains("--qa-clock") else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        Task { @MainActor in
+            var samples: [[Int]] = []
+            for _ in 0..<600 {
+                let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                guard let controller = windows.compactMap({ $0.rootViewController as? FlutterViewController }).first else {
+                    try? await Task.sleep(nanoseconds: 16_000_000)
+                    continue
+                }
+                let t = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                let view = controller.viewIfLoaded
+                let splash = controller.splashScreenView
+                let state = [
+                    view == nil ? 0 : 1, view?.window == nil ? 0 : 1,
+                    splash == nil ? 0 : 1, splash?.window == nil ? 0 : 1,
+                    controller.isDisplayingFlutterUI ? 1 : 0
+                ]
+                if samples.last.map({ Array($0.dropFirst()) }) != state {
+                    samples.append([t] + state)
+                }
+                if controller.isDisplayingFlutterUI { break }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+            let fm = FileManager.default
+            guard let root = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+                  let data = try? JSONSerialization.data(withJSONObject: samples) else { return }
+            try? data.write(to: root.appendingPathComponent("editor-launch-clock.json"), options: .atomic)
+        }
+    }
+
     static func mountFixtures(on media: NativeMediaBridge, messenger: FlutterBinaryMessenger) {
+        observeLaunch()
         let args = ProcessInfo.processInfo.arguments
         guard let phase = ["checkpoint", "restart", "workflows", "profile"].first(where: {
             args.contains("--qa-drive-" + $0)

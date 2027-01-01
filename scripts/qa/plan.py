@@ -41,6 +41,13 @@ def matrix(mode):
             )
         suite.extend(matrix("Visual" if mode == "All" else "Layout")["include"])
         return {"include": suite}
+    if mode == "Startup":
+        return {
+            "include": [
+                dict(host="macos-15", lane="pro", mode="Visual", timeout=34),
+                *matrix("Documents")["include"],
+            ]
+        }
     if mode in {"Visual", "Layout"}:
         return {
             "include": [

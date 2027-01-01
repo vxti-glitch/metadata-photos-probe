@@ -394,6 +394,39 @@ class Events(Scratch):
             self.assertRaises(ValueError, verify_clock, item | changed)
         self.assertRaises(ValueError, clock, [12, 12.03, math.nan, 12.05, 12.11])
 
+    def test_startup_blank_between_mark_and_form(self):
+        def row(i, mean, dark):
+            return {
+                "index": i,
+                "ms": i * 50,
+                "mean": mean,
+                "dark": dark,
+                "white": 0.0,
+                "coverage": 0.0,
+                "mad": 0,
+            }
+
+        series = [
+            row(0, 0, 1),
+            row(1, 15.3, 0.001),
+            row(2, 0.2, 0.995),
+            row(3, 1.2, 0.992),
+            row(4, 210, 0.04),
+            row(5, 212, 0.04),
+        ]
+        self.assertEqual(
+            frames.blank_spans(series),
+            [{"first": 2, "last": 3, "startMs": 100, "untilMs": 200}],
+        )
+        selected, _ = frames.selection(series, 2000, [])
+        self.assertEqual(
+            [r["index"] for r in selected if "blank-check" in r["reason"]], [1, 2, 3, 4]
+        )
+        self.assertFalse(frames.blank_spans(series[:4]))
+        self.assertFalse(frames.blank_spans(series[2:]))
+        self.assertFalse(frames.blank_spans([series[1], row(2, 11, 0.94), series[4]]))
+        self.assertFalse(frames.blank_spans([series[4], row(2, 0.2, 0.995), series[4]]))
+
     def test_springboard_requires_drawn_icons(self):
         import io
 
@@ -409,11 +442,44 @@ class Events(Scratch):
         draw = ImageDraw.Draw(frame)
         draw.ellipse((480, 912, 600, 1012), fill="white")
         self.assertFalse(ready.painted(png(frame)))
+        self.assertFalse(ready.painted(png(Image.new("RGB", (640, 1136), "gray"))))
         for x in [60, 270, 490, 720]:
             draw.rectangle((x, 270, x + 145, 420), fill="white")
         self.assertTrue(ready.painted(png(frame)))
         with self.assertRaises(ValueError):
             ready.wait("booted")
+
+    def test_one_preflight_restart_for_stalled_hosted_simulator_only(self):
+        import ready
+
+        d = "0" * 36
+        env = dict(
+            EDITOR_CI_HOST="github-hosted",
+            GITHUB_ACTIONS="true",
+            GITHUB_REF=controller.REF,
+            EDITOR_REMOTE_QA="1",
+        )
+        with (
+            patch.dict(ready.os.environ, {}, clear=True),
+            patch.object(ready, "wait", side_effect=TimeoutError),
+            patch.object(ready.subprocess, "run") as run,
+        ):
+            self.assertRaises(TimeoutError, ready.ensure, d)
+            run.assert_not_called()
+        with (
+            patch.dict(ready.os.environ, env, clear=True),
+            patch.object(ready, "wait", side_effect=TimeoutError) as waiting,
+            patch.object(ready.subprocess, "run") as run,
+        ):
+            self.assertRaises(TimeoutError, ready.ensure, d)
+            self.assertEqual(waiting.call_count, 2)
+            self.assertEqual(
+                [c.args[0] for c in run.call_args_list],
+                [
+                    ["xcrun", "simctl", "shutdown", d],
+                    ["xcrun", "simctl", "bootstatus", d, "-b"],
+                ],
+            )
 
     def test_real_motion_and_truncated_clip(self):
         file = self.d / "gate.mp4"
