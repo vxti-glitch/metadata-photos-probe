@@ -10,9 +10,9 @@ final class LayoutTests: JourneyBase {
     private func inspect(_ screen: String) throws {
         moment(screen)
         let types: [(XCUIAccessibilityAuditType, String)] = [
-            (.action, "action"), (.hitRegion, "hit"), (.contrast, "contrast"),
+            (.elementDetection, "elements"), (.hitRegion, "hit"), (.contrast, "contrast"),
             (.sufficientElementDescription, "name"), (.textClipped, "clip"),
-            (.trait, "trait"), (.parentChild, "group")
+            (.trait, "trait"), (.dynamicType, "type")
         ]
         let requested = types.reduce(XCUIAccessibilityAuditType()) { $0.union($1.0) }
         try app.performAccessibilityAudit(for: requested) { issue in

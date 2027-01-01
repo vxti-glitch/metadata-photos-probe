@@ -16,6 +16,13 @@ def matrix(mode):
                 )
             ]
         }
+    if mode == "Analysis":
+        return {
+            "include": [
+                dict(host="macos-15", lane="corpus", mode="Media", timeout=30),
+                dict(host="macos-15", lane="small", mode="Visual", timeout=34),
+            ]
+        }
     if mode == "Recovery":
         return {
             "include": [
@@ -32,6 +39,7 @@ def matrix(mode):
         }
     lanes = {
         "Quick": ["native"],
+        "Media": ["corpus"],
         "Release": ["release"],
         "Instrumented": ["release", "sanitizers"],
         "Native": ["native"],

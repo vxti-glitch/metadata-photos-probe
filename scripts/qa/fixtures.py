@@ -1,4 +1,4 @@
-# Python 3.12 · fixtures.py · local Windows QA only
+# Python 3.12 · fixtures.py · Windows or ephemeral Apple QA worker
 """Deterministic engineering inputs generated offline. Never reads a camera roll."""
 
 import argparse
@@ -8,16 +8,26 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 from importlib.metadata import version
 from pathlib import Path
 from zlib import crc32
 
-import imageio_ffmpeg
 import piexif
 from PIL import ImageCms
 
 ENGINE_SHA = "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec"
-FF = Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve()
+HOSTED = (
+    sys.platform == "darwin"
+    and os.environ.get("EDITOR_CI_HOST") == "github-hosted"
+    and os.environ.get("QA_LANE") == "corpus"
+)
+if HOSTED:
+    FF = Path(shutil.which("ffmpeg") or "missing-ffmpeg").resolve(strict=True)
+else:
+    import imageio_ffmpeg
+
+    FF = Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve()
 
 
 def digest(file):
@@ -27,7 +37,7 @@ def digest(file):
 
 def generate(directory):
     run = "fixtures"
-    if digest(FF) != ENGINE_SHA:
+    if not HOSTED and digest(FF) != ENGINE_SHA:
         raise RuntimeError(
             "Review the local FFmpeg dependency before generating inputs."
         )
@@ -438,24 +448,30 @@ def generate(directory):
             "-update",
             "1",
         )
-    ff(
-        add(
-            "W01",
-            "inspect/tile.webp",
-            "inspect",
-            "WebP lossless • unsupported for editing",
-        ),
-        "-f",
-        "lavfi",
-        "-i",
-        "testsrc=s=150x120:r=1:d=1",
-        "-frames:v",
-        "1",
-        "-c:v",
-        "libwebp",
-        "-lossless",
-        "1",
+    webp = add(
+        "W01", "inspect/tile.webp", "inspect", "WebP lossless • unsupported for editing"
     )
+    if HOSTED:
+        chart(base / "tile.png", "150x120", "png", "rgb24")
+        subprocess.run(
+            ["cwebp", "-quiet", "-lossless", base / "tile.png", "-o", webp],
+            check=True,
+            timeout=60,
+        )
+    else:
+        ff(
+            webp,
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=s=150x120:r=1:d=1",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "libwebp",
+            "-lossless",
+            "1",
+        )
     thumbnail = add("JTH", "inputs/thumb.jpg", "photo", "EXIF thumbnail source, 96x64")
     chart(thumbnail, "96x64", "mjpeg", "yuvj420p")
     rich = add(
@@ -558,8 +574,12 @@ def generate(directory):
         "id": run,
         "scope": "Synthetic QA inputs only. Zero device or editor output.",
         "generator": digest(Path(__file__)),
-        "executable": ENGINE_SHA,
-        "dependencies": {n: version(n) for n in ["imageio-ffmpeg", "piexif", "pillow"]},
+        "executable": digest(FF),
+        "dependencies": {
+            n: version(n)
+            for n in ["imageio-ffmpeg", "piexif", "pillow"]
+            if not (HOSTED and n == "imageio-ffmpeg")
+        },
         "cases": index,
     }
     (base / "manifest.json").write_text(
