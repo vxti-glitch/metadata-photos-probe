@@ -405,7 +405,16 @@ class Events(Scratch):
         )
         local.save(
             self.d / "metrics.json",
-            dict(codeSign={"identity": True}, runtime="26.2", model="iPhone SE"),
+            dict(
+                codeSign={"identity": True},
+                runtime="26.2",
+                model="iPhone SE",
+                launchViews=[
+                    [10, 1, 1, 1, 1, 0, 1],
+                    [20, 1, 1, 0, 0, 0, 1],
+                    [50, 1, 1, 0, 0, 1, 0],
+                ],
+            ),
         )
         for sub in ["screens", "clips"]:
             (self.d / sub).mkdir()
@@ -426,6 +435,15 @@ class Events(Scratch):
         )
         local.save(self.d / "visual.json", {"layout": recording})
         receipts.verify(self.d, job, stage)
+        metrics = local.load(self.d / "metrics.json")
+        for bad in (
+            [],
+            [[1, 1, 1, 0, 0, 1, 1]],
+            [[1, 1, 1, 0, 0, 0, 0], [4, 1, 1, 0, 0, 1, 0]],
+        ):
+            local.save(self.d / "metrics.json", metrics | dict(launchViews=bad))
+            self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
+        local.save(self.d / "metrics.json", metrics)
         for change in (
             {"errors": ["movie"]},
             {"nb_read_frames": "99"},

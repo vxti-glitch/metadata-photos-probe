@@ -201,7 +201,7 @@ def extract(folder):
     count = 0
     for movie in sorted(folder.glob("qa-*/clips/*.mp4")):
         output = movie.parent.parent / "motion" / movie.stem
-        item = get_frames(movie, output, 1600)
+        item = get_frames(movie, output)
         captured = load(movie.parent.parent / "visual.json")[movie.stem]
         if item["decoded"] != int(captured["nb_read_frames"]):
             raise ValueError("Unexpected frame count")

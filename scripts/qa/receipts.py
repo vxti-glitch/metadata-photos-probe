@@ -388,6 +388,21 @@ def verify(directory, job, summary):
         and metrics["model"].startswith("iPhone "),
         "simulator identity",
     )
+    if mode == "Visual":
+        trace = metrics.get("launchViews", [])
+        expect(
+            trace
+            and all(
+                len(sample) == 7
+                and type(sample[0]) is int
+                and 0 <= sample[0] < 100000
+                and all(type(flag) is int and flag in (0, 1) for flag in sample[1:])
+                for sample in trace
+            )
+            and trace[-1][1:] == [1, 1, 0, 0, 1, 0]
+            and all(s[5] or not s[2] or s[6] for s in trace),
+            "launch artwork removed before the first rendered view, or still attached after it",
+        )
     if mode == "Documents":
         d = read("checks")["documents"]
         expect(

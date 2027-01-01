@@ -7,7 +7,7 @@ import UIKit
 
 @MainActor
 enum SimulatorProvider {
-    // Observe the default Flutter launch transition on the disposable device.
+    // Observe the UIKit and Flutter launch transition on the disposable device.
     // Store only elapsed milliseconds and view presence flags in Caches.
     static func observeLaunch() {
         guard ProcessInfo.processInfo.arguments.contains("--qa-clock") else { return }
@@ -26,12 +26,13 @@ enum SimulatorProvider {
                 let state = [
                     view == nil ? 0 : 1, view?.window == nil ? 0 : 1,
                     splash == nil ? 0 : 1, splash?.window == nil ? 0 : 1,
-                    controller.isDisplayingFlutterUI ? 1 : 0
+                    controller.isDisplayingFlutterUI ? 1 : 0,
+                    (controller as? EditorViewController)?.launchBackdrop?.window == nil ? 0 : 1
                 ]
                 if samples.last.map({ Array($0.dropFirst()) }) != state {
                     samples.append([t] + state)
                 }
-                if controller.isDisplayingFlutterUI { break }
+                if controller.isDisplayingFlutterUI && state.last == 0 { break }
                 try? await Task.sleep(nanoseconds: 16_000_000)
             }
             let fm = FileManager.default

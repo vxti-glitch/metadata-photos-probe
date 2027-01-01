@@ -59,7 +59,7 @@ if os.environ.get("QA_VIEW_CLOCK"):
     raw = txt(Path(os.environ["QA_VIEW_CLOCK"]))
     samples = json.loads(raw) if raw else []
     if len(samples) > 60 or not all(
-        len(row) == 6
+        len(row) == 7
         and all(type(x) is int for x in row)
         and 0 <= row[0] < 100000
         and set(row[1:]) <= {0, 1}

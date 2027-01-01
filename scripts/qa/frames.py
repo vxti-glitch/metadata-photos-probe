@@ -135,7 +135,7 @@ def selection(frames, step, extra):
     ], bursts
 
 
-def extract(file, output, step=1500, extra=None):
+def extract(file, output, step=1600, extra=None):
     if file.suffix != ".mp4" or not re.fullmatch("[a-z0-9-]{2,96}", file.stem):
         raise ValueError("Requires a sanitized QA video")
     frames = decode(file)
@@ -237,7 +237,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("clip", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--step", type=int, default=1500)
+    parser.add_argument("--step", type=int, default=1600)
     parser.add_argument("--interval", nargs=2, type=int, action="append")
     args = parser.parse_args()
     extract(args.clip, args.output, args.step, args.interval)
