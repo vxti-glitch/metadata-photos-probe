@@ -6,9 +6,36 @@ extension _DraftLoading on _MetadataFormState {
     void populate() {
       if (!datesOnly && profile != null && camera != null) {
         _applySelectedProfile(initial: true);
-      } else {
+      } else if (datesOnly) {
         _apply(
           _standaloneAutomaticDates(MetadataPatch(), widget.session),
+          notify: false,
+        );
+      } else {
+        // An unknown phone has no hardware profile. Continue to prepare
+        // independent values once for every compatible file in the selection.
+        final fields = supported;
+        final edits = settings.withoutLocation().independent(
+          widget.session.inspection.kind,
+          random,
+          DateTime.now(),
+        );
+        final dates = _completeGeneratedDateFamily(
+          MetadataPatch(
+            values: {
+              for (final e in edits.values.entries)
+                if (linkedDateFields.contains(e.key)) e.key: e.value,
+            },
+          ),
+        );
+        _generatedDateFamily = dates;
+        _apply(
+          MetadataPatch(
+            values: {
+              for (final e in {...edits.values, ...dates.values}.entries)
+                if (fields.contains(e.key)) e.key: e.value,
+            },
+          ),
           notify: false,
         );
       }

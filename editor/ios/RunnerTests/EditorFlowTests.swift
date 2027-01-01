@@ -17,6 +17,10 @@ final class EditorFlowTests: XCTestCase {
     private var saved: [String: String] = [:]
     private var archives = 0
     private var visits = 0
+    private var plans: [[String: Any]] = []
+    private var sourcePNG = Data()
+    private var copyPNG = Data()
+    private var exportZIP = Data()
 
     func testEditorThroughPlatformChannels() async throws {
         let bundle = Bundle(for: Self.self)
@@ -24,7 +28,7 @@ final class EditorFlowTests: XCTestCase {
             throw XCTSkip("Use build-editor-macos.sh to supply synthetic media and the simulator target.")
         }
         let fileManager = FileManager.default
-        directory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        directory = fileManager.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: directory) }
         let engine = FlutterEngine(name: "editor-journey")
@@ -57,11 +61,13 @@ final class EditorFlowTests: XCTestCase {
                     let name = try XCTUnwrap(call.arguments as? String)
                     guard ["single", "mixed", "resume"].contains(name) else { throw NativeMediaError.invalidArgument }
                     let root = directory.appendingPathComponent(name == "single" ? "one" : "batch")
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                     let store = NativeSessionStore(authorize: {
                         try await MainActor.run {
                             guard service.allowsAccess else { throw NativeMediaError.invalidArgument }
                         }
                     }, root: root.appendingPathComponent("Workspace", isDirectory: true),
+                       previousRoot: root.appendingPathComponent("NativeMediaSessions", isDirectory: true),
                        autoExportRoot: root.appendingPathComponent("Processed Media", isDirectory: true))
                     let media = NativeMediaBridge(messenger: engine.binaryMessenger, store: store, license: service)
                     bridge = media
@@ -82,7 +88,11 @@ final class EditorFlowTests: XCTestCase {
                     print("EDITOR_FLOW \(call.arguments as? String ?? "")")
                     reply(nil)
                 case "check":
-                    let expected = try XCTUnwrap(call.arguments as? [String: String])
+                    let record = try XCTUnwrap(call.arguments as? [String: Any])
+                    let expected = try XCTUnwrap(record["outputs"] as? [String: String])
+                    let batch = try XCTUnwrap(record["plans"] as? [[String: Any]])
+                    XCTAssertEqual(batch.count, expected.count)
+                    plans += batch
                     XCTAssertEqual(saved, expected, "Files provider did not receive every verified byte stream")
                     XCTAssertTrue(samples.isEmpty)
                     saved = [:]
@@ -90,6 +100,17 @@ final class EditorFlowTests: XCTestCase {
                 case "passed":
                     XCTAssertEqual(visits, 3)
                     XCTAssertEqual(archives, 1)
+                    XCTAssertFalse(copyPNG.isEmpty || sourcePNG.isEmpty || exportZIP.isEmpty)
+                    // Only the synthetic inputs supplied by this class can enter these two workspaces.
+                    let evidence: [String: Any] = [
+                        "editorFlowSchema": 1, "plans": plans, "screenshot": sourcePNG.base64EncodedString(),
+                        "copy": copyPNG.base64EncodedString(), "archive": exportZIP.base64EncodedString()
+                    ]
+                    let item = XCTAttachment(data: try JSONSerialization.data(withJSONObject: evidence, options: .sortedKeys),
+                                             uniformTypeIdentifier: "public.json")
+                    item.name = "Editor-flow.json"
+                    item.lifetime = .keepAlways
+                    add(item)
                     print("EDITOR_FLOW_OK \(call.arguments as? String ?? "")")
                     reply(nil)
                     done.fulfill()
@@ -123,6 +144,7 @@ final class EditorFlowTests: XCTestCase {
             }
             let path = directory.appendingPathComponent("Screenshot.png")
             try png.write(to: path, options: .withoutOverwriting)
+            sourcePNG = png
             return [path]
         }
         let kinds = ["mp4", "jpeg", "heic", "png", "mov"]
@@ -148,7 +170,9 @@ final class EditorFlowTests: XCTestCase {
                 archives += 1
                 let data = try Data(contentsOf: copy, options: .mappedIfSafe)
                 XCTAssertTrue(data.starts(with: [0x50, 0x4b, 3, 4]))
+                exportZIP = data
             } else {
+                if visits == 1 { copyPNG = try Data(contentsOf: copy) }
                 XCTAssertNil(saved.updateValue(digest, forKey: copy.lastPathComponent))
             }
             return copy

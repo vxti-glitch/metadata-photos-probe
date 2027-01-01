@@ -353,11 +353,26 @@ class MetadataPatch {
       values.length == other.values.length &&
       values.entries.every((e) {
         final otherVal = other.values[e.key];
-        if (otherVal == e.value) return true;
-        if (otherVal is num && e.value is num) {
-          return (otherVal - (e.value as num)).abs() <= 1e-7;
+        final value = e.value;
+        if (value is! num || otherVal is! num) return otherVal == value;
+        if (!value.isFinite || !otherVal.isFinite) return false;
+        if (value == otherVal) return true;
+        // JSON/NSNumber may change the final bits of a fractional value.
+        // A fixed epsilon would equate distinct short exposures near zero.
+        if (const {
+          'iso',
+          'flash',
+          'meteringMode',
+          'focalLength35mm',
+          'whiteBalance',
+          'rating',
+        }.contains(e.key)) {
+          return false;
         }
-        return false;
+        final scale = value.abs() > otherVal.abs()
+            ? value.abs()
+            : otherVal.abs();
+        return (otherVal - value).abs() <= scale * 2e-15;
       }) &&
       removals.length == other.removals.length &&
       removals.every(other.removals.contains);

@@ -66,6 +66,10 @@ end
   target.build_configurations.each do |configuration|
     configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
     configuration.build_settings['SWIFT_VERSION'] = '5.0'
+    if directory == 'RunnerTests' && ENV['EDITOR_DISPOSABLE_PHOTOS'] == '1' &&
+       ENV['GITHUB_ACTIONS'] == 'true' && ENV['EDITOR_CI_HOST'] == 'github-hosted'
+      configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
+    end
     configuration.build_settings['ENABLE_USER_SCRIPT_SANDBOXING'] = 'NO'
     configuration.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = directory == 'Runner' ?
       'com.vxtiglitch.metadataeditor' : 'com.vxtiglitch.metadataeditor.RunnerTests'

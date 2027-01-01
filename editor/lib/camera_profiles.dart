@@ -248,6 +248,7 @@ class RandomizationSettings {
     Random random,
     DateTime now, {
     Set<String>? supportedFields,
+    bool includePhotoDirection = false,
   }) {
     final invalid = validate();
     if (invalid != null) throw FormatException(invalid);
@@ -262,7 +263,14 @@ class RandomizationSettings {
         profile.model.startsWith('iPhone')) {
       values['hostComputer'] = 'iPhone';
     }
-    values.addAll(independent(kind, random, now).values);
+    values.addAll(
+      independent(
+        kind,
+        random,
+        now,
+        includePhotoDirection: includePhotoDirection,
+      ).values,
+    );
     if (randomizeSoftware && sampling.software.isEmpty) {
       final versions = profile.randomization['software'];
       if (versions is List && versions.isNotEmpty) {
@@ -276,7 +284,12 @@ class RandomizationSettings {
     return MetadataPatch(values: values);
   }
 
-  MetadataPatch independent(MediaKind kind, Random random, DateTime now) {
+  MetadataPatch independent(
+    MediaKind kind,
+    Random random,
+    DateTime now, {
+    bool includePhotoDirection = false,
+  }) {
     final invalid = validate();
     if (invalid != null) throw FormatException(invalid);
     final values = <String, Object>{};
@@ -351,7 +364,8 @@ class RandomizationSettings {
           ? longitude!
           : ((longitude! + delta * 180 / pi + 540) % 360) - 180;
       if (altitude != null) values['altitude'] = altitude!;
-      if (sampling.direction != null && kind.isImage) {
+      if (sampling.direction != null &&
+          (kind.isImage || includePhotoDirection)) {
         values['imageDirection'] = sampling.direction!;
       }
     }

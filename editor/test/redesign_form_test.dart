@@ -374,7 +374,7 @@ void main() {
   );
 
   testWidgets(
-    'unknown phone prepares dates without inventing brand or camera metadata',
+    'unknown phone prepares dates and exposure without inventing brand or camera metadata',
     (tester) async {
       final bridge = FakeMediaBridge()
         ..sessions = [fixture()]
@@ -391,6 +391,8 @@ void main() {
       await tap(tester, 'primaryreviewAction');
       final patch = controller.sessions.single.processing!.metadataPatch!;
       expect(patch.values['dateTimeOriginal'], isNotEmpty);
+      expect(patch.values['iso'], inInclusiveRange(40, 1000));
+      expect(patch.values['exposureTime'], isPositive);
       expect(patch.values.keys, isNot(contains('make')));
       expect(patch.values.keys, isNot(contains('model')));
       expect(patch.values.keys, isNot(contains('lensModel')));

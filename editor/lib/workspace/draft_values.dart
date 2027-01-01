@@ -232,6 +232,7 @@ extension _DraftValues on _MetadataFormState {
       source.inspection.kind,
       random,
       DateTime.now(),
+      includePhotoDirection: fields.contains('imageDirection'),
     );
     final dates = _completeGeneratedDateFamily(
       MetadataPatch(

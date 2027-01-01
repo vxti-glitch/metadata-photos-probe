@@ -80,9 +80,24 @@ class DraftGenerator {
     final result = {...next.values};
     final removals = {...next.removals};
     // With no known model only independent date, exposure and location fields qualify.
+    // A movie can be first in a mixed batch. Generate one shared location,
+    // including its direction when at least one destination can store it.
+    final includeDirection = writable.contains('imageDirection');
     final raw = pair == null
-        ? settings.independent(source, random, now)
-        : settings.generate(pair.model, pair.lens, source, random, now);
+        ? settings.independent(
+            source,
+            random,
+            now,
+            includePhotoDirection: includeDirection,
+          )
+        : settings.generate(
+            pair.model,
+            pair.lens,
+            source,
+            random,
+            now,
+            includePhotoDirection: includeDirection,
+          );
     final candidates = {
       ...linkedDateFields,
       ...linkedCameraFields,

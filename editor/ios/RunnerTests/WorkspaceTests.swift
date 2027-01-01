@@ -857,6 +857,49 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testRoundedRetryUsesOriginalFrozenValuesAndDoesNotWriteTwice() async throws {
+        let failing = NativeSessionStore(authorize: {}, root: root, previousRoot: old,
+            metadataProcessOperation: { _, _, _ in throw NativeMediaError.processing })
+        let original = try await failing.importFile(image)
+        let names = try await failing.reserveOutputNames(sessionIDs: [original.id])
+        let id = UUID().uuidString
+        let name = try XCTUnwrap(names[original.id.uuidString])
+        func request(_ exposure: Double, _ attempt: Int, make: String = "Apple", iso: Int = 320,
+                     longitude: Double = 135.456789) throws -> WorkspaceWire.ExecutePlan {
+            let values: [String: Any] = ["make": make, "exposureTime": exposure, "iso": iso,
+                                         "latitude": -12.125, "longitude": longitude]
+            return try WorkspaceWire.ExecutePlan([
+                "version": 2, "sessionId": original.id.uuidString, "planId": id, "attempt": attempt,
+                "sourceDigest": original.sourceSHA256, "expectedName": name, "automaticSave": false,
+                "patch": ["values": values, "removals": [String]()] as [String: Any]
+            ] as [String: Any])
+        }
+        let first = try request(1.0 / 120, 1)
+        do {
+            _ = try await failing.execute(first)
+            XCTFail("The fixture must fail after the first checkpoint")
+        } catch NativeMediaError.processing {}
+        let clean = workspace()
+        let rounded = try request(0.008333333333333337, 2, longitude: 135.45678900000002)
+        XCTAssertNotEqual(first.patch, rounded.patch)
+        for other in [try request(1.0 / 60, 2), try request(1.0 / 120, 2, make: "Other"),
+                      try request(1.0 / 120, 2, iso: 321), try request(1.0 / 120, 2, longitude: 135.456790)] {
+            do {
+                _ = try await clean.execute(other)
+                XCTFail("Changed plan accepted as a retry")
+            } catch NativeMediaError.invalidArgument {}
+        }
+        let retry = try await clean.execute(rounded)
+        let receipt = try XCTUnwrap(retry.processing)
+        XCTAssertEqual(receipt.metadataPatch, first.patch)
+        let reopened = workspace()
+        let replay = try await reopened.execute(rounded)
+        XCTAssertEqual(replay.processing?.id, receipt.id)
+        XCTAssertEqual(replay.processing?.outputSHA256, receipt.outputSHA256)
+        XCTAssertTrue(replay.history.isEmpty)
+        XCTAssertEqual(try WholeFileDigest.sha256(image), original.sourceSHA256)
+    }
+
     func testRealEditCrashReplayAndNoDuplicateDelivery() async throws {
         let store = workspace()
         let source = try await store.importFile(image)

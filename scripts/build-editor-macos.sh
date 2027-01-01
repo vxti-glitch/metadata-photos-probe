@@ -90,29 +90,51 @@ python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"
 TZ=America/New_York "$task_flutter" --suppress-analytics test --dart-define=REQUIRE_DST=true --reporter expanded 2>&1 | tee "$task_build/evidence/flutter-tests.log"
 # Generates the current Flutter framework and local plugin package before Xcode resolves it.
 "$task_flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target=test/simulator_flow.dart 2>&1 | tee "$task_build/evidence/flutter-ios-configuration.log"
+# Exercise PhotoKit only on the hosted CI machine's disposable simulator.
+unset EDITOR_DISPOSABLE_PHOTOS
+if [[ "${GITHUB_ACTIONS:-}" == true && "${EDITOR_CI_HOST:-}" == github-hosted && "${EDITOR_GENERATED_MOVIES:-}" == 1 ]]; then
+  export EDITOR_DISPOSABLE_PHOTOS=1
+fi
 ruby "$task_root/scripts/editor-sync-project.rb" 2>&1 | tee "$task_build/evidence/project-sync.log"
 task_destination="$(python3 "$task_root/scripts/select-simulator.py" "$task_expected_sdk" 2>"$task_build/evidence/simulator.txt")"
 cat "$task_build/evidence/simulator.txt"
-# Hosted tests share one Flutter app process. Serial execution avoids simulator clones and
-# makes session/import failures attributable to one test without masking a failing result.
+# Serial execution ensures the host, permission grant and tests use the same simulator.
+task_simulator_id="${task_destination##*id=}"
+task_simulator_app="$task_build/DerivedData/Build/Products/Debug-iphonesimulator/Runner.app"
+task_xcode=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug
+  -destination "$task_destination" -derivedDataPath "$task_build/DerivedData" -parallel-testing-enabled NO
+  FLUTTER_TARGET=test/simulator_flow.dart CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
+task_test_action=test
+if [[ "${EDITOR_DISPOSABLE_PHOTOS:-}" == 1 ]]; then
+  "${task_xcode[@]}" build-for-testing 2>&1 | tee "$task_build/evidence/native-compile.log"
+  xcrun simctl bootstatus "$task_simulator_id" -b
+  xcrun simctl install "$task_simulator_id" "$task_simulator_app"
+  xcrun simctl privacy "$task_simulator_id" grant photos com.vxtiglitch.metadataeditor
+  task_test_action=test-without-building
+fi
 set +e
-xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
-  -destination "$task_destination" -derivedDataPath "$task_build/DerivedData" \
-  -resultBundlePath "$task_build/NativeTests.xcresult" -parallel-testing-enabled NO test \
-  FLUTTER_TARGET=test/simulator_flow.dart CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee "$task_build/evidence/native-tests.log"
+"${task_xcode[@]}" -resultBundlePath "$task_build/NativeTests.xcresult" "$task_test_action" \
+  2>&1 | tee "$task_build/evidence/native-tests.log"
 task_native_status=${PIPESTATUS[0]}
 set -e
 printf '%s\n' "$task_native_status" > "$task_build/evidence/native-test-exit.txt"
 python3 "$task_root/scripts/editor-test-results.py" --result "$task_build/NativeTests.xcresult" \
   --evidence "$task_build/evidence" 2>&1 | tee "$task_build/evidence/native-test-diagnostics.txt" || true
 [[ "$task_native_status" == 0 ]] || exit "$task_native_status"
+if [[ "${EDITOR_DISPOSABLE_PHOTOS:-}" == 1 ]]; then
+  [[ -s "$task_build/evidence/editor-flow.json" ]] || { printf '%s\n' 'Missing exported editor test data.' >&2; exit 1; }
+fi
 # Never ship an archive if the actual Flutter-to-native customer journey was skipped.
 grep -Eq 'testEditorThroughPlatformChannels.*passed' "$task_build/evidence/native-tests.log" || {
   printf '%s\n' 'Editor channel journey did not pass.' >&2
   exit 1
 }
-task_simulator_id="${task_destination##*id=}"
-task_simulator_app="$task_build/DerivedData/Build/Products/Debug-iphonesimulator/Runner.app"
+if [[ "${EDITOR_DISPOSABLE_PHOTOS:-}" == 1 ]]; then
+  grep -Eq 'testDisposablePhotosOriginalEditSaveAndReimport.*passed' "$task_build/evidence/native-tests.log" || {
+    printf '%s\n' 'PhotoKit round trip did not pass.' >&2
+    exit 1
+  }
+fi
 [[ -d "$task_simulator_app" ]] || { printf '%s\n' 'Simulator test build did not produce the editor app.' >&2; exit 1; }
 if ! xcrun simctl list devices booted | grep -Fq "$task_simulator_id"; then
   xcrun simctl boot "$task_simulator_id"

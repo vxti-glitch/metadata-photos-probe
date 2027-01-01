@@ -22,6 +22,24 @@ struct FrozenPlan: Codable, Equatable {
         patch = MetadataPatch(values: request.patch.values, removals: request.patch.removals.sorted())
         automaticSave = request.automaticSave
     }
+
+    // A Flutter journal passes through JSONSerialization before a retry.
+    // Accept only last-bit numeric noise, and always execute the stored plan.
+    func matchesRetry(_ next: FrozenPlan) -> Bool {
+        guard schema == next.schema, policy == next.policy, session == next.session,
+              source == next.source, name == next.name, automaticSave == next.automaticSave,
+              patch.removals == next.patch.removals, patch.values.count == next.patch.values.count else {
+            return false
+        }
+        for (key, original) in patch.values {
+            guard let incoming = next.patch.values[key] else { return false }
+            if original == incoming { continue }
+            guard let a = original.number, let b = incoming.number, a.isFinite, b.isFinite,
+                  !["iso", "flash", "rating", "whiteBalance", "meteringMode", "focalLength35mm"].contains(key),
+                  abs(a - b) <= max(abs(a), abs(b)) * 2e-15 else { return false }
+        }
+        return true
+    }
 }
 
 extension NativeSessionStore {
@@ -31,7 +49,7 @@ extension NativeSessionStore {
         guard activePlan == nil else { throw NativeMediaError.busy }
         activePlan = request.planId
         defer { activePlan = nil }
-        let plan = FrozenPlan(request)
+        var plan = FrozenPlan(request)
         let key = request.planId.uuidString
         guard let ledger, let item = sessions.first(where: { $0.id == plan.session }),
               item.sourceSHA256 == plan.source,
@@ -41,7 +59,10 @@ extension NativeSessionStore {
         try plan.patch.validate()
         let stored = try ledger.read(.plans, key)
         if let stored {
-            guard try JSONDecoder().decode(FrozenPlan.self, from: stored) == plan else { throw NativeMediaError.invalidArgument }
+            let frozen = try JSONDecoder().decode(FrozenPlan.self, from: stored)
+            guard frozen.matchesRetry(plan) else { throw NativeMediaError.invalidArgument }
+            try frozen.patch.validate()
+            plan = frozen
         }
         if let receipt = try ledger.read(.prepared, key) {
             guard stored != nil, let output = item.processing, output.planID == request.planId,

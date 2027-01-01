@@ -1,7 +1,7 @@
 // Dart · simulator_flow.dart · Flutter · simulator-only editor journey
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +12,10 @@ import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/license_gate.dart';
 import 'package:metadata_editor/main.dart' as production;
 import 'package:metadata_editor/media_bridge.dart';
+import 'package:metadata_editor/media_models.dart' show MediaKind;
 import 'package:metadata_editor/workspace/delivery.dart';
+
+import 'simulator_fields.dart';
 
 // The default simulator launch still tests the unmodified activation screen.
 void main() => production.main();
@@ -123,6 +126,13 @@ class _Flow {
     );
     await waitFor(() => c.ready && !c.busy);
     require(!c.receiptIssue && c.damagedJobs == 0, 'Damaged startup data');
+    for (final kind in MediaKind.values) {
+      final expected = kind.isImage ? imageFields : videoFields;
+      require(
+        setEquals(c.capabilities!.fieldsFor(kind), expected),
+        'Unsupported field list for ${kind.name}',
+      );
+    }
     if (workspace != 'resume') {
       require(c.sessions.isEmpty, 'Unexpected initial workspace');
       final model = (await loadCameraProfiles()).firstWhere(
@@ -223,7 +233,23 @@ class _Flow {
       'Missing delivery receipt',
     );
     if (to == Destination.files) {
-      await _control.invokeMethod<void>('check', outputs);
+      await _control.invokeMethod<void>('check', {
+        'outputs': outputs,
+        'plans': [
+          for (final item in copies)
+            {
+              'name': item.processing!.outputDisplayName!,
+              'digest': item.processing!.outputDigest!,
+              'source': item.sourceDigest!,
+              'kind': item.inspection.kind.name,
+              'patch': c.queue
+                  .singleWhere((row) => row.sessionId == item.id)
+                  .patch
+                  .toMap(),
+              'status': item.processing!.integrity.status.name,
+            },
+        ],
+      });
     }
   }
 

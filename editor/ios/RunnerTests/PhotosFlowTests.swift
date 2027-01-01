@@ -1,0 +1,88 @@
+// Swift · PhotosFlowTests.swift · iOS Simulator · hosted runner's disposable library only
+#if targetEnvironment(simulator) && EDITOR_DISPOSABLE_PHOTOS
+import Photos
+import ProbeCore
+import XCTest
+@testable import Runner
+
+@MainActor
+final class PhotosFlowTests: XCTestCase {
+    private func original(_ name: String, isVideo: Bool) async throws -> PHAssetResource {
+        // The hosted simulator is discarded after the job. Query only assets
+        // created under this test's unique filenames. Do not modify originals.
+        for _ in 0..<30 {
+            let assets = PHAsset.fetchAssets(with: isVideo ? .video : .image, options: nil)
+            for index in 0..<assets.count {
+                let asset = assets.object(at: index)
+                let resources = PHAssetResource.assetResources(for: asset)
+                if resources.contains(where: { $0.originalFilename == name }) {
+                    let chosen = try ImportSource.original.photoIndex(video: isVideo,
+                        live: asset.mediaSubtypes.contains(.photoLive), types: resources.map(\.type))
+                    XCTAssertEqual(resources[chosen].originalFilename, name)
+                    return resources[chosen]
+                }
+            }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        throw NativeMediaError.notFound
+    }
+
+    func testDisposablePhotosOriginalEditSaveAndReimport() async throws {
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized,
+              PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized else {
+            return XCTFail("Expected a pre-authorized disposable simulator library")
+        }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let service = try await editorTestLicense()
+        let store = NativeSessionStore(authorize: {
+            try await MainActor.run {
+                guard service.allowsAccess else { throw NativeMediaError.invalidArgument }
+            }
+        }, root: folder.appendingPathComponent("workspace"), previousRoot: folder.appendingPathComponent("prior"))
+        let bundle = Bundle(for: Self.self)
+        let fixtures = [("png", "png"), ("jpeg", "jpeg"), ("heic", "heic"),
+                        ("portrait20", "mp4"), ("variable44", "mp4"), ("mov", "mov")]
+        var roundTrips = 0
+        for (sample, ext) in fixtures {
+            print("EDITOR_PHOTOS \(sample) start")
+            let source = try XCTUnwrap(bundle.url(forResource: sample + "-source", withExtension: ext))
+            let input = folder.appendingPathComponent("Test_\(UUID().uuidString).\(ext.uppercased())")
+            try fm.copyItem(at: source, to: input)
+            let video = ext == "mp4" || ext == "mov"
+            let firstDigest = try WholeFileDigest.sha256(input)
+            try await PhotosResource.addPermission()
+            try await PhotosResource.add([input])
+            let first = try await original(input.lastPathComponent, isVideo: video)
+            let imported = try await store.importPhotoResource(first)
+            XCTAssertEqual(imported.sourceSHA256, firstDigest)
+            XCTAssertEqual(imported.origin, "Photos original")
+            let stamp = video ? "2026-05-19T14:24:38+00:00" : "2026:05:19 14:24:38"
+            let patch = MetadataPatch(values: [
+                "make": .string("Apple"), "model": .string("iPhone 15 Pro Max"),
+                "iso": .number(275), "exposureTime": .number(1.0/120), "dateTimeOriginal": .string(stamp),
+                "latitude": .number(-12.125), "longitude": .number(135.375)
+            ])
+            let result = try await store.processMetadata(sessionID: imported.id, patch: patch)
+            let output = try XCTUnwrap(result.processing)
+            let pending = try await store.prepareDelivery(.photos, items: [(imported.id, output.id, true)])
+            let copy = try XCTUnwrap(pending.files.first)
+            try await PhotosResource.add(pending.files)
+            try await store.finishDelivery(pending, outcome: .saved)
+            let second = try await original(copy.lastPathComponent, isVideo: video)
+            let verified = try await store.importPhotoResource(second)
+            XCTAssertEqual(verified.sourceSHA256, output.outputSHA256)
+            XCTAssertNotEqual(verified.sourceSHA256, firstDigest)
+            XCTAssertEqual(verified.inspection.metadata["model"], "iPhone 15 Pro Max")
+            XCTAssertEqual(verified.inspection.metadata["make"], "Apple")
+            XCTAssertEqual(try WholeFileDigest.sha256(input), firstDigest)
+            XCTAssertEqual(try WholeFileDigest.sha256(copy), output.outputSHA256)
+            print("EDITOR_PHOTOS \(sample) reimported")
+            roundTrips += 1
+        }
+        XCTAssertEqual(roundTrips, fixtures.count)
+    }
+}
+#endif

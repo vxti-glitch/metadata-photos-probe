@@ -19,7 +19,7 @@ def export_journey(result, evidence, errors):
             return
         packages = []
         for entry in folder.rglob("*"):
-            if not entry.is_file() or entry.is_symlink() or entry.stat().st_size > 8 * 1024 * 1024:
+            if not entry.is_file() or entry.is_symlink() or entry.stat().st_size > 28 * 1024 * 1024:
                 continue
             data = entry.read_bytes()
             if data[:1] != b"{":
@@ -27,6 +27,13 @@ def export_journey(result, evidence, errors):
             try:
                 item = json.loads(data)
             except (json.JSONDecodeError, UnicodeError):
+                continue
+            if isinstance(item, dict) and item.get("editorFlowSchema") == 1:
+                expected = {"editorFlowSchema", "plans", "screenshot", "copy", "archive"}
+                if (set(item) != expected or not 6 <= len(item["plans"]) <= 11 or
+                        any(token in data for token in [b'"previewPath"', b"/Users/", b"/private/var/", b"/Containers/"])):
+                    raise ValueError("Unexpected content in editor flow evidence")
+                (evidence / "editor-flow.json").write_bytes(data)
                 continue
             if not isinstance(item, dict) or item.get("journeySchema") != 1:
                 continue
