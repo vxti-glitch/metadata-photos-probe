@@ -49,7 +49,10 @@ class SaveOptions extends StatelessWidget {
     final recent = controller.receipts.where(
       (e) => selected.contains(e.output),
     );
-    final needsCheck = recent.any((e) => e.pending) || controller.receiptIssue;
+    final needsCheck =
+        recent.any((e) => e.pending) ||
+        controller.receiptIssue ||
+        selected.any(controller.hasUnconfirmedDelivery);
     final detail = needsCheck
         ? 'Check the destination before saving again.'
         : recent.isEmpty
@@ -265,7 +268,8 @@ class _SaveScreenState extends State<SaveScreen> {
     final previous = receipts.where(
       (r) => r.destination == destination && r.duplicateRisk,
     );
-    final repeat = previous.isNotEmpty;
+    final uncertain = chosen.any((id) => c.checkRepeat(id, destination));
+    final repeat = uncertain || previous.isNotEmpty;
     final photos = destination == Destination.photos;
     if (repeat || photos || c.preferences.confirmSave) {
       setState(() => confirming = true);
@@ -284,7 +288,9 @@ class _SaveScreenState extends State<SaveScreen> {
             [
               if (!repeat && !photos)
                 'Send ${send.length} ${send.length == 1 ? 'copy' : 'copies'} to ${destination.label}? Your originals stay unchanged.',
-              if (repeat)
+              if (uncertain)
+                'Check the destination first. Trying again can create duplicates.'
+              else if (repeat)
                 'A previous handoff was confirmed. This can create duplicates.',
               if (photos)
                 'Photos will add ${send.length} new ${send.length == 1 ? "item" : "items"}. It can display the source app. The original stays unchanged.',
@@ -451,6 +457,7 @@ class _SaveScreenState extends State<SaveScreen> {
                     r.outcome == SaveOutcome.missing),
           )
           .toList();
+      final uncertain = chosen.any((id) => c.checkRepeat(id, destination));
       final status = held
           ? 'Return to the editor to review the unfinished edit.'
           : recheck
@@ -459,7 +466,7 @@ class _SaveScreenState extends State<SaveScreen> {
                 : 'Check the selected copies again after reopening the app.')
           : large
           ? 'Choose fewer copies or export files separately. A ZIP must be under 4 GB.'
-          : pending
+          : pending || uncertain
           ? 'Check your last save before trying again.'
           : incomplete
           ? 'Review the limitations for each selected file.'

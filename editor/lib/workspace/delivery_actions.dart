@@ -26,36 +26,117 @@ extension DeliveryActions on EditorController {
     }).toList();
   }
 
-  Future<void> _readDeliveries() async {
+  Future<void> _readDeliveries({bool explicit = false}) async {
     final api = bridge;
     if (api is! DeliveryService) return;
     try {
       receipts = await (api as DeliveryService).deliveryHistory();
-      receiptIssue = false;
+      final active = _sessions.map((s) => s.processing?.id).toSet();
+      _uncertainSaves.removeWhere((key) => !active.contains(key.$1));
+      if (explicit) receiptIssue = false;
     } catch (_) {
       receiptIssue = true;
     }
   }
 
   Future<void> refreshDeliveries() => _run(EditorOperation.loading, (_) async {
-    await _readDeliveries();
+    await _readDeliveries(explicit: true);
     if (receiptIssue) {
       throw const FormatException(
         'Check the destination before saving again. Save history is unavailable.',
       );
     }
   });
+  bool hasUnconfirmedDelivery(String id) =>
+      _uncertainSaves.any((key) => key.$1 == id);
+  bool checkRepeat(String id, Destination destination) =>
+      _uncertainSaves.contains((id, destination));
+
+  // A provider completion alone cannot certify a multi-file export. Read the
+  // journal committed by Swift before telling the editor what happened.
+  Future<void> _confirmDelivery(
+    int generation,
+    Destination destination,
+    Set<String> outputs,
+    SaveOutcome expected, {
+    List<SaveReceipt>? reply,
+  }) async {
+    final prior = {
+      for (final r in receipts)
+        if (r.destination == destination && r.duplicateRisk)
+          r.output: r.outcome.completed ? r.outcome : r.earlier,
+    };
+    await _readDeliveries();
+    _deliveryReadGeneration = generation;
+    if (!_current(generation)) return;
+    final rows = <String, SaveReceipt>{};
+    for (final r in receipts) {
+      if (r.destination != destination || !outputs.contains(r.output)) continue;
+      if (rows.containsKey(r.output)) receiptIssue = true;
+      rows[r.output] = r;
+    }
+    final unresolved = <String>{};
+    for (final id in outputs) {
+      final row = rows[id];
+      if (receiptIssue ||
+          row == null ||
+          row.outcome != expected ||
+          (prior.containsKey(id) && row.earlier != prior[id]) ||
+          (reply != null &&
+              !reply.any(
+                (r) =>
+                    r.output == id &&
+                    r.destination == destination &&
+                    r.outcome == expected,
+              ))) {
+        unresolved.add(id);
+      } else {
+        _uncertainSaves.remove((id, destination));
+      }
+    }
+    if (unresolved.isEmpty) return;
+    for (final id in unresolved) {
+      if (rows[id]?.pending == true && !receiptIssue) continue;
+      _uncertainSaves.add((id, destination));
+      receiptIssue = true;
+    }
+    throw PlatformException(
+      code: 'save_uncertain',
+      message: expected == SaveOutcome.seen || expected == SaveOutcome.missing
+          ? 'Couldn’t confirm your choice. Check the save history.'
+          : 'Couldn’t confirm the save. Check the destination before retrying.',
+    );
+  }
+
   Future<void> checkDestination(SaveReceipt receipt, bool found) =>
-      _run(EditorOperation.exporting, (_) async {
+      _run(EditorOperation.exporting, (generation) async {
         final api = bridge;
-        if (!receipt.pending || api is! DeliveryService) {
+        final current = receipts
+            .where(
+              (r) =>
+                  r.output == receipt.output &&
+                  r.destination == receipt.destination &&
+                  r.pending &&
+                  r.time == receipt.time &&
+                  r.earlier == receipt.earlier,
+            )
+            .singleOrNull;
+        if (!receipt.pending || api is! DeliveryService || current == null) {
           throw const FormatException('Reopen your save details.');
         }
-        receipts = await (api as DeliveryService).checkDestination(
-          receipt,
+        final reply = await (api as DeliveryService).checkDestination(
+          current,
           found,
         );
-        receiptIssue = false;
+        if (!_current(generation)) return;
+        await _confirmDelivery(
+          generation,
+          current.destination,
+          {current.output},
+          found ? SaveOutcome.seen : SaveOutcome.missing,
+          reply: reply,
+        );
+        if (!_current(generation)) return;
         notice = found
             ? 'Marked as found by you.'
             : 'Marked as missing. Save again when ready.';
@@ -245,12 +326,37 @@ extension DeliveryActions on EditorController {
           'Check the destination before saving another copy.',
         );
       }
+      if (!permitRepeat && ids.any((id) => checkRepeat(id, where))) {
+        throw const FormatException(
+          'Check the destination. Use Save options if you need another copy.',
+        );
+      }
       if (!permitRepeat && existing.any((r) => r.duplicateRisk)) {
         throw const FormatException(
           'You already saved or shared this copy. Use Save options to make another copy.',
         );
       }
-      done = await (api as DeliveryService).deliver(where, targets);
+      try {
+        done = await (api as DeliveryService).deliver(where, targets);
+      } catch (failure) {
+        if (failure is FormatException ||
+            (failure is PlatformException &&
+                failure.code == 'save_uncertain')) {
+          _uncertainSaves.addAll(ids.map((id) => (id, where)));
+        }
+        rethrow;
+      }
+      if (!_current(generation)) return;
+      await _confirmDelivery(
+        generation,
+        where,
+        ids,
+        !done
+            ? SaveOutcome.canceled
+            : where == Destination.share
+            ? SaveOutcome.handedOff
+            : SaveOutcome.saved,
+      );
     } else if (where == Destination.files || where == Destination.share) {
       final external = where == Destination.share;
       if (batch || targets.length > 1) {

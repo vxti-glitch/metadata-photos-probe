@@ -55,6 +55,9 @@ class DeliveryLab extends DurableLab implements DeliveryService {
     if (waiting != null) await waiting!.future;
     for (final row in targets) {
       final id = row['processingId'] as String;
+      final prior = results
+          .where((r) => r.output == id && r.destination == destination)
+          .singleOrNull;
       results.removeWhere(
         (r) => r.output == id && r.destination == destination,
       );
@@ -70,6 +73,9 @@ class DeliveryLab extends DurableLab implements DeliveryService {
               ? SaveOutcome.handedOff
               : SaveOutcome.saved,
           DateTime.utc(2026, 10, 12, 19, 8),
+          earlier: prior != null && prior.outcome.completed
+              ? prior.outcome
+              : prior?.earlier,
         ),
       );
     }

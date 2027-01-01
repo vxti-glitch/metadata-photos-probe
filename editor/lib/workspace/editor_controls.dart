@@ -167,6 +167,7 @@ extension _EditorControls on _MetadataFormState {
           .map((item) => item.processing?.id)
           .whereType<String>()
           .toSet();
+      if (ids.any((id) => c.checkRepeat(id, target))) return true;
       return c.receipts.any(
         (r) =>
             ids.contains(r.output) &&

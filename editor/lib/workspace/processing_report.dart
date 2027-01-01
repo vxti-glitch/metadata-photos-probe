@@ -19,6 +19,7 @@ extension _ProcessingReport on _MetadataFormState {
         !isMismatch &&
         (output.autoExportFolder != null ||
             (!controller.receiptIssue &&
+                !controller.hasUnconfirmedDelivery(output.id) &&
                 !controller
                     .receiptsFor(output.id)
                     .any((r) => r.pending || r.duplicateRisk)));

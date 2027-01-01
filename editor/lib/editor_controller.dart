@@ -60,6 +60,8 @@ class EditorController extends ChangeNotifier {
   StorageSnapshot? disk;
   List<SaveReceipt> receipts = const [];
   bool receiptIssue = false;
+  int? _deliveryReadGeneration;
+  final _uncertainSaves = <(String, Destination)>{};
   List<SavedPreset> presets = [];
   Set<String> disabledWorkflows = {};
   SavedPreset? pendingPreset;
@@ -861,7 +863,9 @@ class EditorController extends ChangeNotifier {
               EditorOperation.processing,
               EditorOperation.deleting,
             }.contains(next)) {
-          await _readDeliveries();
+          if (_deliveryReadGeneration != generation) {
+            await _readDeliveries();
+          }
           if (!_disposed &&
               ready &&
               next == EditorOperation.exporting &&
@@ -1074,7 +1078,7 @@ class EditorController extends ChangeNotifier {
     isBatchMode = false;
     _normalizeBatchState();
     await _verifyRecoveredRows(generation);
-    await _readDeliveries();
+    await _readDeliveries(explicit: true);
     if (!_current(generation)) return;
     _stateRestored = true;
     statePersistenceError = null;
