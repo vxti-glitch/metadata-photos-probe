@@ -57,16 +57,33 @@ class _NamingScreenState extends State<NamingScreen> {
     });
   }
 
-  NameOptions get options => NameOptions(
-    style: style,
-    start: int.tryParse(start.text.trim()) ?? -1,
-    padding: digits,
-    prefix: prefix.text,
-    suffix: suffix.text,
-    template: template.text,
-  );
+  bool get usesCounter => const [
+    NamingStyle.counter,
+    NamingStyle.date,
+    NamingStyle.custom,
+  ].contains(style);
+
+  NameOptions get options {
+    final raw = start.text.trim();
+    return NameOptions(
+      style: style,
+      start: !usesCounter
+          ? widget.initial.start
+          : RegExp(r'^[0-9]+$').hasMatch(raw)
+          ? int.tryParse(raw, radix: 10) ?? -1
+          : -1,
+      padding: digits,
+      prefix: prefix.text,
+      suffix: suffix.text,
+      template: style == NamingStyle.custom
+          ? template.text
+          : widget.initial.template,
+    );
+  }
+
   Future<void> apply(Map<String, String> proposed) async {
     if (busy) return;
+    FocusScope.of(context).unfocus();
     final value = options;
     if (widget.setDefault) {
       Navigator.of(context).pop<NameOptions>(value);
@@ -93,6 +110,8 @@ class _NamingScreenState extends State<NamingScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         child: TextField(
           controller: c,
+          readOnly: busy,
+          textInputAction: TextInputAction.done,
           onChanged: (_) => changed(),
           keyboardType: numeric ? TextInputType.number : TextInputType.text,
           autocorrect: false,
@@ -119,17 +138,134 @@ class _NamingScreenState extends State<NamingScreen> {
     );
   }
 
+  Widget _fields(NameOptions selected, Map<String, String> preview) => ListView(
+    padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+    children: [
+      InsetGroup(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<NamingStyle>(
+                key: const Key('nameStyle'),
+                value: style,
+                isExpanded: true,
+                itemHeight: null,
+                items: [
+                  for (final choice in NamingStyle.values)
+                    DropdownMenuItem(value: choice, child: Text(choice.label)),
+                ],
+                onChanged: (choice) {
+                  if (choice != null) {
+                    changed(() => style = choice);
+                  }
+                },
+              ),
+            ),
+          ),
+          if (style == NamingStyle.custom) field('Template', template),
+          field('Prefix', prefix),
+          field('Suffix', suffix),
+          if (usesCounter) field('Starting number', start, numeric: true),
+          if ([
+            NamingStyle.counter,
+            NamingStyle.date,
+            NamingStyle.digits,
+            NamingStyle.custom,
+          ].contains(style))
+            ListTile(
+              title: const Text('Minimum digits'),
+              trailing: DropdownButton<int>(
+                value: digits,
+                itemHeight: null,
+                items: [
+                  for (var i = 1; i <= 9; i++)
+                    DropdownMenuItem(value: i, child: Text('$i')),
+                ],
+                onChanged: (n) => changed(() => digits = n ?? digits),
+              ),
+            ),
+        ],
+      ),
+      if (style == NamingStyle.custom) ...[
+        const Footnote(
+          'Tap to insert a field. Include {prefix} and {suffix} where you want those values. {number} is random.',
+        ),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final token in NameOptions.tokens)
+              ActionChip(
+                onPressed: () => insert(token),
+                label: Text('{$token}'),
+              ),
+          ],
+        ),
+      ],
+      if (style == NamingStyle.camera ||
+          style == NamingStyle.digits ||
+          style == NamingStyle.timestamp ||
+          (style == NamingStyle.custom &&
+              const [
+                '{number}',
+                '{time}',
+                '{timestamp}',
+              ].any(selected.template.contains)))
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => changed(() {
+              seed = Random.secure().nextInt(1 << 31);
+              date = DateTime.now();
+            }),
+            icon: const Icon(CupertinoIcons.refresh),
+            label: const Text('Generate again'),
+          ),
+        ),
+      SectionLabel(widget.setDefault ? 'Example names' : 'Preview'),
+      if (preview.isNotEmpty)
+        InsetGroup(
+          inset: 16,
+          children: [
+            for (final s in widget.sources)
+              if (preview.containsKey(s.id))
+                ListTile(
+                  title: Text(preview[s.id]!),
+                  subtitle: Text(s.displayName),
+                ),
+          ],
+        ),
+      const Footnote(
+        'Dates use the local time when you generate the name. The extension follows the file format. A number is added for conflicts. Review confirms the final names.',
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final colors = AppTheme.of(context);
+    final selected = options;
     String? error;
     Map<String, String> proposed = {};
     try {
-      proposed = options.plan(widget.sources, Random(seed), date);
+      proposed = selected.plan(widget.sources, Random(seed), date);
     } on FormatException catch (e) {
       error = e.message;
     }
-    final preview = modified || widget.current.length != widget.sources.length
+    final needsNames =
+        modified ||
+        widget.current.length != widget.sources.length ||
+        widget.sources.any((s) => !widget.current.containsKey(s.id));
+    final message =
+        usesCounter && (selected.start < 0 || selected.start > 999999999)
+        ? 'Enter 0–999999999.'
+        : error ?? failure;
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final keyboard = inset > 0;
+    final shortWindow =
+        keyboard && MediaQuery.sizeOf(context).height - inset < 200;
+    final preview = needsNames
         ? {
             for (final s in widget.sources)
               if (proposed.containsKey(s.id))
@@ -139,151 +275,87 @@ class _NamingScreenState extends State<NamingScreen> {
     return PopScope(
       canPop: !busy,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.setDefault ? 'Default filenames' : 'Filenames'),
-          leading: IconButton(
-            tooltip: 'Back',
-            onPressed: busy ? null : () => Navigator.pop(context),
-            icon: const Icon(CupertinoIcons.chevron_back),
-          ),
-        ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
-            child: MainAction(
-              label: widget.setDefault
-                  ? 'Use for new edits'
-                  : modified
-                  ? 'Use these names'
-                  : 'Done',
-              key: const Key('saveNames'),
-              busy: busy,
-              onPressed: error != null
-                  ? null
-                  : modified || widget.setDefault
-                  ? () => apply(proposed)
-                  : () => Navigator.pop(context),
-            ),
-          ),
-        ),
+        appBar: shortWindow
+            ? null
+            : AppBar(
+                title: Text(
+                  widget.setDefault ? 'Default filenames' : 'Filenames',
+                ),
+                leading: IconButton(
+                  tooltip: 'Back',
+                  onPressed: busy ? null : () => Navigator.pop(context),
+                  icon: const Icon(CupertinoIcons.chevron_back),
+                ),
+              ),
         body: SafeArea(
-          top: false,
-          child: AbsorbPointer(
-            absorbing: busy,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              children: [
-                InsetGroup(
-                  children: [
+          top: shortWindow,
+          child: LayoutBuilder(
+            builder: (context, space) {
+              final tight = space.maxHeight < 240;
+              return Column(
+                children: [
+                  Expanded(
+                    child: AbsorbPointer(
+                      absorbing: busy,
+                      child: _fields(selected, preview),
+                    ),
+                  ),
+                  if (message != null || keyboard)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<NamingStyle>(
-                          key: const Key('nameStyle'),
-                          value: style,
-                          isExpanded: true,
-                          items: [
-                            for (final choice in NamingStyle.values)
-                              DropdownMenuItem(
-                                value: choice,
-                                child: Text(choice.label),
-                              ),
-                          ],
-                          onChanged: (choice) {
-                            if (choice != null) changed(() => style = choice);
-                          },
-                        ),
-                      ),
-                    ),
-                    if (style == NamingStyle.custom)
-                      field('Template', template),
-                    field('Prefix', prefix),
-                    field('Suffix', suffix),
-                    if ([
-                      NamingStyle.counter,
-                      NamingStyle.date,
-                      NamingStyle.custom,
-                    ].contains(style))
-                      field('Starting number', start, numeric: true),
-                    if ([
-                      NamingStyle.counter,
-                      NamingStyle.date,
-                      NamingStyle.digits,
-                      NamingStyle.custom,
-                    ].contains(style))
-                      ListTile(
-                        title: const Text('Minimum digits'),
-                        trailing: DropdownButton<int>(
-                          value: digits,
-                          items: [
-                            for (var i = 1; i <= 9; i++)
-                              DropdownMenuItem(value: i, child: Text('$i')),
-                          ],
-                          onChanged: (n) => changed(() => digits = n ?? digits),
-                        ),
-                      ),
-                  ],
-                ),
-                if (style == NamingStyle.custom) ...[
-                  const Footnote(
-                    'Tap to insert a field. Include {prefix} and {suffix} where you want those values. {number} is random.',
-                  ),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final token in NameOptions.tokens)
-                        ActionChip(
-                          onPressed: () => insert(token),
-                          label: Text('{$token}'),
-                        ),
-                    ],
-                  ),
-                ],
-                if ([
-                      NamingStyle.counter,
-                      NamingStyle.original,
-                      NamingStyle.date,
-                    ].contains(style) ==
-                    false)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => changed(() {
-                        seed = Random.secure().nextInt(1 << 31);
-                        date = DateTime.now();
-                      }),
-                      icon: const Icon(CupertinoIcons.refresh),
-                      label: const Text('Generate again'),
-                    ),
-                  ),
-                SectionLabel(widget.setDefault ? 'Example names' : 'Preview'),
-                if (error != null || failure != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      error ?? failure!,
-                      style: TextStyle(color: colors.error),
-                    ),
-                  ),
-                if (preview.isNotEmpty)
-                  InsetGroup(
-                    inset: 16,
-                    children: [
-                      for (final s in widget.sources)
-                        if (preview.containsKey(s.id))
-                          ListTile(
-                            title: Text(preview[s.id]!),
-                            subtitle: Text(s.displayName),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: message == null
+                                ? const SizedBox.shrink()
+                                : Semantics(
+                                    liveRegion: true,
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxHeight: space.maxHeight * .46,
+                                      ),
+                                      child: SingleChildScrollView(
+                                        primary: false,
+                                        child: Text(
+                                          message,
+                                          style: TextStyle(color: colors.error),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                           ),
-                    ],
-                  ),
-                const Footnote(
-                  'Dates use the local time when you generate the name. The extension follows the file format. A number is added for conflicts. Review confirms the final names.',
-                ),
-              ],
-            ),
+                          if (keyboard)
+                            IconButton(
+                              tooltip: 'Dismiss keyboard',
+                              onPressed: () => FocusScope.of(context).unfocus(),
+                              icon: const Icon(
+                                CupertinoIcons.keyboard_chevron_compact_down,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (!keyboard || !tight)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+                      child: MainAction(
+                        label: widget.setDefault
+                            ? 'Use for new edits'
+                            : needsNames
+                            ? 'Use these names'
+                            : 'Done',
+                        key: const Key('saveNames'),
+                        busy: busy,
+                        onPressed: error != null
+                            ? null
+                            : needsNames || widget.setDefault
+                            ? () => apply(proposed)
+                            : () => Navigator.pop(context),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
