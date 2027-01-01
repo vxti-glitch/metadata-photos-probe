@@ -307,7 +307,7 @@ def required(job):
             ).split()
         )
         if mode == "Workspace":
-            return stages | {"workspace"}, {"workspace": 40}
+            return stages | {"workspace"}, {"workspace": 46}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -322,7 +322,7 @@ def required(job):
         if mode == "Visual":
             stages.update(["text-scale", "appearance"])
         if mode == "Keychain":
-            counts["license"] = 28
+            counts["license"] = 31
         if mode == "Reconnect":
             stages.update(
                 ["seed", "comparator", "disconnect", "grant", "verify-reconnect"]
@@ -538,6 +538,9 @@ def verify(directory, job, summary, sha=None):
         expect(
             {
                 "testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies",
+                "testEditingOrClearingAQueryCancelsItsPendingResult",
+                "testLargestTextLeavesRoomForAnInteractiveMap",
+                "testProductionReaderEnforcesBothAnnouncedAndStreamedBounds",
                 "testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation",
                 "testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow",
                 "testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent",

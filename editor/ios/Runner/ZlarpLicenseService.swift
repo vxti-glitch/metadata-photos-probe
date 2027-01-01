@@ -94,6 +94,10 @@ enum LicenseNetwork {
         let session = URLSession(configuration: configuration(), delegate: ZlarpNoRedirectDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
+        return try await read(bytes, response: response)
+    }
+
+    static func read(_ bytes: URLSession.AsyncBytes, response: URLResponse) async throws -> (Data, HTTPURLResponse) {
         guard let http = response as? HTTPURLResponse, http.url == ZlarpLicenseConfiguration.endpoint,
               http.expectedContentLength <= responseLimit else { throw LicenseFailure.invalidResponse }
         var result = Data()

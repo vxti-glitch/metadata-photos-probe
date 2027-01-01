@@ -33,7 +33,7 @@ phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
 entry=test/simulator_flow.dart
 runtime="26.2"
 if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
-if [[ "$QA_MODE" == Documents || ( ( "$QA_MODE" == Presentation || "$QA_MODE" == Driven ) && "$QA_HOST" == macos-26 ) ]]; then runtime="26.5"; fi
+if [[ "$QA_MODE" == Documents || ( ( "$QA_MODE" == Presentation || "$QA_MODE" == Driven || "$QA_MODE" == Workspace ) && "$QA_HOST" == macos-26 ) ]]; then runtime="26.5"; fi
 driven=0
 if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performance ]]; then
   entry=test/qa/drive_main.dart
@@ -142,8 +142,8 @@ if [[ "$driven" == 1 ]]; then
   exit "$qa_failed"
 fi
 if [[ "$QA_MODE" == Workspace ]]; then
-  phase workspace "${target[@]}" -only-testing:RunnerTests/WorkspaceTests -resultBundlePath "$QA_PRIVATE/workspace.xcresult" test-without-building || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 40 testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1
+  phase workspace "${target[@]}" -only-testing:RunnerTests/WorkspaceTests -only-testing:RunnerTests/MapInteractionTests -only-testing:RunnerTests/TransportTests -resultBundlePath "$QA_PRIVATE/workspace.xcresult" test-without-building || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 46 testEditingOrClearingAQueryCancelsItsPendingResult testLargestTextLeavesRoomForAnInteractiveMap testProductionReaderEnforcesBothAnnouncedAndStreamedBounds testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi
@@ -220,8 +220,8 @@ if [[ "$QA_MODE" == Keychain ]]; then
   ui_run admission JourneyTests testAdmissionAndAppearance
   ui_run renewal PickerTests testInterruptedActivationAndRevocation
   bundle="$QA_PRIVATE/license.xcresult"
-  phase license "${target[@]}" -only-testing:RunnerTests/ZlarpLicenseTests -resultBundlePath "$bundle" test-without-building || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/license.log" 28 testSavedVerificationReportsCachedThroughOutageThenRecovers testKeychainRoundTripAndColdIdentityWithoutNetwork testMalformedKeychainRecordNeverAllowsAccess || qa_failed=1
+  phase license "${target[@]}" -only-testing:RunnerTests/ZlarpLicenseTests -only-testing:RunnerTests/TransportTests -resultBundlePath "$bundle" test-without-building || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/license.log" 31 testProductionReaderEnforcesBothAnnouncedAndStreamedBounds testSavedVerificationReportsCachedThroughOutageThenRecovers testKeychainRoundTripAndColdIdentityWithoutNetwork testMalformedKeychainRecordNeverAllowsAccess || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

@@ -33,6 +33,11 @@ enum SupportNetwork {
         request.setValue("MetadataEditor", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (bytes, raw) = try await session.bytes(for: request)
+        return try await read(bytes, response: raw, expected: url)
+        #endif
+    }
+
+    static func read(_ bytes: URLSession.AsyncBytes, response raw: URLResponse, expected url: URL) async throws -> (Int, Data) {
         guard let response = raw as? HTTPURLResponse, response.url == url else {
             throw URLError(.badServerResponse)
         }
@@ -44,7 +49,6 @@ enum SupportNetwork {
             data.append(byte)
         }
         return (response.statusCode, data)
-        #endif
     }
 
     static func connection(status: Int, bytes: Data) -> String {
@@ -63,14 +67,17 @@ enum SupportNetwork {
         do {
             let (status, data) = try await fetch(keyURL)
             return connection(status: status, bytes: data)
-        } catch let error as URLError {
-            switch error.code {
-            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: return "offline"
-            case .timedOut: return "timeout"
-            case .badServerResponse, .dataLengthExceedsMaximum: return "unexpected"
-            default: return "unavailable"
-            }
-        } catch { return "unavailable" }
+        } catch { return unavailable(error) }
+    }
+
+    static func unavailable(_ error: Error) -> String {
+        guard let transport = error as? URLError else { return "unavailable" }
+        switch transport.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: return "offline"
+        case .timedOut: return "timeout"
+        case .badServerResponse, .dataLengthExceedsMaximum: return "unexpected"
+        default: return "unavailable"
+        }
     }
 
     static func release(status: Int, bytes: Data) -> [String: Any] {
