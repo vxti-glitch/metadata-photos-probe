@@ -29,6 +29,7 @@ remote_qa = disposable_photos && ENV['EDITOR_REMOTE_QA'] == '1' &&
             ENV['GITHUB_REF'] == 'refs/heads/codex/metadata-editor-v2-remote-qa'
 conditions = '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
 conditions += ' EDITOR_REMOTE_QA' if remote_qa
+conditions += ' EDITOR_QA_PLACES' if remote_qa && ENV['QA_MODE'] == 'Places'
 [[runner, 'Runner'], [tests, 'RunnerTests']].each do |target, directory|
   group = project.main_group.groups.find { |entry| entry.path == directory }
   abort "Missing #{directory} source group." unless group

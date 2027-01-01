@@ -26,6 +26,7 @@ def main(lane):
         "library",
         "denied",
         "limited",
+        "maps",
         "documents",
         "inplace",
         "duplicate",

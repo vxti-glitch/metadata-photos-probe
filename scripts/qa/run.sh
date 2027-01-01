@@ -59,7 +59,7 @@ case "$QA_LANE" in
    exit "$failed"
    ;;
  sanitizers) source scripts/qa/diagnostics.sh ;;
- simulator|provider|series|interruption|profile|standard|small|pro|max) source scripts/qa/simulator.sh ;;
+ simulator|provider|places|series|interruption|profile|standard|small|pro|max) source scripts/qa/simulator.sh ;;
  release) source scripts/qa/release.sh ;;
  *) exit 2 ;;
 esac

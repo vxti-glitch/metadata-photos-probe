@@ -1,7 +1,9 @@
 """Python 3.12 · picker_outputs.py · Independently verify real UI deliveries in a disposable simulator."""
 
+import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -46,7 +48,10 @@ def inspect(data, lab, phase, external):
         else False
     )
     automatic = set()
-    if phase == "photos":
+    pins = 0
+    if phase == "pins":
+        expected = {("Files", "png"): 2}
+    elif phase == "photos":
         prior = [(k, rec) for k, rec in sessions if rec["origin"] == "Files"]
         require(
             len(prior) == 1 if verified_files else len(prior) <= 1,
@@ -107,14 +112,33 @@ def inspect(data, lab, phase, external):
                 and not (docs / "Processed Media" / name).exists(),
                 "premature publication",
             )
-        if rec["origin"] == "Files":
+        if phase == "documents" and rec["origin"] == "Files":
             saved_copy(name, m.digest(edited))
         proof = result["integrity"]
         counts[proof["status"]] += 1
         patch = result["metadataPatch"]
+        partial = patch
+        if phase == "pins" and {"latitude", "longitude"} & patch["values"].keys():
+            pair = patch["values"]
+            expected_pin = re.findall(
+                r"PICKED_DIGEST ([a-f0-9]{64})",
+                (lab / "pin.log").read_text(errors="replace"),
+            )
+            label = f"{pair['latitude']:.6f}, {pair['longitude']:.6f}"
+            require(
+                [hashlib.sha256(label.encode()).hexdigest()] == expected_pin,
+                "pin changed during review",
+            )
+            partial = {
+                **patch,
+                "values": {
+                    k: x for k, x in pair.items() if k not in {"latitude", "longitude"}
+                },
+            }
+            pins += 1
         compare = v.validate_plan(
             dict(
-                patch=patch,
+                patch=partial,
                 name=name,
                 kind=kind,
                 unavailable=[
@@ -146,6 +170,8 @@ def inspect(data, lab, phase, external):
             checks = m.check_picture(*args)
         require(set(checks["fields"]) == set(patch["values"]), "missing edited tags")
         checked += len(checks["fields"])
+    if phase == "pins":
+        require(pins == 1, "pin lost or unexpectedly attached")
     if phase == "photos":
         require(len(from_album) == 2 and from_album[0] == from_album[1], "mixed plan")
     require(
@@ -156,6 +182,7 @@ def inspect(data, lab, phase, external):
         imports=len(sessions),
         fromLibrary=len(from_album),
         fields=checked,
+        pins=pins,
         manualFiles=int(phase == "documents"),
         automatic=len(automatic) - known,
         verifiedOriginals=len(sessions),
@@ -168,7 +195,7 @@ if __name__ == "__main__":
     require(
         os.environ["EDITOR_CI_HOST"] == "github-hosted"
         and os.environ["EDITOR_REMOTE_QA"] == "1"
-        and phase in ("documents", "photos"),
+        and phase in ("documents", "photos", "pins"),
         "disposable only",
     )
     root = Path(

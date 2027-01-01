@@ -724,10 +724,22 @@ def check_picture(expected, removed, before, after, old):
     observed = {}
     for key, value in expected.items():
         values = tags_for(after, IMAGE_TAGS[key])
-        require(
-            values and all(equal(item, value, key) for item in values.values()),
-            f"{key} expected {value}, observed {values}",
-        )
+        if key in {"latitude", "longitude"}:
+            # Raw EXIF has unsigned DMS and a separate direction. Check both.
+            refs = tags_for(after, IMAGE_TAGS[key] + "Ref")
+            letter = ("NS" if key == "latitude" else "EW")[value < 0]
+            require(
+                values
+                and refs
+                and all(r == letter for r in refs.values())
+                and all(equal(item, abs(value), key) for item in values.values()),
+                "unexpected coordinate or direction",
+            )
+        else:
+            require(
+                values and all(equal(item, value, key) for item in values.values()),
+                f"{key} expected {value}, observed {values}",
+            )
         observed[key] = values
     for key in removed:
         name = IMAGE_TAGS[key]

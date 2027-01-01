@@ -26,6 +26,7 @@ def matrix(mode):
             return {"include": suite}
         suite.extend(
             [
+                job("places", "Places", 55),
                 job("corpus", "Media"),
                 job("interruption", "Driven", 50),
                 job("series", "Workflows", 50),
@@ -41,6 +42,10 @@ def matrix(mode):
             )
         suite.extend(matrix("Visual" if mode == "All" else "Layout")["include"])
         return {"include": suite}
+    if mode == "Places":
+        return {
+            "include": [dict(host="macos-15", lane="places", mode=mode, timeout=55)]
+        }
     if mode == "Compare":
         return {
             "include": [

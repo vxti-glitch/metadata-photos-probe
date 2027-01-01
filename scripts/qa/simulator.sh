@@ -12,7 +12,7 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Admission|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Admission|Places|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
@@ -38,7 +38,7 @@ if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performan
 fi
 phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
-if [[ "$QA_MODE" == Documents ]]; then
+if [[ "$QA_MODE" == Documents || "$QA_MODE" == Places ]]; then
   destination="$(python3 "$qa_path/simulator_target.py" "$runtime" standard 2>"$QA_PRIVATE/selection.log")"
 elif [[ "$QA_MODE" == Visual ]]; then
   case "$QA_LANE" in
@@ -114,6 +114,20 @@ if [[ "$QA_MODE" == Visual ]]; then
   if [[ "$container" == */CoreSimulator/Devices/*/data/Containers/Data/Application/* ]]; then
     export QA_VIEW_CLOCK="$container/Library/Caches/editor-launch-clock.json"
   fi
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
+if [[ "$QA_MODE" == Places ]]; then
+  phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
+  phase comparator bash "$qa_path/picker-control.sh" "$device"
+  ui_run library LaunchTests testDisposableLibraryAccess
+  ui_run maps PickerTests testDenyMapCancelAndSaveCopyToPhotos
+  phase receipt python3 "$qa_path/bounded.py" 300 "${target[@]}" "-only-testing:RunnerTests/PhotosFlowTests/testSimulatorUserInterfaceSavedExactlyOneCopy" -resultBundlePath "$QA_PRIVATE/receipt.xcresult" test-without-building || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/receipt.log" 1 testSimulatorUserInterfaceSavedExactlyOneCopy || qa_failed=1
+  # Never extract attachments or record the pin, including on failure.
+  phase pin python3 "$qa_path/bounded.py" 600 "${target[@]}" "-only-testing:RunnerUITests/PickerTests/testPrivateMapPinRoundTrip" -resultBundlePath "$QA_PRIVATE/pin.xcresult" test-without-building || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/pin.log" 1 testPrivateMapPinRoundTrip || qa_failed=1
+  phase verify-pins python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" pins || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

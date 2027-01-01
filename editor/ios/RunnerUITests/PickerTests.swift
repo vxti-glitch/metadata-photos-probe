@@ -2,6 +2,8 @@
 import XCTest
 
 #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
+import CryptoKit
+
 private extension CGRect {
     var centerPoint: CGPoint { CGPoint(x: midX, y: midY) }
 }
@@ -308,6 +310,66 @@ final class PickerTests: JourneyBase {
         see("Copy saved to Files.", "resume-export", timeout: 30)
         moment("sent")
         print("QA_JOURNEY files-delivery")
+    }
+
+    private func openSampleMap() {
+        activate()
+        tap("Browse Files", "files", exact: true)
+        chooseSample("TestCard")
+        see("Review changes", "project", timeout: 45)
+        untilHittable("Choose on map", "open-map").tap()
+        see("Choose location", "map-title")
+        XCTAssertFalse(see("Apply", "empty-map", exact: true).isEnabled)
+    }
+
+    func testDenyMapCancelAndSaveCopyToPhotos() {
+        defer { app.terminate() }
+        openSampleMap()
+        moment("empty-map")
+        tap("Use current location", "current-location")
+        _ = native(["Don’t Allow", "Don't Allow"], "deny-location", wait: 22, includeSystem: true)
+        see("Location access is off", "denied")
+        moment("map-denied")
+        _ = native(["Cancel"], "cancel-map")
+        see("Choose on map", "no-pin")
+        print("QA_JOURNEY map-denied")
+        reviewAndProcess(count: 1)
+        untilHittable("Save options", "save-options").tap()
+        tap("Destination", "destination")
+        see("Save to", "chooser")
+        moment("save-destinations")
+        tap("Photos", "photos-destination", exact: true)
+        tap("Save to Photos", "prepare", exact: true)
+        see("Add to Photos?", "confirm-photos")
+        moment("photos-confirm")
+        tap("Cancel", "cancel-add", exact: true)
+        XCTAssertTrue(item("Add to Photos?", exact: true).waitForNonExistence(timeout: 6))
+        tap("Save to Photos", "again", exact: true)
+        tap("Add to Photos", "approve", exact: true)
+        see("Copy added to Photos.", "added", timeout: 45)
+        moment("photos-saved")
+        print("QA_JOURNEY photo-saved")
+    }
+
+    // This test never exports a recording or any XCTest attachments.
+    func testPrivateMapPinRoundTrip() {
+        defer { app.terminate() }
+        openSampleMap()
+        // MKMapView has no semantic action for choosing an arbitrary point.
+        let point = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.57))
+        point.press(forDuration: 0.9)
+        let coords = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label MATCHES %@", #"-?\d{1,3}\.\d{6}, -?\d{1,3}\.\d{6}"#)
+        ).firstMatch
+        guard coords.waitForExistence(timeout: 10) else { return XCTFail("No pin") }
+        let label = coords.label
+        let digest = SHA256.hash(data: Data(label.utf8)).map { String(format: "%02x", $0) }.joined()
+        print("PICKED_DIGEST " + digest)
+        XCTAssertTrue(see("Apply", "pinned", exact: true).isEnabled)
+        _ = native(["Apply"], "apply-map")
+        XCTAssertTrue(item("Choose location", exact: true).waitForNonExistence(timeout: 12))
+        reviewAndProcess(count: 1)
+        print("QA_JOURNEY pin-applied")
     }
 
     func testLimitedAccess() {

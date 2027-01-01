@@ -27,6 +27,45 @@ final class PhotosFlowTests: XCTestCase {
         throw NativeMediaError.notFound
     }
 
+    #if EDITOR_QA_PLACES
+    func testSimulatorUserInterfaceSavedExactlyOneCopy() async throws {
+        XCTAssertEqual(PHPhotoLibrary.authorizationStatus(for: .readWrite), .authorized)
+        let fm = FileManager.default
+        let root = try XCTUnwrap(fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
+        let store = NativeSessionStore(root: root.appendingPathComponent("MediaWorkspace2", isDirectory: true),
+                                       previousRoot: root.appendingPathComponent("NativeMediaSessions", isDirectory: true),
+                                       autoExportRoot: fm.urls(for: .documentDirectory, in: .userDomainMask).first?
+                                        .appendingPathComponent("Processed Media", isDirectory: true))
+        let sessions = try await store.list()
+        XCTAssertEqual(sessions.count, 1)
+        let output = try XCTUnwrap(sessions.first?.processing)
+        let receipt = try await store.previousDelivery(output.id, kind: .photos)
+        XCTAssertEqual(receipt?["state"], "saved")
+        let name = try XCTUnwrap(output.outputDisplayName)
+        let saved = try await original(name, isVideo: false)
+        let assets = PHAsset.fetchAssets(with: .image, options: nil)
+        let count = (0..<assets.count).filter { index in
+            PHAssetResource.assetResources(for: assets.object(at: index)).contains { $0.originalFilename == name }
+        }.count
+        XCTAssertEqual(count, 1)
+        let folder = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let service = try await editorTestLicense()
+        let vault = NativeSessionStore(authorize: {
+            try await MainActor.run {
+                guard service.allowsAccess else { throw NativeMediaError.invalidArgument }
+            }
+        }, root: folder.appendingPathComponent("readback"))
+        let verified = try await vault.importPhotoResource(saved)
+        XCTAssertEqual(verified.sourceSHA256, output.outputSHA256)
+        XCTAssertEqual(verified.inspection.metadata["model"], "iPhone 15 Pro Max")
+        let patch = try XCTUnwrap(output.metadataPatch)
+        try patch.validateReadback(verified.inspection)
+        print("QA_CHECK photo-bytes")
+    }
+    #endif
+
     func testDisposablePhotosOriginalEditSaveAndReimport() async throws {
         let read = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let add = PHPhotoLibrary.authorizationStatus(for: .addOnly)

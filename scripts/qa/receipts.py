@@ -15,6 +15,7 @@ UI = {
     "Keychain": "startup admission renewal",
     "Visual": "layout",
     "Documents": "documents",
+    "Places": "library maps",
     "PickerControl": "inplace duplicate direct external",
     "Driven": "checkpoint restart",
     "Workflows": "workflows",
@@ -272,6 +273,9 @@ def required(job):
             stages.update(["text-scale", "appearance"])
         if mode == "Keychain":
             counts["license"] = 24
+        if mode == "Places":
+            stages.update("seed comparator verify-pins".split())
+            counts.update(pin=1, receipt=1)
         if mode == "PickerControl":
             stages.update(["seed", "comparator", "providers"])
         if mode == "Documents":
@@ -413,6 +417,20 @@ def verify(directory, job, summary):
                 ["CHECK", "opened-control"] in tests[label]["markers"],
                 "unopened " + label,
             )
+    if mode == "Places":
+        d = read("checks")["pins"]
+        expect(
+            metrics["launchProbe"]
+            and d["imports"] == d["verifiedOriginals"] == 2
+            and d["pins"] == 1
+            and d["fields"] >= 36
+            and not d["manualFiles"]
+            and ["JOURNEY", "photo-saved"] in tests["maps"]["markers"]
+            and ["JOURNEY", "map-denied"] in tests["maps"]["markers"]
+            and ["JOURNEY", "pin-applied"] in tests["pin"]["markers"]
+            and ["CHECK", "photo-bytes"] in tests["receipt"]["markers"],
+            "location and Photos handoff",
+        )
     if mode in ("Documents", "Simulator"):
         d = read("checks")["documents"]
         expect(
