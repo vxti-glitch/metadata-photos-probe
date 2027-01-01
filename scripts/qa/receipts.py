@@ -583,6 +583,10 @@ def verify(directory, job, summary):
             expect(
                 result["files"] == result["media"] == 12
                 and result["versionRestored"] is True
+                and [row[1] for row in c["workflows"]["events"]].count(
+                    "check-typed-clock"
+                )
+                == 1
                 and result["workflows"]["reopen"]["removed"] == 0
                 and result["workflows"]["reopen"]["alreadyAbsent"] == 4
                 and result["workflows"]["removal"]["removed"] == 1

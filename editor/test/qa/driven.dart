@@ -496,6 +496,7 @@ class _Drive {
     await open('partial');
     await c.setAppearance('dark');
     await shot('partial-dark');
+    await setLeapDay();
     await tap('manualEditing');
     await driver.pump(const Duration(milliseconds: 520));
     await tap('advancedMetadata');
@@ -524,6 +525,10 @@ class _Drive {
     final patch = records.last['patch'] as Map<String, Object?>;
     final values = patch['values'] as Map<String, Object>;
     check(edits.entries.every((e) => values[e.key] == e.value), 'screen-text');
+    check(
+      values['dateTimeOriginal'].toString().startsWith('2024:02:29 09:15:'),
+      'typed-clock',
+    );
     check(
       records.length == 3 &&
           c.sessions.length == 3 &&
@@ -622,6 +627,92 @@ class _Drive {
       () => c.selected == null && key('browseFiles').evaluate().isNotEmpty,
     );
     c.dismissMessage();
+  }
+
+  Future<void> setLeapDay() async {
+    const settle = Duration(milliseconds: 520);
+    await tap('randomizationSummary');
+    await driver.pump(settle);
+    await tap('advanced-options', finder: find.text('Advanced'));
+    await driver.pump(settle);
+    await tap('date-range', finder: find.text('Date range'));
+    await shot('calendar');
+    Future<void> enterPair(
+      Finder dialog,
+      String first,
+      String second,
+      String mark,
+    ) async {
+      final inputs = find.descendant(
+        of: dialog,
+        matching: find.byType(EditableText),
+      );
+      await waitFor(() => inputs.evaluate().length == 2);
+      for (final (position, value) in [(0, first), (1, second)]) {
+        final field = inputs.at(position);
+        await tap('typed-$mark', finder: field);
+        await driver.pump(settle);
+        final state = driver.state<EditableTextState>(field);
+        state.updateEditingValue(
+          TextEditingValue(
+            text: value,
+            selection: TextSelection.collapsed(offset: value.length),
+          ),
+        );
+        await driver.pump(settle);
+        check(
+          int.tryParse(value) != null
+              ? int.tryParse(state.widget.controller.text) == int.parse(value)
+              : state.widget.controller.text == value,
+          'input-$mark',
+        );
+      }
+      await shot('typed-$mark');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await driver.pump(settle);
+    }
+
+    final date = find.byType(DateRangePickerDialog);
+    await waitFor(() => date.evaluate().length == 1);
+    final loc = MaterialLocalizations.of(date.evaluate().single);
+    await tap(
+      'type-date',
+      finder: find.byTooltip(loc.inputDateModeButtonLabel),
+    );
+    await driver.pump(settle);
+    final day = loc.formatCompactDate(DateTime(2024, 2, 29));
+    await enterPair(date, day, day, 'leap-day');
+    await tap('use-date', finder: find.text(loc.okButtonLabel));
+    await driver.pump(settle);
+    for (final part in ['From', 'Until']) {
+      final mark = part.toLowerCase();
+      await tap('set-$mark', finder: find.text(part));
+      await shot('dial-$mark');
+      final clock = find.byType(TimePickerDialog);
+      await waitFor(() => clock.evaluate().length == 1);
+      final ctx = clock.evaluate().single;
+      final labels = MaterialLocalizations.of(ctx);
+      await tap(
+        'type-time',
+        finder: find.byTooltip(labels.inputTimeModeButtonLabel),
+      );
+      await driver.pump(settle);
+      await enterPair(clock, '09', '15', mark);
+      final am = find.text(labels.anteMeridiemAbbreviation);
+      if (am.evaluate().isNotEmpty) await tap('am', finder: am);
+      await driver.pump(settle);
+      await tap('use-time', finder: find.text(labels.okButtonLabel));
+      await driver.pump(settle);
+    }
+    await shot('clock-range');
+    await tap('rollAll');
+    await driver.pump(settle);
+    await shot('regenerated');
+    await tap('useGenerator');
+    await waitFor(
+      () => key('primaryeditAction').evaluate().isNotEmpty && !c.busy,
+    );
+    await shot('updated-plan');
   }
 
   Future<void> stageClockEdits() async {

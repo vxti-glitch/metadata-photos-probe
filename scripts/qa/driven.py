@@ -796,6 +796,10 @@ def verify_series(private, root, workspace):
                 )
                 v.validate_plan(r)
                 require(
+                    values["dateTimeOriginal"].startswith("2024:02:29 09:15:"),
+                    "lost custom calendar or minutes",
+                )
+                require(
                     all(
                         values.get(key) == value
                         for key, value in {
