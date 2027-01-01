@@ -1,0 +1,137 @@
+"""Python 3.12 · picker_outputs.py · Independently verify real UI deliveries in a disposable simulator."""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+import verify as v
+
+m = v.m
+require = m.require
+
+
+def inspect(data, lab, phase):
+    store = data / "Library/Application Support/MediaWorkspace2"
+    database = m.local(store, "workspace-v2.sqlite")
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        require(
+            db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
+            "journal failure",
+        )
+        sessions = [
+            (k, json.loads(b)) for k, b in db.execute("SELECT id,body FROM manifests")
+        ]
+    samples = {"png": lab / "picker/Canvas.png", "mp4": lab / "picker/Motion.mp4"}
+    docs = data / "Documents"
+    for p in samples.values():
+        m.local(docs, p.name, m.digest(p))
+    origins = Counter((r["origin"], r["inspection"]["kind"]) for _, r in sessions)
+    expected = {("Files", "png"): 1}
+    if phase == "photos":
+        expected.update({("Photos original", "png"): 1, ("Photos original", "mp4"): 1})
+    require(origins == expected, "missing or extra picker results")
+    outputs = set()
+    from_album = []
+    checked = 0
+    counts = Counter()
+    for k, rec in sessions:
+        kind = rec["inspection"]["kind"]
+        seed = samples[kind]
+        require(
+            rec["id"] == k and not rec["history"] and rec["processing"],
+            "processing count",
+        )
+        result = rec["processing"]
+        require(result["planID"] and result.get("autoExportFolder"), "missing delivery")
+        source = m.local(store / k, rec["sourceName"], rec["sourceSHA256"])
+        edited = m.local(store / k, result["outputName"], result["outputSHA256"])
+        require(
+            m.digest(source) == m.digest(seed) != m.digest(edited),
+            "picker changed the input",
+        )
+        name = result["outputDisplayName"]
+        require(name not in outputs, "overwritten auto copy")
+        outputs.add(name)
+        m.local(docs / "Processed Media", name, m.digest(edited))
+        if rec["origin"] == "Files":
+            m.local(docs, name, m.digest(edited))
+        proof = result["integrity"]
+        counts[proof["status"]] += 1
+        patch = result["metadataPatch"]
+        compare = v.validate_plan(
+            dict(
+                patch=patch,
+                name=name,
+                kind=kind,
+                unavailable=[
+                    c["name"] for c in proof["checks"] if c["status"] == "notChecked"
+                ],
+                rejected=[
+                    c["name"]
+                    for c in proof["checks"]
+                    if c["status"] in ("failed", "warning")
+                ],
+                limitations=proof["limitations"],
+                status=proof["status"],
+            )
+        )
+        if rec["origin"] == "Photos original":
+            from_album.append(compare)
+        require(
+            not m.differences(m.media(source, kind), m.media(edited, kind)),
+            "media changed",
+        )
+        tags = m.independent_tags([source, edited])
+        args = (patch["values"], patch["removals"], tags[source], tags[edited], False)
+        if kind == "mp4":
+            checks = m.check_movie(source, edited, *args)
+            require(
+                v.v.track_tables(source) == v.v.track_tables(edited), "track changed"
+            )
+        else:
+            checks = m.check_picture(*args)
+        require(set(checks["fields"]) == set(patch["values"]), "missing edited tags")
+        checked += len(checks["fields"])
+    if phase == "photos":
+        require(len(from_album) == 2 and from_album[0] == from_album[1], "mixed plan")
+    return dict(
+        imports=len(sessions),
+        fromLibrary=len(from_album),
+        fields=checked,
+        manualFiles=1,
+        automatic=len(outputs),
+        verifiedOriginals=len(sessions),
+        status=dict(counts),
+    )
+
+
+if __name__ == "__main__":
+    device, app, phase = sys.argv[1:]
+    require(
+        os.environ["EDITOR_CI_HOST"] == "github-hosted"
+        and os.environ["EDITOR_REMOTE_QA"] == "1"
+        and phase in ("documents", "photos"),
+        "disposable only",
+    )
+    root = Path(
+        subprocess.check_output(
+            ["xcrun", "simctl", "get_app_container", device, app, "data"],
+            text=True,
+            timeout=30,
+        ).strip()
+    ).resolve(strict=True)
+    require(
+        f"/CoreSimulator/Devices/{device}/data/Containers/Data/Application/"
+        in str(root),
+        "sandbox required",
+    )
+    private = Path(os.environ["QA_PRIVATE"])
+    summary = private / "checks.json"
+    info = json.loads(summary.read_bytes()) if summary.exists() else {}
+    info[phase] = inspect(root, private, phase)
+    summary.write_text(json.dumps(info))
+    print("QA_CHECK", phase + "-readback")

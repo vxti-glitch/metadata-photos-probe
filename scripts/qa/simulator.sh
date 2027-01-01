@@ -15,7 +15,7 @@ case "$QA_MODE" in
   Admission|Pickers|Journeys|Driven|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
-if [[ "$native_suite" == 0 && "$QA_MODE" != Driven ]]; then
+if [[ "$QA_MODE" == Admission ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
   phase independent-tools brew install --quiet ffmpeg
 else
@@ -86,7 +86,9 @@ if [[ "$QA_MODE" != Pickers ]]; then
 fi
 if [[ "$QA_MODE" != Admission ]]; then
   ui_run documents PickerTests testDocumentEditHandoffs
+  phase verify-documents python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" documents || qa_failed=1
   ui_run photos PickerTests testPickPhotosBatch
+  phase verify-photos python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" photos || qa_failed=1
   ui_run renewal PickerTests testInterruptedActivationAndRevocation
 fi
 if [[ "$native_suite" == 1 ]]; then

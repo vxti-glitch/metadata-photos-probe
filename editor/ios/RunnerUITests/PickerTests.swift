@@ -2,6 +2,10 @@
 import XCTest
 
 #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
+private extension CGRect {
+    var centerPoint: CGPoint { CGPoint(x: midX, y: midY) }
+}
+
 @MainActor
 final class PickerTests: JourneyBase {
     private var system: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
@@ -70,6 +74,12 @@ final class PickerTests: JourneyBase {
         let batch = count > 1
         let review = batch ? "Review \(count) files" : "Review changes"
         see(review, "editor", timeout: 45)
+        let reviewButton = item(review)
+        let until = ProcessInfo.processInfo.systemUptime + 12
+        while !reviewButton.isEnabled && ProcessInfo.processInfo.systemUptime < until {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertTrue(reviewButton.isEnabled)
         moment("editor")
         chooseCamera()
         tap(review, "review-copy")
@@ -81,7 +91,7 @@ final class PickerTests: JourneyBase {
         if batch {
             see(ready, "batch-result", timeout: 80)
             moment("batch-result")
-            app.swipeUp()
+            if !item("Copy created").exists { app.swipeUp() }
             see("Copy created", "per-file")
             moment("batch-items")
         } else {
@@ -107,8 +117,11 @@ final class PickerTests: JourneyBase {
                    "deny", wait: 20, includeSystem: true)
         see("access", "denied", timeout: 15)
         moment("denied")
-        tap("Browse Files", "try-files")
+        tap("Browse Files", "try-files", exact: true)
+        see("Browse", "file-picker", exact: true, timeout: 25)
+        moment("choose-files")
         _ = native(["Cancel", "Close"], "cancel-files", wait: 18)
+        XCTAssertTrue(item("Browse", exact: true).waitForNonExistence(timeout: 15))
         see(home, "back-after-cancel")
         moment("after-cancel")
         print("QA_JOURNEY permission-denial")
@@ -150,20 +163,20 @@ final class PickerTests: JourneyBase {
     func testDocumentEditHandoffs() {
         activate()
         defer { app.terminate() }
-        tap("Browse Files", "files")
+        tap("Browse Files", "files", exact: true)
         chooseSample("Canvas")
         reviewAndProcess(count: 1)
         tap("Share copy", "share")
-        see("Copy", "share-open", timeout: 20)
+        see("Copy", "share-open", exact: true, timeout: 25)
         moment("share")
         if !native(["Close", "Cancel", "Dismiss"], "cancel-share", wait: 3, strict: false) {
             app.swipeDown()
         }
-        see("Export to Files", "resume-share")
+        see("Share canceled.", "resume-share", timeout: 20)
         moment("share-canceled")
         tap("Export to Files", "delivery")
         _ = native(["Save"], "save", wait: 20)
-        see("Back to edit", "resume-export", timeout: 25)
+        see("Copy saved to Files.", "resume-export", timeout: 30)
         moment("sent")
         print("QA_JOURNEY files-delivery")
     }
@@ -181,18 +194,44 @@ final class PickerTests: JourneyBase {
             return XCTFail("Unable to locate media in picker")
         }
         moment("photos")
-        let assets = photo.allElementsBoundByIndex.filter { $0.isHittable }
-        let movie = assets.first { $0.label.lowercased().hasPrefix("video") }
-        let still = assets.first { !$0.label.lowercased().hasPrefix("video") }
-        print("QA_STATE available-assets-\(assets.count)")
-        guard let movie, let still else {
-            moment("missing-selection")
-            return XCTFail("Both registered picker formats required")
+        // PHPicker uses a separate view service. On some runtimes isHittable
+        // is false for every thumbnail despite valid accessible bounds.
+        let assets = photo.allElementsBoundByIndex
+        let screen = app.frame
+        let rectangles = assets.map(\.frame).filter {
+            $0.width > 35 && $0.width < screen.width * 0.5 &&
+                $0.height > 35 && screen.contains($0.centerPoint)
+        }.sorted { a, b in
+            abs(a.minY - b.minY) < 1 ? a.minX < b.minX : a.minY < b.minY
         }
-        still.tap()
-        movie.tap()
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        let header = item("Photos", exact: true)
+        print("QA_STATE bounded-assets-\(rectangles.count)")
+        let positions = rectangles.reduce(into: [CGPoint]()) { points, frame in
+            if !points.contains(frame.centerPoint) { points.append(frame.centerPoint) }
+        }
+        let taps: [CGPoint]
+        if positions.count >= 2 && abs(positions[0].y - positions[1].y) < 5 {
+            taps = Array(positions.prefix(2))
+        } else {
+            guard header.exists, header.frame.midY < screen.height * 0.32 else {
+                moment("missing-selection")
+                return XCTFail("Picker heading unavailable")
+            }
+            print("QA_LIMIT header-relative-grid")
+            let w = screen.width / 3
+            taps = [0.5, 1.5].map { CGPoint(x: w * $0, y: header.frame.maxY + 12 + w / 2) }
+        }
+        for point in taps {
+            origin.withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+        }
         moment("selected")
-        _ = native(["Add", "Add (2)", "Done", "Open", "Select"], "add", wait: 6)
+        if !native(["Add", "Add (2)", "Done", "Open", "Select", "Add 2 Items"],
+                   "add", wait: 6, strict: false) {
+            guard header.exists else { return XCTFail("Picker not in expected state") }
+            print("QA_LIMIT header-relative-accept")
+            origin.withOffset(CGVector(dx: screen.width - 31, dy: header.frame.midY)).tap()
+        }
         reviewAndProcess(count: 2)
         print("QA_JOURNEY photos-batch")
     }
