@@ -413,7 +413,20 @@ final class PickerTests: JourneyBase {
     // This test never exports a recording or any XCTest attachments.
     func testPrivateMapPinRoundTrip() {
         defer { app.terminate() }
-        openSampleMap()
+        // Keep the previous delivery and its original as controls. Reuse
+        // that project to isolate map input from a second system picker.
+        activate()
+        tap("Settings", "settings")
+        untilHittable("Local projects", "projects").tap()
+        see("Local projects", "open-projects")
+        untilHittable("TestCard.png", "retained-image").tap()
+        see("Saved copy", "retained-result", timeout: 25)
+        tap("Back to edit", "edit-again", exact: true)
+        see("Review changes", "reopened-draft", timeout: 25)
+        untilHittable("Choose on map", "open-map").tap()
+        see("Choose location", "map-title")
+        XCTAssertFalse(see("Apply", "empty-map", exact: true).isEnabled)
+        print("QA_CHECK retained-project-no-pin")
         // MKMapView has no semantic action for choosing an arbitrary point.
         let point = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.57))
         point.press(forDuration: 0.9)
@@ -544,6 +557,11 @@ final class PickerTests: JourneyBase {
         XCTAssertTrue(item("Review report").waitForNonExistence(timeout: 10))
         goBack("Back", name: "dismiss-report", destination: home)
         print("QA_JOURNEY observe-no-export")
+        // Flutter can retain the semantic offset from Choose files until
+        // the Inspector route is replaced. Exercise cold offline reentry too.
+        app.terminate()
+        launch("--qa-offline")
+        see(home, "reopen-inspector", timeout: 30)
         openSources("choose-files")
         tap("Inspect files", "compare-files")
         chooseSample("TestCard", compare: true)
@@ -555,8 +573,19 @@ final class PickerTests: JourneyBase {
         let second = first == "TestCard.png" ? "TestFilm.mp4" : "TestCard.png"
         see("A · " + first, "first-file")
         see("B · " + second, "second-file")
-        see("576 × 1024", "original-movie-size")
-        see("1125 × 2436", "original-image-size")
+        let filmFirst = first == "TestFilm.mp4"
+        func checkDimensions(_ filmLeft: Bool, _ stage: String) {
+            let movie = see("576 × 1024", stage + "-movie-size")
+            let image = see("1125 × 2436", stage + "-image-size")
+            // A ListTile provides a combined label on some OS releases.
+            // Match text in A/B order independently of whitespace grouping.
+            let label = (movie.label + " " + image.label)
+                .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            let expected = filmLeft ? "A 576 × 1024 B 1125 × 2436" : "A 1125 × 2436 B 576 × 1024"
+            XCTAssertTrue(label.contains(expected))
+            print("QA_CHECK " + stage + "-sides")
+        }
+        checkDimensions(filmFirst, "original")
         moment("differences")
         tap("Swap files", "swap")
         // Wait for both updated semantic labels, independent of tap latency.
@@ -564,8 +593,7 @@ final class PickerTests: JourneyBase {
         see("B · " + first, "new-right")
         XCTAssertFalse(item("A · " + first).exists)
         XCTAssertFalse(item("B · " + second).exists)
-        see("576 × 1024", "swapped-movie-size")
-        see("1125 × 2436", "swapped-image-size")
+        checkDimensions(!filmFirst, "swapped")
         moment("swapped")
         goBack("Back", name: "close-comparison", destination: home)
         print("QA_JOURNEY compare-and-swap")

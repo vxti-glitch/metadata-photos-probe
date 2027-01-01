@@ -476,6 +476,10 @@ def verify(directory, job, summary):
                 for order in ("original", "swapped")
                 for kind in ("movie", "image")
             )
+            and all(
+                ["CHECK", order + "-sides"] in tests["inspector"]["markers"]
+                for order in ("original", "swapped")
+            )
             and ["JOURNEY", "observe-no-export"] in tests["inspector"]["markers"]
             and ["JOURNEY", "compare-and-swap"] in tests["inspector"]["markers"],
             "inspection changed projects or did not compare",
@@ -491,7 +495,10 @@ def verify(directory, job, summary):
         )
         expect(
             metrics["launchProbe"]
-            and d["imports"] == d["verifiedOriginals"] == 3
+            and d["imports"] == d["verifiedOriginals"] == 2
+            and d["checkedCopies"] == 3
+            and d["retainedVersions"] == 1
+            and ["CHECK", "retained-project-no-pin"] in tests["pin"]["markers"]
             and d["pins"] == 1
             and d["confirmedHandoffs"] == 2
             and d["fields"] >= movie["fields"] + 20

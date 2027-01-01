@@ -38,6 +38,38 @@ def require_movie_preview(shots, phase):
     return len(names)
 
 
+def version_rows(sessions, phase):
+    # The private pin is applied to the original Files project. Require
+    # the earlier, delivered copy to survive byte-for-byte as history.
+    if phase != "pins":
+        return sessions
+    rows = []
+    for key, rec in sessions:
+        if rec["origin"] != "Files":
+            rows.append((key, rec))
+            continue
+        require(len(rec["history"]) == 1, "missing prior Files copy")
+        prior = rec["history"][0]
+        current = rec["processing"]
+        require(
+            current
+            and prior["id"] != current["id"]
+            and prior["outputSHA256"] != current["outputSHA256"]
+            and prior["planID"] != current["planID"]
+            and not {"latitude", "longitude"}.intersection(
+                prior["metadataPatch"]["values"]
+            )
+            and {"latitude", "longitude"}.issubset(current["metadataPatch"]["values"]),
+            "unplanned earlier or replacement location",
+        )
+        rows.extend(
+            (key, dict(rec, processing=output, history=[]))
+            for output in (prior, current)
+        )
+    require(len(rows) == len(sessions) + 1, "unexpected pinned project count")
+    return rows
+
+
 def inspect(data, lab, phase, external):
     # The last-used folder selected by the public Save sheet can be either
     # container. The source must survive and exactly one delivery must exist.
@@ -60,6 +92,8 @@ def inspect(data, lab, phase, external):
         sessions = [
             (k, json.loads(b)) for k, b in db.execute("SELECT id,body FROM manifests")
         ]
+    project_count = len(sessions)
+    sessions = version_rows(sessions, phase)
     expected_rows = {}
     for _, record in sessions:
         processed = record.get("processing")
@@ -251,13 +285,15 @@ def inspect(data, lab, phase, external):
         require(len(saved) == int(phase != "inspector"), "unexpected delivery count")
     return dict(
         confirmedHandoffs=len(confirmations),
-        imports=len(sessions),
+        imports=len(sessions) if phase != "pins" else project_count,
+        retainedVersions=int(phase == "pins"),
+        checkedCopies=len(sessions),
         fromLibrary=len(from_album),
         fields=checked,
         pins=pins,
         manualFiles=int(phase in ("documents", "movie", "pins")),
         automatic=len(automatic) - known,
-        verifiedOriginals=len(sessions),
+        verifiedOriginals=len({key for key, _ in sessions}),
         status=dict(counts),
     )
 

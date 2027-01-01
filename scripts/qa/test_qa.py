@@ -20,6 +20,7 @@ import field_checks as f
 import frames
 import local
 import numpy as np
+import picker_outputs
 import reader
 import receipts
 import remote
@@ -51,6 +52,42 @@ class DriverEvents(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 controller.check_driver_events(command)
+
+
+class CheckedVersions(unittest.TestCase):
+    def test_pins_verify_both_versions_without_confusing_them_with_imports(self):
+        prior = dict(
+            id="first",
+            planID="old",
+            outputSHA256="before",
+            metadataPatch={"values": {}},
+        )
+        active = dict(
+            id="second",
+            planID="new",
+            outputSHA256="after",
+            metadataPatch={"values": {"latitude": 1, "longitude": 2}},
+        )
+        doc = dict(origin="Files", history=[prior], processing=active)
+        clip = dict(origin="Photos original", history=[])
+        observed = picker_outputs.version_rows([("one", doc), ("two", clip)], "pins")
+        self.assertEqual([key for key, _ in observed], ["one", "one", "two"])
+        self.assertEqual([s["processing"] for _, s in observed[:2]], [prior, active])
+        self.assertEqual(doc["history"], [prior])
+        for bad in (
+            dict(history=[]),
+            dict(history=[active]),
+            dict(processing=prior),
+            dict(processing=dict(active, planID=prior["planID"])),
+            dict(processing=dict(active, metadataPatch={"values": {"latitude": 1}})),
+            dict(history=[dict(prior, metadataPatch=active["metadataPatch"])]),
+        ):
+            self.assertRaises(
+                ValueError,
+                picker_outputs.version_rows,
+                [("one", dict(doc, **bad))],
+                "pins",
+            )
 
 
 class JournalReadback(unittest.TestCase):
