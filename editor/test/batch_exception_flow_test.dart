@@ -301,6 +301,46 @@ void main() {
       }
     },
   );
+  for (final w in [320, 390, 430]) {
+    for (final n in [2, 3]) {
+      testWidgets('Batch preview symbols clear controls at $w and $n items', (
+        t,
+      ) async {
+        t.platformDispatcher.textScaleFactorTestValue = w == 320
+            ? 2
+            : (w == 430 ? 1.25 : 1);
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        await mount(t, [
+          input(sourceId),
+          input(second, kind: MediaKind.mov),
+          if (n == 3)
+            input('00000000-0000-4000-8000-000000000008', kind: MediaKind.png),
+        ], width: w);
+        await snap(t, '$w-$n-preview');
+        final symbols = find.byWidgetPredicate(
+          (w) =>
+              w is Icon &&
+              [Icons.videocam_outlined, Icons.photo_outlined].contains(w.icon),
+        );
+        expect(symbols, findsNWidgets(n));
+        for (int i = 0; i < n; i++) {
+          final r = t.getRect(symbols.at(i)).inflate(2);
+          for (final other in [
+            by('changeSources'),
+            by('mediaInfo'),
+            find.text('$n files selected'),
+            find.text('One shared metadata plan'),
+          ]) {
+            expect(
+              t.getRect(other).overlaps(r),
+              isFalse,
+              reason: 'overlap on preview $i with $other',
+            );
+          }
+        }
+      });
+    }
+  }
   for (final n in [1, 2]) {
     for (final track in ['meta', 'mdta', 'notes']) {
       testWidgets(
@@ -316,6 +356,7 @@ void main() {
             ),
           ]);
           await snap(t, '$n-$track-home');
+          expect(find.text('Keep · timed track'), findsOneWidget);
           final enabled = by('locationOptions').evaluate().isNotEmpty;
           await key(t, 'primaryeditAction');
           await snap(t, '$n-$track');

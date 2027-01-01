@@ -30,6 +30,9 @@ class SelectionCard extends StatelessWidget {
     final compact =
         MediaQuery.textScalerOf(context).scale(15) > 19 ||
         MediaQuery.sizeOf(context).width < 350;
+    // Reserve one band between the buttons and the caption for missing
+    // thumbnails. The buttons must still fit in one row at larger text sizes.
+    final iconOnly = MediaQuery.textScalerOf(context).scale(14) > 18;
     final title = multiple ? '$count files selected' : first.displayName;
     final edited = sources.where((s) => s.origin == 'Photos edit').length;
     final detail = edited > 0
@@ -56,7 +59,8 @@ class SelectionCard extends StatelessWidget {
                         child: MediaPreview(
                           session: source,
                           height: double.infinity,
-                          fallbackTop: 12,
+                          fallbackTop: multiple ? 64 : 12,
+                          fallbackSize: multiple ? 34 : null,
                           fit: BoxFit.cover,
                           borderRadius: BorderRadius.zero,
                         ),
@@ -85,7 +89,22 @@ class SelectionCard extends StatelessWidget {
                       runSpacing: 6,
                       alignment: WrapAlignment.end,
                       children: [
-                        if (multiple)
+                        if (multiple && iconOnly)
+                          IconButton(
+                            key: const Key('changeSources'),
+                            tooltip: 'Change selection',
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xaa000000),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size.square(44),
+                            ),
+                            onPressed: change,
+                            icon: const Icon(
+                              CupertinoIcons.rectangle_stack,
+                              size: 22,
+                            ),
+                          )
+                        else if (multiple)
                           TextButton(
                             key: const Key('changeSources'),
                             style: TextButton.styleFrom(
@@ -114,6 +133,7 @@ class SelectionCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (multiple) const SizedBox(height: 42),
                   // Anchor the scrim to the actual caption, including wrapped
                   // filenames. A fixed percentage of the image can leave the
                   // first line white on white at larger accessibility sizes.

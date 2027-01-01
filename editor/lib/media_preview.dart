@@ -13,6 +13,7 @@ class MediaPreview extends StatelessWidget {
     this.height = 220,
     this.width,
     this.fallbackTop,
+    this.fallbackSize,
     this.fit = BoxFit.contain,
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
   });
@@ -21,6 +22,7 @@ class MediaPreview extends StatelessWidget {
   final double height;
   final double? width;
   final double? fallbackTop;
+  final double? fallbackSize;
   final BoxFit fit;
   final BorderRadius borderRadius;
 
@@ -44,7 +46,7 @@ class MediaPreview extends StatelessWidget {
             !session.inspection.kind.isImage
                 ? Icons.videocam_outlined
                 : Icons.photo_outlined,
-            size: height < 100 ? 24 : 44,
+            size: fallbackSize ?? (height < 100 ? 24 : 44),
             color: colors.muted,
           ),
         ),

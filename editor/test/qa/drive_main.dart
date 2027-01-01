@@ -1,4 +1,6 @@
 // Dart · drive_main.dart · Simulator-only launch target.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,7 +15,7 @@ Future<void> main() async {
       try {
         final config = await lab
             .invokeListMethod<String>('setup')
-            .timeout(const Duration(seconds: 12));
+            .timeout(const Duration(seconds: 75));
         if (config == null || config.length != 2) break;
         failure = 'Driver';
         await driveDisposableApp(config.first, config.last);
@@ -23,6 +25,10 @@ Future<void> main() async {
         await Future<void>.delayed(const Duration(milliseconds: 175));
       }
     }
+  } on TimeoutException {
+    failure = '$failure timed out';
+  } on PlatformException {
+    failure = '$failure channel error';
   } catch (_) {
     failure = '$failure exception';
   }

@@ -264,7 +264,7 @@ MetadataPatch datesForMedia(
         retainedZone = zone.toString();
       } else if (keepFields.contains(entry.value)) {
         throw const FormatException(
-          'Keeping a missing photo time zone cannot represent this ISO date. Set its time zone or use Set date & time.',
+          'A missing photo time zone prevents this conversion. Set a time zone or choose Set date & time.',
         );
       }
       final converted = captureDatePatch(wall, image: true);

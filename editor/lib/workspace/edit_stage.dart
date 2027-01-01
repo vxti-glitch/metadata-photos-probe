@@ -39,7 +39,7 @@ extension _EditStage on _MetadataFormState {
     final colors = AppTheme.of(context);
     final enabled = !controller.busy && !_preparingDraft && !_startingCopy;
     final location = _hasTimedMetadata
-        ? 'Continuous location track'
+        ? 'Keep · timed track'
         : modes['latitude'] == 'set' && modes['longitude'] == 'set'
         ? controller.preferences.compass && _currentPoint != null
               ? _currentPoint!.cardinal
