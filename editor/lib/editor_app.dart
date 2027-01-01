@@ -32,10 +32,27 @@ class _MetadataEditorAppState extends State<MetadataEditorApp>
     with WidgetsBindingObserver {
   late final EditorController controller;
 
+  // Home and each routed editor observe their own progress. Only invalidate
+  // the theme and application host when their inputs have changed.
+  (String, bool, bool) get _presentation => (
+    controller.appearance,
+    controller.preferences.reduceMotion,
+    controller.starting,
+  );
+  late (String, bool, bool) _lastPresentation;
+
+  void _updatePresentation() {
+    final next = _presentation;
+    if (next == _lastPresentation) return;
+    setState(() => _lastPresentation = next);
+  }
+
   @override
   void initState() {
     super.initState();
     controller = widget.controller ?? EditorController(NativeMediaBridge());
+    _lastPresentation = _presentation;
+    controller.addListener(_updatePresentation);
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -51,58 +68,56 @@ class _MetadataEditorAppState extends State<MetadataEditorApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    controller.removeListener(_updatePresentation);
     if (widget.controller == null) controller.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: controller,
-    builder: (context, _) => MaterialApp(
-      title: AppBrand.name,
-      debugShowCheckedModeBanner: false,
-      themeAnimationDuration:
+  Widget build(BuildContext context) => MaterialApp(
+    title: AppBrand.name,
+    debugShowCheckedModeBanner: false,
+    themeAnimationDuration:
+        controller.preferences.reduceMotion ||
+            controller.starting ||
+            MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : kThemeAnimationDuration,
+    builder: (context, child) {
+      final media = MediaQuery.of(context);
+      final reduce =
           controller.preferences.reduceMotion ||
-              controller.starting ||
-              MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : kThemeAnimationDuration,
-      builder: (context, child) {
-        final media = MediaQuery.of(context);
-        final reduce =
-            controller.preferences.reduceMotion ||
-            media.disableAnimations ||
-            media.accessibleNavigation;
-        final content =
-            widget.applicationBuilder?.call(context, child) ??
-            child ??
-            const SizedBox.shrink();
-        return MediaQuery(
-          data: media.copyWith(disableAnimations: reduce),
-          child: Theme(
-            data: reduce
-                ? Theme.of(context).copyWith(
-                    pageTransitionsTheme: PageTransitionsTheme(
-                      builders: {
-                        for (final platform in TargetPlatform.values)
-                          platform: const _StaticPageTransition(),
-                      },
-                    ),
-                  )
-                : Theme.of(context),
-            child: content,
-          ),
-        );
-      },
-      theme: AppTheme.lightTheme(),
-      darkTheme: AppTheme.darkTheme(),
-      themeMode: switch (controller.appearance) {
-        'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
-      },
-      home: EditorHome(controller: controller),
-    ),
+          media.disableAnimations ||
+          media.accessibleNavigation;
+      final content =
+          widget.applicationBuilder?.call(context, child) ??
+          child ??
+          const SizedBox.shrink();
+      return MediaQuery(
+        data: media.copyWith(disableAnimations: reduce),
+        child: Theme(
+          data: reduce
+              ? Theme.of(context).copyWith(
+                  pageTransitionsTheme: PageTransitionsTheme(
+                    builders: {
+                      for (final platform in TargetPlatform.values)
+                        platform: const _StaticPageTransition(),
+                    },
+                  ),
+                )
+              : Theme.of(context),
+          child: content,
+        ),
+      );
+    },
+    theme: AppTheme.lightTheme(),
+    darkTheme: AppTheme.darkTheme(),
+    themeMode: switch (controller.appearance) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    },
+    home: EditorHome(controller: controller),
   );
 }
 

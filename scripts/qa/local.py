@@ -410,7 +410,7 @@ class Windows:
         metrics = {}
         for line in result.splitlines():
             match = re.fullmatch(
-                r"(?:Shell: )?(QA_STRESS|QA_GEOMETRY|BATCH_VIEW|RESULTS_VIEW) (\{.*\})",
+                r"(?:Shell: )?(QA_STRESS|QA_GEOMETRY|BATCH_VIEW|RESULTS_VIEW|SHELL_VIEW) (\{.*\})",
                 line,
             )
             if match:
