@@ -53,6 +53,62 @@ def verify(frame, rect):
     }
 
 
+def compare_baseline(folder, reference):
+    """Compare only previously reviewed steady states. Never learn expectations here."""
+    expected = reference["rgba"]
+    require(re.fullmatch(r"[a-f0-9]{40}", reference["revision"]), "baseline revision")
+    require(
+        expected and len(expected) == len(set(expected.values())),
+        "empty or duplicate baseline",
+    )
+    require(
+        {name[:-5] for name in expected if name.endswith("light")}
+        == {name[:-4] for name in expected if name.endswith("dark")},
+        "missing theme",
+    )
+    actual = {}
+    for name, digest in expected.items():
+        require(
+            re.fullmatch(r"[a-z-]+-(dark|light)", name)
+            and re.fullmatch(r"[a-f0-9]{64}", digest),
+            "invalid baseline",
+        )
+        file = folder / (name + ".png")
+        if not file.is_file():
+            actual[name] = "missing"
+            continue
+        with Image.open(file) as image:
+            if list(image.size) != reference["windows"]:
+                actual[name] = "size changed"
+            else:
+                actual[name] = sha256(image.convert("RGBA").tobytes()).hexdigest()
+    changed = sorted(k for k in expected if actual[k] != expected[k])
+    return dict(
+        baseline=reference["revision"],
+        flutter=reference["flutter"],
+        checked=len(actual),
+        changed=changed,
+        observed=actual,
+    )
+
+
+def check_baseline(root):
+    manifest = read(Path(__file__).with_name("reviewed.json"))
+    require(len(manifest["rgba"]) >= 56, "missing reviewed snapshots")
+    result = compare_baseline(root / "render", manifest)
+    output = root / "pixels.json"
+    if output.exists():
+        require(read(output) == result, "older render report differs")
+    else:
+        output.write_text(
+            json.dumps(result, indent=2) + "\n", encoding="utf8", newline="\n"
+        )
+    require(
+        not result["changed"], "Review changed images " + ", ".join(result["changed"])
+    )
+    print("Exact reviewed frames", result["checked"])
+
+
 def main(root):
     root = Path(root).resolve(strict=True)
     renders = root / "render"
@@ -169,6 +225,7 @@ def main(root):
         sorted({v["ratio"] for s in checked.values() for v in s["colors"].values()}),
     )
     print(targets)
+    check_baseline(root)
 
 
 if __name__ == "__main__":

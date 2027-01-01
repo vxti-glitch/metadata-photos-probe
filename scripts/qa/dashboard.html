@@ -128,6 +128,7 @@ function cases(){const q=$('q').value.toLowerCase(),rows=R.cases.filter(r=>(!$('
 html('media','<h2>Media, recovery and performance</h2><p>Independent reader totals and measured events stay separate from test counts.</p>'+Object.entries(R.checks).map(([k,d])=>dump(k+' · '+Object.keys(d).slice(0,5).join(', '),d)).join('')+dump('Local metrics and fixture controls',{controls:R.windows.stages?.corpus,...R.measurements})+dump('Recorded journey markers',R.journeys));
 function fig(path,title){return '<figure><a href="'+file(path)+'"><img loading="lazy" src="'+file(path)+'" alt="'+esc(title)+'"></a><figcaption>'+esc(title)+'</figcaption></figure>'}
 $('reviewed').textContent=(V.visual||[]).length+' review entries. '+count(sum(R.clips,'selected'))+' selected frames. Capture totals below are independent of personal review.';
+if(R.pixels?.checked)$('reviewed').textContent+=' Windows compared '+R.pixels.checked+' deterministic renders with reviewed '+R.pixels.baseline.slice(0,10)+'. '+R.pixels.changed.length+' changed.';
 html('compare',(V.comparisons||[]).map(r=>'<h3>'+esc(r.name)+'</h3><div class="gallery">'+fig(r.before,'Before')+fig(r.after,'After')+'</div>').join('')+(V.visual||[]).map(r=>dump(r.name+' · '+r.outcome,r)).join(''));
 opts('lane','All devices',R.screens.map(s=>s.where));opts('screen','All groups',R.screens.map(s=>s.suite));
 function gallery(){const show=s=>(!$('lane').value||$('lane').value===s.where)&&(!$('screen').value||$('screen').value===s.suite)&&s.name.includes($('filter').value.toLowerCase());

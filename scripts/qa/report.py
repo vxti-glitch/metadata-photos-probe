@@ -353,6 +353,7 @@ def compile_results(folder):
         campaign=campaign,
         repository=REPO,
         windows=local,
+        pixels=read(w / "pixels.json"),
         passed=bool(ok),
         verificationError=verification,
         workflow=run,
@@ -529,6 +530,12 @@ def markdown(folder, r):
             ],
         ),
     ]
+    if r.get("pixels"):
+        comparison = r["pixels"]
+        visual.insert(
+            3,
+            f"Windows · {comparison['checked']} deterministic 2× RGBA renders vs reviewed {comparison['baseline'][:10]}. Changes requiring inspection · {', '.join(comparison['changed']) or 'none'}. This comparison does not count as a new visual inspection.",
+        )
     for v in review.get("visual", []):
         visual += [
             "## " + v["name"],

@@ -166,6 +166,32 @@ def verify_windows(w, local, campaign):
             "fixture coverage",
         )
     if "visual" in stages:
+        from local import TOOLS
+        from contrast import compare_baseline
+
+        # Older controls predate this gate. Bind the comparison to the tested branch.
+        if campaign["source"]["dirty"]:
+            ref = load(TOOLS / "reviewed.json")
+        else:
+            raw = committed_source(campaign["source"]["sha"], TOOLS, (".py", ".json"))
+            ref = json.loads(raw.get("reviewed.json", "{}"))
+        if ref or (w / "pixels.json").exists():
+            pixels = load(w / "pixels.json")
+            expect(
+                ref
+                and len(ref["rgba"]) >= 56
+                and pixels
+                == dict(
+                    baseline=ref["revision"],
+                    flutter=local["environment"]["flutter"]["frameworkRevision"],
+                    checked=len(ref["rgba"]),
+                    changed=[],
+                    observed=ref["rgba"],
+                )
+                and ref["flutter"] == pixels["flutter"]
+                and pixels == compare_baseline(w / "render", ref),
+                "reviewed renders differ",
+            )
         expect(
             len(list((w / "render").glob("*.png"))) >= 88
             and len(list((w / "matrix").glob("*.png"))) >= 182,

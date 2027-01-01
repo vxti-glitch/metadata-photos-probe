@@ -1198,6 +1198,40 @@ class Events(Scratch):
             ValueError, receipts.test_counts, {"engine": data}, {"engine": 1}
         )
 
+    def test_literal_render_gate_detects_a_single_changed_pixel_and_missing_mode(self):
+        import contrast
+        from PIL import Image
+
+        def render(key, color):
+            frame = Image.new("RGBA", (12, 18), color)
+            frame.save(self.d / (key + ".png"))
+            return sha256(frame.tobytes()).hexdigest()
+
+        expect = {
+            f"home-{tone}": render(f"home-{tone}", color)
+            for tone, color in (("dark", "black"), ("light", "white"))
+        }
+        reference = dict(
+            revision="b" * 40, flutter=local.SDK, windows=[12, 18], rgba=expect
+        )
+        self.assertEqual(contrast.compare_baseline(self.d, reference)["changed"], [])
+        file = self.d / "home-light.png"
+        with Image.open(file) as src:
+            frame = src.copy()
+        frame.putpixel((4, 4), (254, 255, 255, 255))
+        frame.save(file)
+        self.assertEqual(
+            contrast.compare_baseline(self.d, reference)["changed"], ["home-light"]
+        )
+        file.unlink()
+        self.assertEqual(
+            contrast.compare_baseline(self.d, reference)["observed"]["home-light"],
+            "missing",
+        )
+        del expect["home-light"]
+        with self.assertRaises(AssertionError):
+            contrast.compare_baseline(self.d, reference)
+
     def test_mixed_python_output(self):
         body = "test_a (App.a) ... printed\nmore\nok\ntest_b (App.b) ... ok\nRan 2 tests in 0.1s\n\nOK\n"
         self.assertEqual(
