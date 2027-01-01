@@ -9,7 +9,7 @@ import line_coverage
 from capture_clock import verify_clock
 from local import committed_source, coverage, flutter_cases, load, local_plan
 from plan import matrix
-from remote import allowed, recheck
+from remote import MAX_CAPACITY_ATTEMPTS, allowed, recheck
 
 UI = {
     "Simulator": "documents denied limited library startup admission photos renewal",
@@ -203,7 +203,9 @@ def bound_lanes(run, plan):
     mixed = set(attempts.values()) != {final}
     if missed or mixed:
         expect(
-            final in {2, 3} and attempts.get("plan") == 1,
+            type(final) == int
+            and 2 <= final <= MAX_CAPACITY_ATTEMPTS
+            and attempts.get("plan") == 1,
             "capacity retry needs original plan",
         )
         expect(
@@ -315,6 +317,7 @@ def required(job):
                     "previous-source previous-dependencies previous-analysis previous-configure previous-sync previous-compile previous-version update current-version".split()
                 )
         else:
+            stages.update("capture-" + k for k in captures)
             counts.update({k: 1 for k in captures})
         if mode == "Visual":
             stages.update(["text-scale", "appearance"])
@@ -544,6 +547,16 @@ def verify(directory, job, summary, sha=None):
         )
     if mode not in UI:
         return
+    for phase in UI[mode].split():
+        record = (
+            phase
+            if mode in {"Workflows", "Driven", "Performance"}
+            else "capture-" + phase
+        )
+        expect(
+            ["CHECK", "first-frame"] in tests.get(record, {}).get("markers", []),
+            "Unconfirmed recording start",
+        )
     if mode in {
         "Simulator",
         "Documents",

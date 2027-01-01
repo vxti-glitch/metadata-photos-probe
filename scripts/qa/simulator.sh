@@ -107,6 +107,11 @@ ui_run() {
   local video="$QA_PRIVATE/$lane.mov" bundle="$QA_PRIVATE/$lane.xcresult"
   xcrun simctl io "$device" recordVideo --codec=h264 "$video" > "$QA_PRIVATE/record-$lane.log" 2>&1 &
   recorder=$!
+  if ! phase "capture-$lane" python3 "$qa_path/capture_clock.py" "$QA_PRIVATE/record-$lane.log"; then
+    stop_record
+    qa_failed=1
+    return 0
+  fi
   local budget=600
   if [[ "$lane" == layout ]]; then budget=825; fi
   phase "$lane" python3 "$qa_path/bounded.py" "$budget" "${target[@]}" "-only-testing:RunnerUITests/$suite/$name" -resultBundlePath "$bundle" test-without-building || qa_failed=1

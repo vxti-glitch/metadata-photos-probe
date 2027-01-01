@@ -19,6 +19,7 @@ from zipfile import ZipFile
 
 import resources
 import verify as v
+from capture_clock import wait_for_capture
 
 m = v.m
 require = m.require
@@ -203,7 +204,6 @@ def observe(folder, root):
 
 
 def drive(sim, app, private, root, phase):
-    started = time.monotonic()
     sub = private / ("shots-" + phase)
     sub.mkdir()
     events = root / (phase + ".events")
@@ -230,7 +230,8 @@ def drive(sim, app, private, root, phase):
         probe = None
         profile = False
         try:
-            time.sleep(0.65)
+            wait_for_capture(Path(stream.name))
+            started = time.monotonic()
             # The initial run in the upgrade test uses the old uninstrumented
             # app. Never count its statements towards the new source revision.
             profile = phase != "checkpoint" or os.environ["QA_LANE"] != "upgrade"

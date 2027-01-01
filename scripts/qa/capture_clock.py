@@ -1,8 +1,27 @@
 """Python 3.12 · capture_clock.py · Evidence timing for synthetic Simulator UI only."""
 
 import math
+import sys
+import time
+from pathlib import Path
 
 SCALE = 60000
+
+
+def wait_for_capture(path, limit=105):
+    """Wait for the first processed simctl frame, not merely the process or container."""
+    start = time.monotonic()
+    while True:
+        if path.is_file() and b"recording started" in path.read_bytes().lower():
+            print(
+                "QA_CHECK first-frame",
+                round((time.monotonic() - start) * 1000),
+                flush=True,
+            )
+            return
+        if time.monotonic() - start >= limit:
+            raise TimeoutError("Simulator recorder did not acknowledge a frame")
+        time.sleep(0.08)
 
 
 def clock(source):
@@ -11,8 +30,8 @@ def clock(source):
         raise ValueError("Invalid recording clock")
     ticks = []
     corrections = []
-    for n, time in enumerate(source):
-        requested = round((time - source[0]) * SCALE)
+    for n, stamp in enumerate(source):
+        requested = round((stamp - source[0]) * SCALE)
         valid = max(ticks[-1] + 1, requested) if ticks else requested
         if valid != requested:
             corrections.append([n, requested, valid])
@@ -48,3 +67,7 @@ def verify_clock(item):
         or abs(item["maxRawDriftMicroseconds"] - adjusted) > 1002
     ):
         raise ValueError("Recording time drift")
+
+
+if __name__ == "__main__":
+    wait_for_capture(Path(sys.argv[1]))

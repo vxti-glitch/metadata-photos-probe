@@ -877,9 +877,20 @@ class Isolation(Scratch):
             ).items():
                 self.assertFalse(remote.resume_capacity(run, [stopped | {key: value}]))
             self.assertFalse(
-                remote.resume_capacity(run | dict(run_attempt=3), [stopped])
+                remote.resume_capacity(
+                    run | dict(run_attempt=remote.MAX_CAPACITY_ATTEMPTS),
+                    [dict(stopped, run_attempt=remote.MAX_CAPACITY_ATTEMPTS)],
+                )
             )
             gh.assert_not_called()
+            k = remote.MAX_CAPACITY_ATTEMPTS - 1
+            self.assertEqual(
+                remote.capacity_only(
+                    dict(run, run_attempt=k), [dict(stopped, run_attempt=k)]
+                )[0]["id"],
+                45,
+            )
+            gh.reset_mock()
             gh.return_value = "[]"
             self.assertFalse(remote.resume_capacity(run, [stopped]))
             gh.assert_called_once()
@@ -1005,6 +1016,26 @@ class Isolation(Scratch):
         )
         run["capacityRetries"].append(dict(name=old[1]["name"], attempt=1))
         self.assertRaises(ValueError, receipts.bound_lanes, run, plan)
+
+    def test_retry_attempts_must_form_a_bounded_unbroken_history(self):
+        plan = matrix("Quick")["include"]
+        name = plan[0]["lane"] + " / " + plan[0]["host"]
+        for k in [remote.MAX_CAPACITY_ATTEMPTS, remote.MAX_CAPACITY_ATTEMPTS + 1]:
+            run = dict(
+                id=5,
+                run_attempt=k,
+                jobs=[dict(name="plan", attempt=1), dict(name=name, attempt=k)],
+                capacityRetries=[dict(name=name, attempt=i) for i in range(1, k)],
+            )
+            if k == remote.MAX_CAPACITY_ATTEMPTS:
+                self.assertIn(
+                    "qa-5-" + str(k) + "-" + plan[0]["host"] + "-" + plan[0]["lane"],
+                    receipts.bound_lanes(run, plan[:1]),
+                )
+            else:
+                self.assertRaises(ValueError, receipts.bound_lanes, run, plan[:1])
+            run["capacityRetries"].pop(1)
+            self.assertRaises(ValueError, receipts.bound_lanes, run, plan[:1])
 
     def test_no_private_artifacts(self):
         for name in (
@@ -1289,9 +1320,10 @@ class Events(Scratch):
         local.save(
             self.d / "tests.json",
             {
+                "capture-layout": evidence.parse("QA_CHECK first-frame 5"),
                 "layout": evidence.parse(
                     "Test Case '-[RunnerUITests.Layout testNavigation]' passed (1.2 seconds)"
-                )
+                ),
             },
         )
         local.save(
@@ -1336,6 +1368,10 @@ class Events(Scratch):
         )
         local.save(self.d / "coverage.json", {"ios": {"Runner": row}})
         receipts.verify(self.d, job, stage)
+        raw = local.load(self.d / "tests.json")
+        local.save(self.d / "tests.json", dict(layout=raw["layout"]))
+        self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
+        local.save(self.d / "tests.json", raw)
         metrics = local.load(self.d / "metrics.json")
         local.save(self.d / "metrics.json", metrics | dict(rangesStored=False))
         self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
@@ -1358,6 +1394,16 @@ class Events(Scratch):
         self.assertRaises(
             (ValueError, av.FFmpegError), frames.decode, self.d / "clips/layout.mp4"
         )
+
+    def test_process_start_is_not_first_frame_acknowledgement(self):
+        from capture_clock import wait_for_capture
+
+        log = self.d / "simctl-start"
+        self.assertRaises(TimeoutError, wait_for_capture, log, 0)
+        log.write_bytes(b"Opening destination\n")
+        self.assertRaises(TimeoutError, wait_for_capture, log, 0)
+        log.write_bytes(b"Recording started to: sample.mov\n")
+        wait_for_capture(log, 0)
 
     def test_recording_duplicate_and_reversed_ticks(self):
         from capture_clock import clock, verify_clock

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPO = "vxti-glitch/metadata-photos-probe"
 BRANCH = "codex/metadata-editor-v2-remote-qa"
 PATH = ".github/workflows/remote-qa.yml"
+MAX_CAPACITY_ATTEMPTS = 5
 
 
 def checked(*args):
@@ -163,7 +164,9 @@ CAPACITY_NOTICE = (
 def capacity_only(run, jobs):
     # Cancellation alone is never permission to rerun a test. Qualify only the
     # provider's documented no-worker condition before the first step.
-    if run["conclusion"] != "failure" or run["run_attempt"] >= 3:
+    if run["conclusion"] != "failure" or not (
+        1 <= run["run_attempt"] < MAX_CAPACITY_ATTEMPTS
+    ):
         return []
     blocked = [j for j in jobs if j["conclusion"] != "success"]
     for j in blocked:
@@ -268,7 +271,7 @@ def resumed_history(run_id, attempt, sha):
     # for demonstrated hosted capacity failures. All other runs must supply
     # a complete single-attempt report.
     previous, missed = [], []
-    if attempt > 3:
+    if attempt > MAX_CAPACITY_ATTEMPTS:
         return [], []
     for number in range(1, attempt):
         path = f"runs/{run_id}/attempts/{number}"
