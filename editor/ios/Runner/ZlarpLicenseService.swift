@@ -185,7 +185,7 @@ final class ZlarpLicenseService {
     var status: [String: Any] {
         let expiry = validExpiry()
         var result: [String: Any] = ["allowed": expiry != nil,
-                                    "reason": expiry != nil ? (reason == "offline" ? "offline" : "active") :
+                                    "reason": expiry != nil ? (reason == "active" ? "active" : "offline") :
                                         (record?.token != nil ? "expired" : reason)]
         if let expiry { result["expiresAt"] = expiry }
         if let verified = record?.verifiedAt { result["verifiedAt"] = verified }
@@ -213,7 +213,7 @@ final class ZlarpLicenseService {
         guard !refreshing else {
             if key != nil {
                 _ = clear()
-                reason = "verification_in_progress"
+                if record != nil { reason = "verification_in_progress" }
             }
             return status
         }
@@ -221,7 +221,11 @@ final class ZlarpLicenseService {
         guard record != nil else { return status }
         if let key {
             let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !clean.isEmpty, clean.utf8.count <= 256 else { _ = clear(); reason = "invalid_key"; return status }
+            guard !clean.isEmpty, clean.utf8.count <= 256 else {
+                _ = clear()
+                if record != nil { reason = "invalid_key" }
+                return status
+            }
             if clean != record?.key {
                 // Invalidate the previous account before submitting another key.
                 // Server backoff applies to this client even when the key changes.
@@ -232,7 +236,9 @@ final class ZlarpLicenseService {
         }
         guard let key = record?.key, let device = record?.device else { reason = "activation_required"; return status }
         if let retryUntil, retryUntil > now() {
-            reason = allowsAccess ? "offline" : (record?.deferredReason ?? "temporarily_unavailable")
+            let savedAccess = allowsAccess
+            guard record != nil else { return status }
+            reason = savedAccess ? "offline" : (record?.deferredReason ?? "temporarily_unavailable")
             return status
         }
         retryUntil = nil; record?.nextAttempt = nil; record?.deferredReason = nil
@@ -322,7 +328,10 @@ final class ZlarpLicenseService {
         retryUntil = now().addingTimeInterval(seconds)
         record?.nextAttempt = retryUntil?.timeIntervalSince1970
         record?.deferredReason = cause
-        reason = allowsAccess ? "offline" : cause
+        // Checking an older grant can persist its clock and encounter a locked Keychain.
+        let savedAccess = allowsAccess
+        guard record != nil else { return }
+        reason = savedAccess ? "offline" : cause
         do { try persist() } catch { storageUnavailable(error) }
     }
 
