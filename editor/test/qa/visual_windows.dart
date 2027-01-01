@@ -282,13 +282,17 @@ void main() {
     if (name.startsWith('exposure-') ||
         name.startsWith('randomization-') ||
         name.startsWith('date-controls-') ||
-        name.startsWith('dates-')) {
+        name.startsWith('dates-') ||
+        name.startsWith('review-batch-')) {
       final boxes = <String, List<double>>{};
       for (final label in [
         'EXIF code 5',
         'EXIF code 16',
         'Randomize dates',
         'Dates',
+        if (name.startsWith('review-batch-'))
+          for (final tag in tester.widgetList<Text>(find.byType(Text)))
+            if (RegExp(r'^ISO · [0-9]+$').hasMatch(tag.data ?? '')) tag.data!,
       ]) {
         for (final item in find.text(label).evaluate()) {
           final render = item.findRenderObject()! as RenderBox;

@@ -62,11 +62,28 @@ def main(root):
     checked = {}
     targets = {}
     for mode in ("dark", "light"):
-        for scenario in ("exposure", "dates", "randomization", "date-controls"):
+        for scenario in (
+            "exposure",
+            "dates",
+            "randomization",
+            "date-controls",
+            "review-batch",
+        ):
             name = f"{scenario}-{mode}"
             image = renders / (name + ".png")
             coords = read(boxes / (name + "-audit.json"))
             require(coords, "missing label coordinates")
+            if scenario == "review-batch":
+                require(
+                    len(coords) == 1
+                    and re.fullmatch(r"ISO · [0-9]+", next(iter(coords))),
+                    "missing current shared ISO",
+                )
+                box = next(iter(coords.values()))
+                require(
+                    0 < box[0] < box[2] < 393 and 110 < box[1] < box[3] < 695,
+                    "missing full ISO glyphs",
+                )
             target = coords.pop("rollAll.target", None)
             if scenario in ("randomization", "date-controls"):
                 require(
@@ -125,7 +142,7 @@ def main(root):
                     key == "contrast"
                     and name in checked
                     and set(labels) <= set(checked[name]["colors"]),
-                    "unreviewed contrast failure",
+                    f"unreviewed contrast failure {name} {labels}",
                 )
     data = {
         "screens": len(results),

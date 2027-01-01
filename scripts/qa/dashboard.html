@@ -50,7 +50,8 @@ table{font-size:14px;border-collapse:collapse;text-align:left;width:100%;font-va
 th{color:var(--dim);position:sticky;top:0;background:var(--white);white-space:nowrap}
 td,th{padding:11px 12px 11px 0;vertical-align:top;border-bottom:1px solid var(--edge)}
 tr:last-of-type td{border-bottom:0}
-td{overflow-wrap:anywhere}
+td{overflow-wrap:break-word;word-break:normal}
+#tests td:first-child{white-space:nowrap}
 .score{min-width:110px;font-variant-numeric:tabular-nums}
 meter{width:100%;height:13px;display:block}
 meter::-webkit-meter-bar{background:#edf1f7;border:none}
@@ -77,7 +78,7 @@ figcaption{font-size:13px;overflow-wrap:anywhere;padding:8px 2px 0}
 footer{padding-top:24px;padding-bottom:48px;color:var(--dim)}
 [hidden]{display:none!important}
 @media(max-width:990px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:100%}nav>div,main,footer{padding-left:18px;padding-right:18px}}
-@media(max-width:620px){nav>div{padding-top:16px;gap:7px}nav strong{width:100%}nav a{padding:7px 2px 11px}.banner{gap:12px;padding:24px 0 14px}.grid{gap:10px}.panel,.kpi{padding:14px}.kpi b{font-size:26px}.kpi small{font-size:12px}section{margin-top:15px}.gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}figure{padding:5px}figure img{height:280px}}
+@media(max-width:620px){nav>div{padding-top:16px;gap:7px}nav strong{width:100%}nav a{padding:7px 2px 11px}.banner{gap:12px;padding:24px 0 14px}.grid{gap:10px}.panel,.kpi{padding:14px}.kpi b{font-size:26px}.kpi small{font-size:12px}#tests td,#tests th{padding-right:6px}#tests th{letter-spacing:.4px;font-size:10px}#tests td{font-size:13px}section{margin-top:15px}.gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}figure{padding:5px}figure img{height:280px}}
 @media print{nav a,.tools,.gallery,video{display:none}body{background:#fff}.scroll{max-height:none;overflow:visible}section{break-inside:avoid}details{display:none}}
 </style></head>
 <body><nav><div>
@@ -109,8 +110,9 @@ const list=v=>'<ul>'+(v??[]).map(i=>'<li>'+esc(i)+'</li>').join('')+'</ul>';
 const kpi=(title,n,note)=>'<div class="kpi"><div class="eyebrow">'+esc(title)+'</div><b>'+esc(n)+'</b><small>'+esc(note)+'</small></div>';
 const opts=(id,first,vals)=>html(id,'<option value="">'+esc(first)+'</option>'+uniq(vals).map(v=>'<option>'+esc(v)+'</option>').join(''));
 const file=s=>s.split('/').map(encodeURIComponent).join('/');
+const failed=[...Object.entries(R.windows.stages||{}).filter(([,stage])=>stage.passed!==true).map(([name])=>'Windows / '+name),...R.lanes.filter(j=>j.status!=='success').map(j=>'Apple / '+j.name)];
 html('hero','<div class="banner"><div><div class="eyebrow">'+esc(C.target)+' / '+esc(C.mode)+' · '+esc(C.start.substring(0,16).replace('T',' '))+' UTC</div><h1>Quality review <span style="color:#657389">'+esc(S.version)+'</span></h1><p class="muted">'+esc(S.branch)+' · <code title="'+esc(S.sha)+'">'+esc(S.sha.slice(0,12))+'</code> '+(S.dirty?badge('Local edits','warn'):'')+'</p></div><div class="stamp '+(R.passed?'good':'bad')+'">'+(R.passed?'Selected checks passed':'Failed or incomplete')+'</div></div>'+
-'<div class="grid">'+kpi('Named cases',count(N.unique),count(N.executions)+' executions across all layers')+kpi('Passed',count(N.passed),count(N.failed)+' failed · '+count(N.skipped)+' skipped')+kpi('Simulators',count(R.lanes.filter(j=>j.runtime!=='—').length),count(R.lanes.length)+' Apple jobs recorded')+kpi('Captures',count(R.screens.length),count(R.clips.length)+' recordings · '+count(sum(R.clips,'decoded'))+' frames decoded')+'</div>'+(C.error?'<div class="call">'+esc(C.error)+'</div>':''));
+'<div class="grid">'+kpi('Named cases',count(N.unique),count(N.executions)+' executions across all layers')+kpi('Passed',count(N.passed),count(N.failed)+' failed · '+count(N.skipped)+' skipped')+kpi('Simulators',count(R.lanes.filter(j=>j.runtime!=='—').length),count(R.lanes.length)+' Apple jobs recorded')+kpi('Captures',count(R.screens.length),count(R.clips.length)+' recordings · '+count(sum(R.clips,'decoded'))+' frames decoded')+'</div>'+(failed.length?'<div class="call"><strong>Check failed</strong> · '+esc(failed.join(' · '))+'</div>':'')+(C.error?'<div class="call">'+esc(C.error)+'</div>':''));
 html('tests','<h2>Execution layers</h2><p>Each repeat counts once in its layer. A case can run in multiple environments.</p>'+table(['Layer','Distinct','Passed','Failed','Skipped'],Object.entries(R.totals).map(([k,v])=>[esc(k),count(v.unique),count(v.passed),count(v.failed),count(v.skipped)]))+
 '<details><summary>Local checks and timings</summary>'+table(['Stage','Status','Seconds'],Object.entries(R.windows.stages||{}).map(([n,s])=>[esc(n),pass(s.passed),esc(s.seconds)]))+'</details>'+dump('Build provenance',C));
 html('coverage','<h2>Line coverage</h2><p>Each tool uses its own instrumented source set.</p>'+table(['Measured scope','Covered lines'],Object.entries(R.coverage).map(([k,d])=>[esc(k),'<div class="score">'+(d.covered*100/d.lines).toFixed(2)+'% · '+count(d.covered)+' / '+count(d.lines)+'<meter min="0" max="'+Number(d.lines)+'" value="'+Number(d.covered)+'"></meter></div>']))+'<div class="call">'+esc(V.recommendation||'Device qualification pending. Automated checks do not establish sideload or physical performance.')+'</div>'+dump('Environment',R.windows.environment||{})+'<p><a href="QA-COVERAGE.md">Uncovered files and lines →</a></p>');
