@@ -268,7 +268,7 @@ final class PNGScreenshotTests: XCTestCase {
                 kCGImagePropertyPNGDictionary as String: ["Description": text],
             ]
             if let tiff { fields[kCGImagePropertyTIFFDictionary as String] = ["ImageDescription": tiff] }
-            return MediaIntegrity.removingDerivedPNGCaption(fields, url: file)[iptc] as? [String: Any]
+            return MediaIntegrity.removingDerivedCaption(fields, url: file, kind: .png)[iptc] as? [String: Any]
         }
         XCTAssertNil(after("Example", edited)?[caption])
         XCTAssertNil(after(["Example"], edited, tiff: "Example")?[caption])

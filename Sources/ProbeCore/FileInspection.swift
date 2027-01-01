@@ -114,10 +114,14 @@ struct JPEGInventory: Equatable {
     let scanCount: Int
     let limitations: [String]
 
-    static func read(_ url: URL) throws -> JPEGInventory {
+    private let alternateCaption: Bool
+    var canResolveCaption: Bool { !alternateCaption && limitations.isEmpty }
+
+    static func read(_ url: URL, compareXMP: Bool = true) throws -> JPEGInventory {
         let reader = try BufferedFile(url)
         guard try reader.requiredByte() == 0xff, try reader.requiredByte() == 0xd8 else { throw ProbeError.malformed("Missing JPEG SOI") }
         var signatures = [String](), codingSignatures = [String](), applicationSignatures = [String](), limitations = [String](), scanCount = 0
+        var alternateCaption = false
         var pending: UInt8?
         var ended = false
         func signature(_ marker: UInt8, _ payload: Data) -> String {
@@ -139,7 +143,19 @@ struct JPEGInventory: Equatable {
             let length = Int(try reader.requiredByte()) << 8 | Int(try reader.requiredByte())
             guard length >= 2 else { throw ProbeError.malformed("JPEG segment length below two") }
             let payload = try reader.bytes(length - 2)
-            let isEditedMetadata = marker == 0xe1 && (payload.starts(with: Data("Exif\0\0".utf8)) || payload.starts(with: Data("http://ns.adobe.com/xap/1.0/\0".utf8)))
+            let isEXIF = marker == 0xe1 && payload.starts(with: Data("Exif\0\0".utf8))
+            // Only the legacy ImageIO camera merge may rewrite standard XMP.
+            // The typed JPEG writer exclusively changes the EXIF block.
+            let isEditedMetadata = isEXIF || (!compareXMP && marker == 0xe1 &&
+                payload.starts(with: Data("http://ns.adobe.com/xap/1.0/\0".utf8)))
+            if marker == 0xed || (marker == 0xe1 && !isEXIF) { alternateCaption = true }
+            if marker == 0xfe {
+                // FFmpeg writes a build identifier to COM. Any actual comment
+                // keeps both caption sources ambiguous. Hash every COM below.
+                let text = payload.count <= 32 ? String(data: payload, encoding: .ascii) : nil
+                if text?.range(of: #"\ALavc[0-9]+\.[0-9]+\.[0-9]+\x00?\z"#,
+                               options: .regularExpression) == nil { alternateCaption = true }
+            }
             if !isEditedMetadata {
                 let fingerprint = signature(marker, payload)
                 signatures.append(fingerprint)
@@ -165,7 +181,7 @@ struct JPEGInventory: Equatable {
         }
         guard scanCount > 0 else { throw ProbeError.malformed("JPEG has no scan") }
         if try reader.byte() != nil { limitations.append("JPEG has trailing data; additional resources are not qualified.") }
-        return JPEGInventory(signatures: signatures, codingSignatures: codingSignatures, applicationSignatures: applicationSignatures, scanCount: scanCount, limitations: limitations)
+        return JPEGInventory(signatures: signatures, codingSignatures: codingSignatures, applicationSignatures: applicationSignatures, scanCount: scanCount, limitations: limitations, alternateCaption: alternateCaption)
     }
 }
 

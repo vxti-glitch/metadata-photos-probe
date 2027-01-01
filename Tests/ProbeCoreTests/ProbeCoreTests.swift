@@ -611,6 +611,62 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertEqual(cleared.outputInspection.structure, result.sourceInspection.structure)
     }
 
+    func testJPEGCaptionProofRequiresOneExactStoredDescription() async throws {
+        let source = folder.appendingPathComponent("empty.jpeg")
+        let copy = folder.appendingPathComponent("caption.jpeg")
+        let bytes = try cleanJPEG()
+        try bytes.write(to: source)
+        let patch = MetadataPatch(values: ["description": .string("Test caption")])
+        try StillContainerMetadata.write(source: source, output: copy, kind: .jpeg, patch: patch)
+        let caption = kCGImagePropertyIPTCCaptionAbstract as String
+        let iptc = kCGImagePropertyIPTCDictionary as String
+        func remaining(_ url: URL, value: Any = "Test caption", tiff: String? = nil) throws -> [String: Any]? {
+            var fields: [String: Any] = [iptc: [caption: value, "Headline": "Other field"] as [String: Any]]
+            if let tiff { fields[kCGImagePropertyTIFFDictionary as String] = ["ImageDescription": tiff] }
+            let inventory = try JPEGInventory.read(url)
+            let result = MediaIntegrity.removingDerivedCaption(fields, url: url, kind: .jpeg, inventory: inventory)
+            return result[iptc] as? [String: Any]
+        }
+        XCTAssertNil(try remaining(copy)?[caption])
+        XCTAssertNil(try remaining(copy, value: ["Test caption"], tiff: "Test caption")?[caption])
+        XCTAssertEqual(try remaining(copy)?["Headline"] as? String, "Other field")
+        XCTAssertNotNil(try remaining(source)?[caption])
+        XCTAssertNotNil(try remaining(copy, value: "Test caption ")?[caption])
+        XCTAssertNotNil(try remaining(copy, tiff: "Different")?[caption])
+        XCTAssertNotNil(try remaining(copy, value: ["Test caption", "Other"])?[caption])
+        let data = try Data(contentsOf: copy)
+        for (i, extra) in [
+            imageSegment(0xfe, "Test caption"), imageSegment(0xfe, "Lavc1.2.3 caption"),
+            imageSegment(0xed, "Photoshop 3.0\0other"), imageSegment(0xe1, "http://ns.adobe.com/xap/1.0/\0other")
+        ].enumerated() {
+            let competing = folder.appendingPathComponent("another-\(i).jpeg")
+            try (Data(data.prefix(2)) + extra + Data(data.dropFirst(2))).write(to: competing)
+            XCTAssertNotNil(try remaining(competing)?[caption])
+        }
+        let late = folder.appendingPathComponent("late.jpeg")
+        try (Data(data.dropLast(2)) + imageSegment(0xed, "metadata") + Data(data.suffix(2))).write(to: late)
+        XCTAssertNotNil(try remaining(late)?[caption])
+        let build = imageSegment(0xfe, "Lavc62.3.1\0")
+        let transcode = folder.appendingPathComponent("encoder.jpeg")
+        try (Data(data.prefix(2)) + build + Data(data.dropFirst(2))).write(to: transcode)
+        XCTAssertNil(try remaining(transcode)?[caption])
+        let lost = try await MediaIntegrity.compareMetadata(source: source, output: transcode, patch: patch,
+                                                             integrityPolicy: .allowAdditionalMetadataChanges)
+        XCTAssertEqual(lost.status, .mismatch)
+        var input = copy
+        for (index, next) in [MetadataPatch(values: ["description": .string("Updated")]),
+                              MetadataPatch(removals: ["description"])].enumerated() {
+            let out = folder.appendingPathComponent("updated-\(index).jpeg")
+            try StillContainerMetadata.write(source: input, output: out, kind: .jpeg, patch: next)
+            let result = try await MediaIntegrity.compareMetadata(source: input, output: out, patch: next,
+                                                                   integrityPolicy: .allowAdditionalMetadataChanges)
+            XCTAssertNotEqual(result.status, .mismatch)
+            try next.validateReadback(try await MetadataEngine.inspect(out))
+            input = out
+        }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testJPEGWithoutMetadataHandlesNewTextProperties() async throws {
         let bytes = try cleanJPEG()
         let source = folder.appendingPathComponent("plain.jpeg")

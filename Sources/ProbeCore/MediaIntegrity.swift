@@ -19,7 +19,8 @@ public enum MediaIntegrity {
     // Within one comparison the strict and typed checks use the same snapshot.
     // Never retain it across requests or skip reinspection of a restored file.
     private static func compare(source: URL, output: URL, before: MediaInspection, after: MediaInspection,
-                                patch: CameraPatch?, moviePatch: MetadataPatch? = nil) async throws -> IntegrityComparison {
+                                patch: CameraPatch?, moviePatch: MetadataPatch? = nil,
+                                jpegPair: (JPEGInventory, JPEGInventory)? = nil) async throws -> IntegrityComparison {
         var checks = [IntegrityCheck](), limitations = [String]()
         func check(_ name: String, _ matches: Bool, _ detail: String) {
             checks.append(IntegrityCheck(name: name, status: matches ? .passed : .failed, detail: detail))
@@ -48,7 +49,8 @@ public enum MediaIntegrity {
             check("ImageIO exposed non-target properties", (try? retainedImageProperties(source, patch: patch) == retainedImageProperties(output, patch: patch)) ?? false,
                   "Compare properties after excluding only requested camera/lens fields. Unknown private tags are outside this comparison.")
             if before.kind == .jpeg && after.kind == .jpeg {
-                let original = try JPEGInventory.read(source), edited = try JPEGInventory.read(output)
+                let original = try jpegPair?.0 ?? JPEGInventory.read(source, compareXMP: patch == nil)
+                let edited = try jpegPair?.1 ?? JPEGInventory.read(output, compareXMP: patch == nil)
                 check("JPEG compressed scans and coding segments", original.codingSignatures == edited.codingSignatures,
                     "Independent scan/coding comparison. Source markers: \(markerLabels(original.codingSignatures)); output: \(markerLabels(edited.codingSignatures)).")
                 check("JPEG non-target application/color blocks", original.applicationSignatures == edited.applicationSignatures,
@@ -109,8 +111,12 @@ public enum MediaIntegrity {
     public static func compareMetadata(source: URL, output: URL, patch: MetadataPatch, integrityPolicy: IntegrityPolicy = .strict) async throws -> IntegrityComparison {
         try patch.validate()
         let before = try await MetadataEngine.inspect(source), after = try await MetadataEngine.inspect(output)
+        let jpegPair: (JPEGInventory, JPEGInventory)?
+        if before.kind == .jpeg, after.kind == .jpeg, patch.targetedKeys.contains("description") {
+            jpegPair = try (JPEGInventory.read(source), JPEGInventory.read(output))
+        } else { jpegPair = nil }
         let baseline = try await compare(source: source, output: output, before: before, after: after, patch: nil,
-                                         moviePatch: patch.targetedKeys.isEmpty ? nil : patch)
+                                         moviePatch: patch.targetedKeys.isEmpty ? nil : patch, jpegPair: jpegPair)
         let excluded = Set(["retained embedded metadata", "exposed embedded location", "ImageIO exposed non-target properties"])
         var checks = baseline.checks.filter { !excluded.contains($0.name) }
         do { try patch.validateReadback(after); checks.append(IntegrityCheck(name: "requested metadata", status: .passed, detail: "Every selected value and removal was independently read back.")) }
@@ -180,7 +186,8 @@ public enum MediaIntegrity {
             checks.append(IntegrityCheck(name: "exposed embedded location", status: locMatches ? .passed : .failed, detail: "Unedited embedded location remains unchanged."))
         }
         if before.kind.isImage {
-            let matches = (try? retainedImageProperties(source, kind: before.kind, metadataPatch: patch) == retainedImageProperties(output, kind: after.kind, metadataPatch: patch)) ?? false
+            let matches = (try? retainedImageProperties(source, kind: before.kind, metadataPatch: patch, jpeg: jpegPair?.0)
+                == retainedImageProperties(output, kind: after.kind, metadataPatch: patch, jpeg: jpegPair?.1)) ?? false
             checks.append(IntegrityCheck(name: "ImageIO non-target properties", status: matches ? .passed : .failed, detail: "Exclude exact TIFF/EXIF/GPS target property paths; compare all other exposed properties."))
             var insertedEXIFVerified = false
             if integrityPolicy == .allowAdditionalMetadataChanges,
@@ -490,18 +497,24 @@ public enum MediaIntegrity {
         return hasNoAlternateTIFFText(bytes)
     }
 
-    // Some ImageIO versions expose PNG ImageDescription in PNG and IPTC,
-    // omitting TIFF. Only accept an exact mirror of the sole stored field.
-    static func removingDerivedPNGCaption(_ properties: [String: Any], url: URL) -> [String: Any] {
+    // ImageIO can expose TIFF ImageDescription as an IPTC caption, even
+    // without a TIFF dictionary. Require the exact raw value, a single
+    // source and (for PNG) the matching exposed PNG field.
+    static func removingDerivedCaption(_ properties: [String: Any], url: URL, kind: MediaKind,
+                                       inventory: JPEGInventory? = nil) -> [String: Any] {
         let key = kCGImagePropertyIPTCDictionary as String
         let caption = kCGImagePropertyIPTCCaptionAbstract as String
         guard var iptc = properties[key] as? [String: Any], let value = iptc[caption],
-              let png = properties[kCGImagePropertyPNGDictionary as String] as? [String: Any],
-              let text = png["Description"] as? String, !text.isEmpty,
-              let layout = try? StillContainerMetadata.layout(url, kind: .png),
+              kind == .png || (kind == .jpeg && inventory?.canResolveCaption == true),
+              let layout = try? StillContainerMetadata.layout(url, kind: kind),
               !layout.competingMetadata, let exif = layout.exif, hasNoAlternateTIFFText(exif),
               let parsed = try? ExifMetadataEditor.inspect(exif),
-              let stored = parsed["description"], stored.utf8.elementsEqual(text.utf8) else { return properties }
+              let text = parsed["description"], !text.isEmpty else { return properties }
+        if kind == .png {
+            guard let png = properties[kCGImagePropertyPNGDictionary as String] as? [String: Any],
+                  let description = png["Description"] as? String,
+                  description.utf8.elementsEqual(text.utf8) else { return properties }
+        }
         let captions = (value as? String).map { [$0] } ?? (value as? [String]) ?? []
         guard captions.count == 1, captions[0].utf8.elementsEqual(text.utf8) else { return properties }
         if let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any],
@@ -539,10 +552,11 @@ public enum MediaIntegrity {
         return result
     }
 
-    private static func retainedImageProperties(_ url: URL, kind: MediaKind, metadataPatch: MetadataPatch) throws -> String {
+    private static func retainedImageProperties(_ url: URL, kind: MediaKind, metadataPatch: MetadataPatch,
+                                                jpeg: JPEGInventory?) throws -> String {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { throw ProbeError.malformed("No image properties") }
-        if kind == .png, metadataPatch.targetedKeys.contains("description") {
-            properties = removingDerivedPNGCaption(properties, url: url)
+        if metadataPatch.targetedKeys.contains("description") {
+            properties = removingDerivedCaption(properties, url: url, kind: kind, inventory: jpeg)
         }
         if kind == .heic, properties[kCGImagePropertyIPTCDictionary as String] != nil,
            !metadataPatch.targetedKeys.isDisjoint(with: ["artist", "copyright", "description"]) {
