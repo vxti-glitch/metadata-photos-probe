@@ -238,6 +238,43 @@ void main() {
     expect(other.lastGeneration?.latitude, isNull);
     expect(other.lastGeneration?.sampling.direction, isNull);
   });
+  test('neither the live generation cache nor a later settings write may keep a pin', () async {
+    final b = FakeMediaBridge();
+    const location = RandomizationSettings(
+      latitude: 49,
+      longitude: -55,
+      altitude: 7,
+      locationRadiusMeters: 80,
+      isoMax: 450,
+      sampling: SamplingOptions(direction: 180),
+    );
+    final c = EditorController(b);
+    addTearDown(c.dispose);
+    await c.initialize();
+    await c.rememberGeneration(location);
+    void assertRedacted(RandomizationSettings value) {
+      expect(value.latitude, isNull);
+      expect(value.longitude, isNull);
+      expect(value.altitude, isNull);
+      expect(value.sampling.direction, isNull);
+      expect(value.locationRadiusMeters, 50);
+      expect(value.isoMax, 450);
+    }
+
+    assertRedacted(c.lastGeneration!);
+    assertRedacted(RandomizationSettings.decode(b.editorState['generation']));
+    // Emulate a future editor restoring an unfiltered value into the public cache.
+    // Persistence must protect the stored preference independently of the UI.
+    c.lastGeneration = location;
+    await c.setAppearance('light');
+    expect(b.editorState['appearance'], 'light');
+    assertRedacted(RandomizationSettings.decode(b.editorState['generation']));
+    b.editorState['generation'] = location.toMap();
+    final restored = EditorController(b);
+    addTearDown(restored.dispose);
+    await restored.initialize();
+    assertRedacted(restored.lastGeneration!);
+  });
   test('legacy completed consumer names survive, active or unsafe values stay isolated', () {
     final row = QueueItem(
       sourceId,
