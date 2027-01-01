@@ -50,6 +50,7 @@ enum EditorOperation {
   storage,
   cleaning,
   restoring,
+  choosingLocation,
 }
 
 class EditorController extends ChangeNotifier {
@@ -414,6 +415,7 @@ class EditorController extends ChangeNotifier {
       EditorOperation.preferences => 'Saving preferences…',
       EditorOperation.storage => 'Checking storage…',
       EditorOperation.cleaning => 'Clearing temporary files…',
+      EditorOperation.choosingLocation => 'Choose a location…',
       EditorOperation.restoring => 'Checking the earlier copy…',
       EditorOperation.loading => 'Opening your projects…',
       EditorOperation.importing =>
@@ -802,7 +804,10 @@ class EditorController extends ChangeNotifier {
       }
     } finally {
       if (!_disposed) {
-        if (generation != _generation && ready) {
+        if (generation != _generation &&
+            next == EditorOperation.choosingLocation) {
+          notice = 'Location selection canceled.';
+        } else if (generation != _generation && ready) {
           try {
             final recovered = await bridge.listSessions();
             if (!_disposed) {
@@ -1653,20 +1658,16 @@ class EditorController extends ChangeNotifier {
     double? latitude,
     double? longitude,
   }) async {
-    if (busy || _disposed) return null;
-    try {
-      return await bridge.openLocationPicker(
+    Map<String, double>? result;
+    await _run(EditorOperation.choosingLocation, (generation) async {
+      final point = await bridge.openLocationPicker(
         latitude: latitude,
         longitude: longitude,
         appearance: appearance,
       );
-    } catch (failure) {
-      if (!_disposed) {
-        error = readableError(failure);
-        _emit();
-      }
-      return null;
-    }
+      if (_current(generation)) result = point;
+    });
+    return result;
   }
 
   Future<bool> savePlaces(PlaceBook changed) async {

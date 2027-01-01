@@ -112,7 +112,12 @@ extension _GenerationActions on _MetadataFormState {
     if (loc != null && mounted) {
       await _usePin((
         action: LocationAction.set,
-        place: Place(loc['latitude']!, loc['longitude']!),
+        place: Place(
+          loc['latitude']!,
+          loc['longitude']!,
+          altitude: point?.altitude,
+          direction: point?.direction,
+        ),
       ));
     }
   }

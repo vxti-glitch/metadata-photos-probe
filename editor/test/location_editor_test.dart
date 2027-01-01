@@ -94,6 +94,70 @@ void main() {
       expect(PlaceBook.read(profile.clearRecent().toMap()).recent, isEmpty);
     },
   );
+  testWidgets(
+    'Switching a point on the main map retains explicitly chosen altitude and direction for both copies',
+    (tester) async {
+      await tester.runAsync(loadCameraProfiles);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final b = FakeMediaBridge()
+        ..sessions = [fixture(), fixture(id: nextOutputId)];
+      final c = EditorController(b);
+      addTearDown(c.dispose);
+      await c.initialize();
+      c.batchSelection.addAll(c.sessions.map((e) => e.id));
+      c.startBatchEditing();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: Scaffold(
+            body: MetadataForm(
+              session: c.sessions.first,
+              controller: c,
+              batch: true,
+              fillAvailableSpace: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String k) async {
+        final f = find.byKey(Key(k));
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('locationOptions');
+      for (final pair in {
+        'latitude': '1',
+        'longitude': '2',
+        'altitude': '-1.5',
+        'direction': '340',
+      }.entries) {
+        final field = find.byKey(Key('pin-${pair.key}'));
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        await tester.enterText(field, pair.value);
+        await tester.pumpAndSettle();
+      }
+      await tap('applyPin');
+      b.nextLocationPickerResult = {'latitude': 3, 'longitude': 4};
+      await tap('pickLocationMap');
+      await tap('primaryeditAction');
+      await tap('primaryreviewAction');
+      for (final s in c.sessions) {
+        final patch = s.processing!.metadataPatch!;
+        expect(patch.values['latitude'], 3);
+        expect(patch.values['longitude'], 4);
+        expect(patch.values['altitude'], -1.5);
+        expect(patch.values['imageDirection'], 340);
+      }
+    },
+  );
   for (final action in LocationAction.values) {
     testWidgets(
       'location options apply $action to both files without changing the shared camera',

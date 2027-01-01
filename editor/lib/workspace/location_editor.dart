@@ -65,44 +65,63 @@ class _LocationEditorState extends State<LocationEditor> {
   String format(Place point) => widget.compass ? point.cardinal : point.pair;
   String lengthText(double metres) =>
       (metres / scale).toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+  // Keep original precision behind rounded coordinate and distance labels.
+  final _original = <String, ({String label, double? value})>{};
   void fill(Place place, {bool coordinatesOnly = false}) {
-    controls['latitude']!.text = place.latitude.toStringAsFixed(6);
-    controls['longitude']!.text = place.longitude.toStringAsFixed(6);
-    controls['name']!.text = place.name;
+    void put(String key, double? value, String label) {
+      _original[key] = (label: label, value: value);
+      controls[key]!.text = label;
+    }
+
+    put('latitude', place.latitude, place.latitude.toStringAsFixed(6));
+    put('longitude', place.longitude, place.longitude.toStringAsFixed(6));
     if (!coordinatesOnly) {
-      controls['radius']!.text = place.radius == 0
-          ? ''
-          : lengthText(place.radius);
-      controls['altitude']!.text = place.altitude == null
-          ? ''
-          : lengthText(place.altitude!);
+      controls['name']!.text = place.name;
+      put(
+        'radius',
+        place.radius,
+        place.radius == 0 ? '' : lengthText(place.radius),
+      );
+      put(
+        'altitude',
+        place.altitude,
+        place.altitude == null ? '' : lengthText(place.altitude!),
+      );
       controls['direction']!.text = place.direction?.toString() ?? '';
     }
     error = null;
   }
 
+  String normalized(String key) =>
+      controls[key]!.text.trim().replaceAll('−', '-').replaceAll(',', '.');
+
+  double? coordinate(String key) {
+    final raw = normalized(key);
+    final original = _original[key];
+    return original != null && original.label == raw
+        ? original.value
+        : double.tryParse(raw);
+  }
+
   Place point() {
-    double? number(String key, {bool optional = false}) {
-      final raw = controls[key]!.text
-          .trim()
-          .replaceAll('−', '-')
-          .replaceAll(',', '.');
+    double? number(String key, {bool optional = false, bool distance = false}) {
+      final raw = normalized(key);
+      final original = _original[key];
+      if (original != null && original.label == raw) return original.value;
       if (optional && raw.isEmpty) return null;
       final n = double.tryParse(raw);
       if (n == null || !n.isFinite) {
         throw FormatException('Enter a valid $key.');
       }
-      return n;
+      return distance ? n * scale : n;
     }
 
     return Place(
       number('latitude')!,
       number('longitude')!,
-      radius: (number('radius', optional: true) ?? 0) * scale,
+      radius: number('radius', optional: true, distance: true) ?? 0,
       altitude: widget.allowed.contains('altitude')
-          ? number('altitude', optional: true) == null
-                ? null
-                : number('altitude')! * scale
+          ? number('altitude', optional: true, distance: true)
           : null,
       direction: widget.allowed.contains('imageDirection')
           ? number('direction', optional: true)
@@ -135,8 +154,7 @@ class _LocationEditorState extends State<LocationEditor> {
   }
 
   Future<void> map() async {
-    final lat = double.tryParse(controls['latitude']!.text),
-        lon = double.tryParse(controls['longitude']!.text);
+    final lat = coordinate('latitude'), lon = coordinate('longitude');
     final valid =
         lat != null && lon != null && lat.abs() <= 90 && lon.abs() <= 180;
     final pin = await controller.pickLocation(
