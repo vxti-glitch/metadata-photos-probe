@@ -106,6 +106,62 @@ class JourneyBase: XCTestCase {
 
 @MainActor
 final class JourneyTests: JourneyBase {
+    // Scroll by less than one page so a short row cannot be skipped on SE.
+    @discardableResult
+    private func reveal(_ label: String, _ step: String) -> XCUIElement {
+        let match = item(label)
+        for _ in 0..<6 {
+            if match.waitForExistence(timeout: 1), match.isHittable {
+                print("QA_CHECK \(step)")
+                return match
+            }
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.74))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.33))
+            origin.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        moment("missing-" + step)
+        XCTFail("Missing control \(step)")
+        return match
+    }
+
+    private func reviewHelpAndDiagnostics() {
+        reveal("Error Codes & Fixes", "guide-link").tap()
+        see("Error reference guide", "guide")
+        if item("Browse all errors").exists { tap("Browse all errors", "expand-catalog") }
+        moment("guide")
+        let search = app.textFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        if !search.isHittable { app.swipeUp() }
+        XCTAssertTrue(search.isHittable)
+        search.doubleTap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+        app.typeText("ver-01")
+        see("Clear search", "populated-search")
+        moment("guide-keyboard")
+        app.typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+        let result = reveal("A copy failed verification", "matched-code")
+        moment("matched-code")
+        result.tap()
+        reveal("What to try", "remedy")
+        moment("remedy")
+        goBack("Back to Settings", name: "close-help", destination: "Error Codes & Fixes")
+        print("QA_JOURNEY error-reference")
+
+        reveal("Diagnostics", "diagnostics-link").tap()
+        let run = see("Run diagnostics", "diagnostics")
+        moment("checks")
+        run.tap()
+        see("Check results", "checks-done")
+        reveal("NET-01", "limited-service")
+        reveal("JPEG write and readback", "engine-check")
+        let passed = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Passed"))
+        XCTAssertEqual(passed.count, 3)
+        moment("checks-done")
+        goBack("Back to Settings", name: "close-checks", destination: "Diagnostics")
+        print("QA_JOURNEY service-and-device-checks")
+    }
+
     func testAdmissionAndAppearance() {
         launch("--qa-reset")
         defer { app.terminate() }
@@ -131,6 +187,7 @@ final class JourneyTests: JourneyBase {
         moment("dark-appearance")
         goBack("Back to Settings", name: "close-appearance", destination: "Editing & saving")
         moment("settings-dark")
+        reviewHelpAndDiagnostics()
         goBack("Back to Home", name: "back-home", destination: home)
         moment("home-dark")
         tap(home, "select")
