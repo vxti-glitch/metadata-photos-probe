@@ -170,7 +170,8 @@ final class PickerTests: JourneyBase {
         print("QA_JOURNEY permission-denial")
     }
 
-    private func chooseSample(_ alias: String) {
+    private func chooseSample(_ alias: String, compare: Bool = false) {
+        let goal = compare ? "File information" : "Review changes"
         let entry = item(alias)
         // Wait for the remote document browser to replace the Flutter tree.
         // The input lives in another app's visible Documents folder. This
@@ -189,7 +190,13 @@ final class PickerTests: JourneyBase {
                 moment("picker-content")
                 entry.tap()
                 print("QA_TAP fixture")
-                if item("Review changes").waitForExistence(timeout: 1) { return }
+                if compare {
+                    let partner = see("TestFilm", "pair-in-folder")
+                    XCTAssertTrue(partner.isHittable)
+                    partner.tap()
+                    print("QA_TAP second-fixture")
+                }
+                if item(goal).waitForExistence(timeout: 1) { return }
                 let choices = app.buttons.matching(NSPredicate(format: "label IN[c] %@",
                                                                  ["Open", "Done"] as NSArray))
                 let deadline = ProcessInfo.processInfo.systemUptime + 16
@@ -203,7 +210,7 @@ final class PickerTests: JourneyBase {
                         button.tap()
                         print("QA_TAP open")
                         // UIKit hides the bottom tabs while an item is selected.
-                        if item("Review changes").waitForExistence(timeout: 12) { return }
+                        if item(goal).waitForExistence(timeout: 12) { return }
                         moment("browser-after-open")
                         print("QA_LIMIT browser-open-repeated")
                         if button.exists && button.isHittable && button.isEnabled && entry.exists {
@@ -211,7 +218,7 @@ final class PickerTests: JourneyBase {
                                 .withOffset(CGVector(dx: point.x - app.frame.minX,
                                                      dy: point.y - app.frame.minY)).tap()
                         }
-                        if item("Review changes").waitForExistence(timeout: 32) { return }
+                        if item(goal).waitForExistence(timeout: 32) { return }
                         if entry.exists && entry.isHittable {
                             print("QA_LIMIT document-still-in-browser")
                         }
@@ -454,6 +461,105 @@ final class PickerTests: JourneyBase {
         }
         moment("limited-visible")
         print("QA_JOURNEY permission-limited")
+    }
+
+    private func chooseMovie(_ stage: String) {
+        let movie = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH[c] 'Video,'")
+        )
+        guard movie.firstMatch.waitForExistence(timeout: 22) else {
+            moment("missing-" + stage)
+            return XCTFail("No video in the disposable library")
+        }
+        // Use the first visible video cell. The readback separately verifies
+        // its bytes against the generated original; a wrong selection fails.
+        let visible = movie.allElementsBoundByIndex.map(\.frame).filter {
+            $0.width > 35 && $0.width < app.frame.width / 2 && $0.height > 35 && app.frame.contains($0.centerPoint)
+        }.sorted { a, b in a.minY == b.minY ? a.minX < b.minX : a.minY < b.minY }
+        guard let rect = visible.first else {
+            moment("missing-cell-" + stage)
+            return XCTFail("No visible video cell")
+        }
+        moment("grid-" + stage)
+        let point = rect.centerPoint
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+        print("QA_TAP video-cell")
+    }
+
+    func testInspectOriginalAndCompareWithoutProjects() {
+        activate()
+        defer { app.terminate() }
+        tap(home, "choose-inspection")
+        tap("Inspect in Photos", "observe")
+        chooseMovie("reading")
+        if !item("File information").waitForExistence(timeout: 3) {
+            _ = native(["Add", "Done", "Open"], "one-read", wait: 3, strict: false)
+        }
+        see("File information", "read-only", timeout: 40)
+        see("Read only", "no-project")
+        moment("summary")
+        untilHittable("Advanced", "all-tags").tap()
+        moment("video-tags")
+        tap("Privacy", "privacy", exact: true)
+        see("Reports may contain", "privacy-warning")
+        moment("privacy")
+        tap("Report options", "reports")
+        see("Export JSON", "json-option")
+        moment("report-options")
+        tap("Export JSON", "prepare-json")
+        see("Review report", "review-report")
+        tap("Cancel", "cancel-report", exact: true)
+        XCTAssertTrue(item("Review report").waitForNonExistence(timeout: 10))
+        goBack("Back", name: "dismiss-report", destination: home)
+        print("QA_JOURNEY observe-no-export")
+        tap(home, "choose-files")
+        tap("Inspect files", "compare-files")
+        chooseSample("TestCard", compare: true)
+        see("File information", "dual-inspector", timeout: 40)
+        moment("pair")
+        untilHittable("Compare", "compare").tap()
+        see("Differences", "diff")
+        let first = see("A · ", "left").label
+        let second = see("B · ", "right").label
+        moment("differences")
+        tap("Swap files", "swap")
+        XCTAssertEqual(see("A · ", "new-left").label.dropFirst(4), second.dropFirst(4))
+        XCTAssertEqual(see("B · ", "new-right").label.dropFirst(4), first.dropFirst(4))
+        moment("swapped")
+        goBack("Back", name: "close-comparison", destination: home)
+        print("QA_JOURNEY compare-and-swap")
+    }
+
+    func testPhotoVideoToFiles() {
+        activate()
+        defer { app.terminate() }
+        pickerSource(true)
+        _ = native(["Cancel", "Close"], "close-photos", wait: 25)
+        see(home, "returned-from-photos")
+        moment("cancelled-selection")
+        pickerSource(true)
+        chooseMovie("editing")
+        if !native(["Add", "Add (1)", "Done", "Open", "Select", "Add 1 Item"],
+                   "one-video", wait: 6, strict: false) {
+            let header = see("Photos", "header", exact: true)
+            let point = CGVector(dx: app.frame.width - 31, dy: header.frame.midY)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+            print("QA_LIMIT header-relative-accept")
+        }
+        reviewAndProcess(count: 1)
+        tap("Export to Files", "first-export")
+        see("Save", "choose-destination", exact: true, timeout: 30)
+        moment("first-save")
+        _ = native(["Cancel", "Close"], "cancel-save", wait: 12)
+        see("Export canceled.", "still-available", timeout: 35)
+        moment("cancelled-export")
+        tap("Export to Files", "retry-export")
+        see("Save", "files-retry", exact: true, timeout: 30)
+        moment("retry-save")
+        _ = native(["Save"], "confirm-export", wait: 20)
+        see("Copy saved to Files.", "file-delivered", timeout: 45)
+        moment("exported-video")
+        print("QA_JOURNEY library-to-files")
     }
 
     func testPickPhotosBatch() {

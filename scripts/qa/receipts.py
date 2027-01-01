@@ -15,7 +15,7 @@ UI = {
     "Keychain": "startup admission renewal",
     "Visual": "layout",
     "Documents": "documents",
-    "Places": "library maps",
+    "Places": "library maps inspector movie",
     "PickerControl": "inplace duplicate direct external",
     "Driven": "checkpoint restart",
     "Workflows": "workflows",
@@ -274,7 +274,9 @@ def required(job):
         if mode == "Keychain":
             counts["license"] = 24
         if mode == "Places":
-            stages.update("seed comparator verify-pins".split())
+            stages.update(
+                "seed comparator verify-inspector verify-movie verify-pins".split()
+            )
             counts.update(pin=1, receipt=1)
         if mode == "PickerControl":
             stages.update(["seed", "comparator", "providers"])
@@ -427,13 +429,29 @@ def verify(directory, job, summary):
                 "unopened " + label,
             )
     if mode == "Places":
-        d = read("checks")["pins"]
+        proof = read("checks")
+        inspector, movie, d = (proof[key] for key in ("inspector", "movie", "pins"))
+        expect(
+            inspector["imports"] == inspector["verifiedOriginals"] == 1
+            and not inspector["manualFiles"]
+            and not inspector["fromLibrary"]
+            and ["JOURNEY", "observe-no-export"] in tests["inspector"]["markers"]
+            and ["JOURNEY", "compare-and-swap"] in tests["inspector"]["markers"],
+            "inspection changed projects or did not compare",
+        )
+        expect(
+            movie["imports"] == movie["verifiedOriginals"] == 2
+            and movie["fromLibrary"] == movie["manualFiles"] == 1
+            and movie["fields"] >= inspector["fields"] + 17
+            and ["JOURNEY", "library-to-files"] in tests["movie"]["markers"],
+            "Photos MP4 cancel then manual export",
+        )
         expect(
             metrics["launchProbe"]
-            and d["imports"] == d["verifiedOriginals"] == 2
+            and d["imports"] == d["verifiedOriginals"] == 3
             and d["pins"] == 1
-            and d["fields"] >= 36
-            and not d["manualFiles"]
+            and d["fields"] >= movie["fields"] + 20
+            and d["manualFiles"] == 1
             and ["JOURNEY", "photo-saved"] in tests["maps"]["markers"]
             and ["JOURNEY", "map-denied"] in tests["maps"]["markers"]
             and ["JOURNEY", "pin-applied"] in tests["pin"]["markers"]

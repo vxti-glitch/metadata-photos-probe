@@ -33,4 +33,7 @@ data="$(xcrun simctl get_app_container "$1" io.local.fixture.PickerControl data)
 [[ -d "$data" && "$data" == */CoreSimulator/Devices/"$1"/data/Containers/Data/Application/* ]]
 mkdir -p "$data/Documents"
 cp -n "$QA_PRIVATE/picker/Canvas.png" "$data/Documents/TestCard.png"
+if [[ "$QA_MODE" == Places ]]; then
+  cp -n "$QA_PRIVATE/picker/Motion.mp4" "$data/Documents/TestFilm.mp4"
+fi
 echo "QA_CHECK picker-control-built"

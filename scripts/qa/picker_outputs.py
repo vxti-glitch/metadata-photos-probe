@@ -49,8 +49,11 @@ def inspect(data, lab, phase, external):
     )
     automatic = set()
     pins = 0
-    if phase == "pins":
-        expected = {("Files", "png"): 2}
+    if phase in ("pins", "movie", "inspector"):
+        m.local(external, "TestFilm.mp4", m.digest(samples["mp4"]))
+        expected = {("Files", "png"): (2 if phase == "pins" else 1)}
+        if phase != "inspector":
+            expected[("Photos original", "mp4")] = 1
     elif phase == "photos":
         prior = [(k, rec) for k, rec in sessions if rec["origin"] == "Files"]
         require(
@@ -112,7 +115,9 @@ def inspect(data, lab, phase, external):
                 and not (docs / "Processed Media" / name).exists(),
                 "premature publication",
             )
-        if phase == "documents" and rec["origin"] == "Files":
+        if (phase == "documents" and rec["origin"] == "Files") or (
+            phase in ("movie", "pins") and rec["origin"] == "Photos original"
+        ):
             saved_copy(name, m.digest(edited))
         proof = result["integrity"]
         counts[proof["status"]] += 1
@@ -178,12 +183,15 @@ def inspect(data, lab, phase, external):
         {p.name for p in (docs / "Processed Media").glob("IMG_*")} == automatic,
         "unexpected publication",
     )
+    if phase in ("pins", "movie", "inspector"):
+        saved = [p for d in (external, docs) for p in d.glob("IMG*") if p.is_file()]
+        require(len(saved) == int(phase != "inspector"), "unexpected delivery count")
     return dict(
         imports=len(sessions),
         fromLibrary=len(from_album),
         fields=checked,
         pins=pins,
-        manualFiles=int(phase == "documents"),
+        manualFiles=int(phase in ("documents", "movie", "pins")),
         automatic=len(automatic) - known,
         verifiedOriginals=len(sessions),
         status=dict(counts),
@@ -195,7 +203,7 @@ if __name__ == "__main__":
     require(
         os.environ["EDITOR_CI_HOST"] == "github-hosted"
         and os.environ["EDITOR_REMOTE_QA"] == "1"
-        and phase in ("documents", "photos", "pins"),
+        and phase in ("documents", "photos", "pins", "inspector", "movie"),
         "disposable only",
     )
     root = Path(

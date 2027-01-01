@@ -27,6 +27,8 @@ def main(lane):
         "denied",
         "limited",
         "maps",
+        "inspector",
+        "movie",
         "documents",
         "inplace",
         "duplicate",
