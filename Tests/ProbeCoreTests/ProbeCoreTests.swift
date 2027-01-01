@@ -110,21 +110,57 @@ final class ProbeCoreTests: XCTestCase {
         }
     }
 
-    func testJPEGWithNoPriorEXIFQualifiesOnlyWhenAllOriginalBytesSurvive() async throws {
+    private func cleanJPEG() throws -> Data {
         let initial = folder.appendingPathComponent("synthetic.jpg")
         try makeImage(initial, type: UTType.jpeg.identifier, orientation: 1)
         var data = try Data(contentsOf: initial)
-        // Build a clean test input from this synthetic JPEG. Retain ICC/JFIF
-        // and remove the fixture generator's own descriptive segments only.
+        // Retain ICC/JFIF, removing the fixture generator's descriptive segments
+        // including the additional XMP written by newer ImageIO releases.
         var i = 2
         while i + 4 < data.count && data[i] == 0xff {
             let code = data[i + 1]
             if code == 0xda { break }
             let size = Int(data[i + 2]) * 256 + Int(data[i + 3]) + 2
-            guard size >= 4, i + size <= data.count else { return XCTFail("Unexpected fixture segment") }
+            guard size >= 4, i + size <= data.count else { throw ProbeError.malformed("Unexpected fixture segment") }
             if code == 0xe1 || code == 0xed { data.removeSubrange(i..<(i + size)) }
             else { i += size }
         }
+        return data
+    }
+
+    private func imageSegment(_ code: UInt8, _ body: String) -> Data {
+        let bytes = Data(body.utf8)
+        let count = bytes.count + 2
+        return Data([255, code, UInt8(count >> 8), UInt8(count & 255)]) + bytes
+    }
+
+    func testJPEGUnselectedXMPStaysPartOfThePreservationCheck() async throws {
+        let bytes = try cleanJPEG()
+        let plain = folder.appendingPathComponent("plain.jpeg")
+        let first = folder.appendingPathComponent("first.jpeg")
+        let output = folder.appendingPathComponent("copy.jpeg")
+        let changed = folder.appendingPathComponent("changed.jpeg")
+        let header = "http://ns.adobe.com/xap/1.0/\0"
+        func withPacket(_ payload: Data, _ label: String) -> Data {
+            let packet = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:q="urn:test" q:Sample="\#(label)"/></rdf:RDF></x:xmpmeta>"#
+            return Data(payload.prefix(2)) + imageSegment(0xe1, header + packet) + Data(payload.dropFirst(2))
+        }
+        try bytes.write(to: plain)
+        try withPacket(bytes, "A").write(to: first)
+        let patch = MetadataPatch(values: ["iso": .number(150)])
+        try StillContainerMetadata.write(source: plain, output: output, kind: .jpeg, patch: patch)
+        for copy in [try Data(contentsOf: output), withPacket(try Data(contentsOf: output), "B")] {
+            try copy.write(to: changed)
+            let result = try await MediaIntegrity.compareMetadata(source: first, output: changed, patch: patch,
+                                                                   integrityPolicy: .allowAdditionalMetadataChanges)
+            XCTAssertEqual(result.checks.first { $0.name == "JPEG compressed scans and coding segments" }?.status, .passed)
+            XCTAssertEqual(result.checks.first { $0.name == "JPEG non-target application/color blocks" }?.status, .failed)
+            XCTAssertEqual(result.status, .mismatch)
+        }
+    }
+
+    func testJPEGWithNoPriorEXIFQualifiesOnlyWhenAllOriginalBytesSurvive() async throws {
+        let data = try cleanJPEG()
         let input = folder.appendingPathComponent("clean.jpg")
         let output = folder.appendingPathComponent("new.jpg")
         try data.write(to: input)
@@ -576,12 +612,7 @@ final class ProbeCoreTests: XCTestCase {
     }
 
     func testJPEGWithoutMetadataHandlesNewTextProperties() async throws {
-        let original = folder.appendingPathComponent("generated.jpeg")
-        try makeImage(original, type: UTType.jpeg.identifier, orientation: 1, lens: nil, includeDate: false)
-        let layout = try StillContainerMetadata.layout(original, kind: .jpeg)
-        var bytes = try Data(contentsOf: original)
-        let start = Int(layout.region.offset)
-        bytes.removeSubrange(start..<(start + Int(layout.region.length)))
+        let bytes = try cleanJPEG()
         let source = folder.appendingPathComponent("plain.jpeg")
         try bytes.write(to: source)
         let plain = try StillContainerMetadata.layout(source, kind: .jpeg)
