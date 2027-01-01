@@ -634,6 +634,24 @@ class Events(Scratch):
 
 
 class FieldControlTests(unittest.TestCase):
+    def test_sequential_output_is_accepted_only_in_reviewed_prefix_run(self):
+        from verify import filename_matches as matches
+
+        for i in range(100):
+            name = f"Lab_{i:04}.JPEG"
+            self.assertEqual(matches(name, sequential=True), 41 <= i <= 90)
+            self.assertFalse(matches(name, sequential=False))
+        for value in ("IMG_0041.JPG", "IMG_2384.MP4"):
+            self.assertTrue(matches(value, sequential=False))
+            self.assertFalse(matches(value, sequential=True))
+        for wrong in (
+            "Lab_0041.ext",
+            "Lab_00041.HEIC",
+            "Lab_0080png",
+            "Lab_0052.PNG.MOV",
+        ):
+            self.assertFalse(matches(wrong, sequential=True))
+
     def test_registry_matches_flutter_and_independent_readers(self):
         source = (
             Path(__file__).resolve().parents[2] / "editor/test/simulator_fields.dart"

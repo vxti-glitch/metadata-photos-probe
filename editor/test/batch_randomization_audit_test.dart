@@ -205,6 +205,77 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final recognized in [true, false]) {
+    for (final date in sharedDateOffsets.entries) {
+      testWidgets(
+        'shared instant survives Keep ${date.value} with an image first, matched=$recognized',
+        (tester) async {
+          final bridge = FakeMediaBridge()
+            ..sessions = [
+              fixture(
+                kind: MediaKind.jpeg,
+                additionalMetadata: {date.value: '+05:45'},
+              ),
+              fixture(
+                kind: MediaKind.heic,
+                id: nextOutputId,
+                additionalMetadata: {date.value: '-03:30'},
+              ),
+              fixture(
+                kind: MediaKind.mov,
+                id: '00000000-0000-4000-8000-000000000004',
+              ),
+            ];
+          if (!recognized)
+            bridge.nextHostDevice = {
+              'hardware': 'Unknown99,1',
+              'model': 'Unknown phone',
+            };
+          final controller = await mountBatch(tester, bridge);
+          await expandManualEditing(tester);
+          await tap(tester, 'advancedMetadata');
+          await tester.ensureVisible(find.text('Dates'));
+          await tester.tap(find.text('Dates'));
+          await tester.pumpAndSettle();
+          await tap(tester, '${date.value}Mode');
+          await tester.tap(find.text('Keep').last);
+          await tester.pumpAndSettle();
+          await tap(tester, 'primaryeditAction');
+          expect(
+            find.byKey(const Key('primaryreviewAction')),
+            findsOneWidget,
+            reason: controller.error,
+          );
+          await tap(tester, 'primaryreviewAction');
+          expect(bridge.processes, 3, reason: controller.error);
+          final stamps = <DateTime>{};
+          for (final file in controller.sessions) {
+            final patch = file.processing!.metadataPatch!;
+            expect(patch.values, isNot(contains(date.value)));
+            expect(patch.removals, isNot(contains(date.value)));
+            final values = datesForMedia(
+              patch,
+              image: false,
+              keptOffsets: file.inspection.metadata,
+            ).values;
+            if (!recognized) expect(patch.values, isNot(contains('model')));
+            for (final key in sharedDateOffsets.keys) {
+              stamps.add(DateTime.parse(values[key] as String).toUtc());
+            }
+            if (!file.inspection.kind.isImage) {
+              for (final key in movieDateKeys) {
+                expect(values[key], isNotNull, reason: key);
+                stamps.add(DateTime.parse(values[key] as String).toUtc());
+              }
+            }
+          }
+          expect(stamps, hasLength(1));
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   Future<void> pickWall(
     WidgetTester t,
     DateTime wall, {

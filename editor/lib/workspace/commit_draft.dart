@@ -64,32 +64,41 @@ extension _CommitDraft on _MetadataFormState {
       manual = _standaloneAutomaticDates(manual, widget.session);
     }
     final kept = explicitOverrides.where((key) => modes[key] == 'keep').toSet();
+    // Keep means retaining each photo's offset while preserving one generated
+    // instant. A mixed batch also needs the generating clock for the movie,
+    // even when the first photo uses a different zone or no profile matched.
+    final origin = widget.fillAvailableSpace && settings.randomizeDates
+        ? _generatedDateFamily?.values ?? profileBaseline?.values
+        : profileBaseline?.values;
     final fixedDates = sharedDateOffsets.keys
         .where(
           (key) =>
-              manual.values.containsKey(key) &&
-              (explicitOverrides.contains(key) ||
-                  (profileBaseline != null &&
-                      manual.values[key] != profileBaseline!.values[key])),
+              explicitOverrides.contains(key) ||
+              manual.values[key] != origin?[key],
         )
         .toSet();
+    final clock = <String, Object>{
+      for (final e in sharedDateOffsets.entries)
+        if (kept.contains(e.value) &&
+            !fixedDates.contains(e.key) &&
+            manual.values.containsKey(e.key) &&
+            !manual.values.containsKey(e.value) &&
+            !manual.removals.contains(e.value) &&
+            origin?[e.value] != null)
+          e.value: origin![e.value]!,
+    };
+    final timed = clock.isEmpty
+        ? manual
+        : MetadataPatch(
+            values: {...manual.values, ...clock},
+            removals: manual.removals,
+          );
     final patches = <String, MetadataPatch>{};
     for (final source in sources) {
-      var shaped = manual;
-      if (profileBaseline != null && source.inspection.kind.isImage) {
-        final withZones = MetadataPatch(
-          values: {
-            ...manual.values,
-            for (final key in sharedDateOffsets.values)
-              if (kept.contains(key) &&
-                  !manual.values.containsKey(key) &&
-                  profileBaseline!.values.containsKey(key))
-                key: profileBaseline!.values[key]!,
-          },
-          removals: manual.removals,
-        );
+      var shaped = timed;
+      if (origin != null && source.inspection.kind.isImage) {
         final normalized = randomDatesWithKeptZones(
-          withZones,
+          timed,
           keepFields: kept,
           destinationMetadata: source.inspection.metadata,
           fixedDates: {...fixedDates, ...kept},

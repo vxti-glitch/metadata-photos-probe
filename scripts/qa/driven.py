@@ -384,7 +384,7 @@ def independent(private, root, workspace):
     tags = m.independent_tags([p for r, a, b in inputs for p in [a, b]])
     for record, a, b in inputs:
         kind = record["kind"]
-        fingerprints.append(v.validate_plan(record))
+        fingerprints.append(v.validate_plan(record, sequential=reviewed))
         changes = m.differences(m.media(a, kind), m.media(b, kind))
         require(not changes, "payload or display change")
         values = record["patch"]["values"]

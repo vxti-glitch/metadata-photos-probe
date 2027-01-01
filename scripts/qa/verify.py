@@ -120,7 +120,12 @@ def planned_stamp(values, image):
     return dt.astimezone(timezone.utc).isoformat()
 
 
-def validate_plan(row):
+def filename_matches(name, *, sequential):
+    stem = r"Lab_00(?:4[1-9]|[5-8][0-9]|90)" if sequential else r"IMG_[0-9]{4}"
+    return re.fullmatch(stem + r"\.(JPEG|JPG|HEIC|PNG|MOV|MP4)", name) is not None
+
+
+def validate_plan(row, *, sequential=False):
     patch = row["patch"]
     values = patch["values"]
     need(not patch["removals"], "unexpected field removal for this test")
@@ -168,7 +173,7 @@ def validate_plan(row):
         "missing limitation reason",
     )
     need(
-        re.fullmatch(r"IMG_[0-9]{4}\.(JPEG|JPG|HEIC|PNG|MOV|MP4)", row["name"]),
+        filename_matches(row["name"], sequential=sequential),
         "unexpected filename",
     )
     need(
