@@ -253,6 +253,22 @@ extension _CommitDraft on _MetadataFormState {
     formError = null;
   }
 
+  // Only the proposed edits are stable across visits. Other apps and file
+  // providers may have consumed or released space since the previous review.
+  Future<bool> _refreshCapacity(String signature) async {
+    final available = await _availableStorage();
+    if (!mounted) return false;
+    if (signature != _draftSignature()) {
+      _updateDraft(
+        () => formError =
+            'Your edits changed while preparing copies. Review them again.',
+      );
+      return false;
+    }
+    _capacity = available;
+    return true;
+  }
+
   Future<void> _reviewChanges() async {
     if (_updatingReview ||
         _stage != _FormStage.edit ||
@@ -265,8 +281,10 @@ extension _CommitDraft on _MetadataFormState {
       if (_nameFailure != null) throw FormatException(_nameFailure!);
       final pendingSignature = _draftSignature();
       if (_reviewedPatches != null &&
-          _reviewedDraftSignature == _draftSignature()) {
-        _updateDraft(_openReview);
+          _reviewedDraftSignature == pendingSignature) {
+        if (await _refreshCapacity(pendingSignature) && mounted) {
+          _updateDraft(_openReview);
+        }
         return;
       }
       final patches = await _resolvePatches();
@@ -290,8 +308,6 @@ extension _CommitDraft on _MetadataFormState {
           .toList();
       final names = await widget.controller.reserveOutputNames(changedIds);
       if (!mounted) return;
-      _capacity = await _availableStorage();
-      if (!mounted) return;
       if (names.length != changedIds.length) {
         _updateDraft(
           () => formError =
@@ -300,13 +316,7 @@ extension _CommitDraft on _MetadataFormState {
         );
         return;
       }
-      if (signature != _draftSignature()) {
-        _updateDraft(
-          () => formError =
-              'Your edits changed while preparing copies. Review them again.',
-        );
-        return;
-      }
+      if (!await _refreshCapacity(signature) || !mounted) return;
       _updateDraft(() {
         _reviewedNames = Map.unmodifiable(names);
         _reviewedPatches = Map.unmodifiable(patches);

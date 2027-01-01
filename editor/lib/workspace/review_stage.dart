@@ -220,6 +220,18 @@ extension _ReviewStage on _MetadataFormState {
           style: TextStyle(color: c.muted),
         ),
         const SizedBox(height: 14),
+        if (count > 0 && space.low(_capacity)) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              widget.batch
+                  ? 'Space may run out. Free up space or process a smaller selection.'
+                  : 'Space may run out. Free up space before processing.',
+              style: TextStyle(color: c.warning),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (!widget.batch && items.isNotEmpty) ...[
           MediaPreview(session: items.first, height: 135, fit: BoxFit.cover),
           const Footnote('Original preview · metadata changes only'),
@@ -252,11 +264,6 @@ extension _ReviewStage on _MetadataFormState {
           Footnote(
             'Allow ${readableSize(space.working)} to process${space.autoSave ? ' and save' : ''}.${_capacity == null ? '' : ' ${readableSize(_capacity!)} available.'}',
           ),
-          if (space.low(_capacity))
-            Text(
-              'Space may run out. Free up space or process a smaller selection.',
-              style: TextStyle(color: c.warning),
-            ),
         ],
         if (formError != null)
           Semantics(

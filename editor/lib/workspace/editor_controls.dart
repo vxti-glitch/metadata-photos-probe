@@ -24,26 +24,39 @@ extension _EditorControls on _MetadataFormState {
               icon: const Icon(CupertinoIcons.arrow_uturn_left, size: 20),
             ),
             Expanded(
-              child: FilledButton(
-                key: const Key('primaryeditAction'),
-                style: FilledButton.styleFrom(
-                  foregroundColor: colors.accent,
-                  backgroundColor: Colors.transparent,
-                  disabledBackgroundColor: Colors.transparent,
-                  minimumSize: const Size(0, 44),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 5,
-                  ),
-                ),
-                onPressed: !busy && !_preparingDraft ? _reviewChanges : null,
-                child: Text(
-                  widget.batch
-                      ? 'Review ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
-                      : 'Review changes',
-                  textAlign: TextAlign.center,
-                ),
-              ),
+              child: _updatingReview && !_startingCopy
+                  ? Semantics(
+                      liveRegion: true,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child: Text(
+                          'Preparing review…',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  : FilledButton(
+                      key: const Key('primaryeditAction'),
+                      style: FilledButton.styleFrom(
+                        foregroundColor: colors.accent,
+                        backgroundColor: Colors.transparent,
+                        disabledBackgroundColor: Colors.transparent,
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                      ),
+                      onPressed: !busy && !_preparingDraft
+                          ? _reviewChanges
+                          : null,
+                      child: Text(
+                        widget.batch
+                            ? 'Review ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
+                            : 'Review changes',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
             ),
             IconButton(
               key: const Key('redoEdit'),
@@ -62,7 +75,7 @@ extension _EditorControls on _MetadataFormState {
               : 'Process copy',
           icon: CupertinoIcons.check_mark,
           onPressed: busy || _preparingDraft ? null : _quickProcess,
-          busy: _startingCopy && c.busy,
+          busy: _startingCopy && (c.busy || _updatingReview),
         ),
         if (showHint) ...[
           const SizedBox(height: 8),
