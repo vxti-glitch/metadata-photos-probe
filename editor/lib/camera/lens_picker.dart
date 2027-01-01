@@ -16,12 +16,14 @@ class LensPicker extends StatefulWidget {
     required this.controller,
     required this.initial,
     this.choosingDefault = false,
+    this.protectedLenses = const [],
     required this.matched,
     required this.catalog,
   });
   final EditorController controller;
   final LensChoice initial;
   final bool matched, choosingDefault;
+  final List<String> protectedLenses;
   final List<CameraProfile> catalog;
   @override
   State<LensPicker> createState() => _LensPickerState();
@@ -68,6 +70,10 @@ class _LensPickerState extends State<LensPicker> {
           controller: widget.controller,
           catalog: widget.catalog,
           selected: model,
+          protectedLenses: [
+            ...widget.protectedLenses,
+            '${widget.initial.profile.id}/${widget.initial.camera.id}',
+          ],
         ),
       ),
     );
@@ -158,7 +164,8 @@ class _LensPickerState extends State<LensPicker> {
     final library = widget.controller.cameras;
     final marked = library.favorites.contains(model.id);
     final pinned = library.primary == model.id && library.lens == lens.id;
-    final matched = widget.matched && model.id == widget.initial.profile.id;
+    final matched =
+        !pinned && widget.matched && model.id == widget.initial.profile.id;
     final tint = Color.alphaBlend(
       colors.accent.withValues(alpha: .16),
       colors.surface,
@@ -333,7 +340,9 @@ class _LensPickerState extends State<LensPicker> {
                         child: Material(
                           color: lens.id == camera.id ? tint : colors.surface,
                           child: InkWell(
-                            onTap: () => setState(() => lens = camera),
+                            onTap: busy
+                                ? null
+                                : () => setState(() => lens = camera),
                             key: Key('lens-${camera.id}'),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(

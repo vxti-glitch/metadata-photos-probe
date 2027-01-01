@@ -155,10 +155,16 @@ extension _RecipeActions on _MetadataFormState {
         patch.values.containsKey('latitude') &&
         !overrides.containsKey('latitude') &&
         !keep.contains('latitude');
+    // The live generator treats a manual or locked optical field as
+    // fixing the whole camera. Keep the same pair when the recipe reopens.
+    final fixedCamera = linkedCameraFields.any(
+      (key) => _locks.contains(key) || explicitOverrides.contains(key),
+    );
+    final config = sampleLocation ? settings : settings.withoutLocation();
     return ProfileRecipe(
       profile!.id,
       camera!.id,
-      sampleLocation ? settings : settings.withoutLocation(),
+      fixedCamera ? config.withoutLensPool() : config,
       overrides: overrides.isEmpty && removed.isEmpty
           ? null
           : MetadataPatch(values: overrides, removals: removed),

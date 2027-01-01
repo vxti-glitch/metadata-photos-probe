@@ -169,6 +169,11 @@ class RandomizationSettings {
     'locationRadiusMeters': 50,
     'sampling': {...sampling.toMap(), 'direction': null},
   });
+  RandomizationSettings withoutLensPool() => RandomizationSettings.decode({
+    ...toMap(),
+    'sampling': {...sampling.toMap(), 'lenses': <String>[]},
+  });
+
   DateTime selectDate(Random random, DateTime now) =>
       sampling.window?.sample(random) ??
       now.subtract(

@@ -70,11 +70,13 @@ class ProfileBrowser extends StatefulWidget {
     required this.controller,
     required this.catalog,
     this.selected,
+    this.protectedLenses = const [],
     this.selectOnly = false,
   });
   final EditorController controller;
   final List<CameraProfile> catalog;
   final CameraProfile? selected;
+  final List<String> protectedLenses;
   final bool selectOnly;
   @override
   State<ProfileBrowser> createState() => _ProfileBrowserState();
@@ -211,9 +213,14 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
           feedback('Automatic phone matching restored.');
         }
       case 'remove':
-        if (widget.controller.presets.any(
-          (entry) => entry.recipe?.profileId == p!.id,
-        )) {
+        if (widget.controller.presets.any((entry) {
+          final recipe = entry.recipe;
+          return recipe != null &&
+              (recipe.profileId == p!.id ||
+                  recipe.settings.sampling.lenses.any(
+                    (key) => key.startsWith('${p.id}/'),
+                  ));
+        })) {
           feedback(
             'A saved preset uses this profile. Update the preset first.',
           );
@@ -527,7 +534,11 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
                                       value: 'export',
                                       child: Text('Export profile'),
                                     ),
-                                  if (p.isCustom && widget.selected?.id != p.id)
+                                  if (p.isCustom &&
+                                      widget.selected?.id != p.id &&
+                                      !widget.protectedLenses.any(
+                                        (key) => key.startsWith('${p.id}/'),
+                                      ))
                                     const PopupMenuItem(
                                       value: 'remove',
                                       child: Text('Remove profile'),

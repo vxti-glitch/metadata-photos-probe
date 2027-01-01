@@ -13,19 +13,26 @@ extension _CameraChoices on _MetadataFormState {
           controller: widget.controller,
           catalog: availableProfiles,
           selected: profile,
+          protectedLenses: settings.sampling.lenses,
         ),
       ),
     );
-    if (selected != null && mounted) {
-      _updateDraft(() {
-        brand = selected.brand;
-        profile = selected;
-        _autoMatched = false;
-        camera = profile!.cameras.first;
-        _appliedFeedback = false;
-        _applySelectedProfile();
-      });
-      widget.controller.rememberSelectedProfile(
+    if (selected != null && mounted && !widget.controller.busy) {
+      // A second tap on the active model must preserve the lens, locks and
+      // draft origin. Only an actual model switch needs a new camera.
+      if (selected.id != profile?.id ||
+          camera == null ||
+          (!widget.fillAvailableSpace && profileBaseline == null)) {
+        _updateDraft(() {
+          brand = selected.brand;
+          profile = selected;
+          _autoMatched = false;
+          camera = profile!.cameras.first;
+          _appliedFeedback = false;
+          _applySelectedProfile();
+        });
+      }
+      await widget.controller.rememberSelectedProfile(
         brand: selected.brand,
         profileId: selected.id,
         cameraId: camera?.id,
@@ -81,10 +88,12 @@ extension _CameraChoices on _MetadataFormState {
           catalog: profiles,
           matched: _autoMatched,
           initial: (profile: profile!, camera: camera!),
+          protectedLenses: settings.sampling.lenses,
         ),
       ),
     );
     if (!mounted ||
+        widget.controller.busy ||
         choice == null ||
         (choice.profile.id == profile?.id && choice.camera.id == camera?.id)) {
       return;
