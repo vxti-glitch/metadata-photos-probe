@@ -1,0 +1,347 @@
+// Dart · batch_exception_flow_test.dart · Flutter · real plan and editor, synthetic platform
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:metadata_editor/app_theme.dart';
+import 'package:metadata_editor/camera_profiles.dart';
+import 'package:metadata_editor/editor_controller.dart';
+import 'package:metadata_editor/media_models.dart';
+import 'package:metadata_editor/metadata_dates.dart';
+import 'package:metadata_editor/metadata_form.dart';
+import 'package:metadata_editor/metadata_patch.dart';
+import 'package:metadata_editor/workspace/generation.dart';
+import 'package:metadata_editor/workspace/override_editor.dart';
+
+import 'fake_media_bridge.dart';
+import 'qa/matrix.dart' show frame;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
+import 'simulator_fields.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(prepareEditorAssets);
+  late GlobalKey root;
+  late FakeMediaBridge bridge;
+  late EditorController c;
+  const second = '00000000-0000-4000-8000-000000000007';
+  final local = DateTime(2026, 3, 4, 10, 13);
+  final offset = local.timeZoneOffset.inMinutes >= 0 ? '-09:00' : '+11:00';
+  final offHours = offset.startsWith('-') ? -9 : 11;
+  final fallback = MetadataPatch(values: {'iso': 102});
+  final visual =
+      Platform.isWindows &&
+      Platform.environment.containsKey('EDITOR_QA_OUTPUT');
+  Future<void> snap(WidgetTester t, String label) async {
+    if (visual) await frame(t, root, label, folder: 'exceptions');
+    expect(t.takeException(), isNull);
+  }
+
+  ProfileRecipe recipe(
+    CameraProfile phone, {
+    bool keep = true,
+    MetadataPatch? extra,
+  }) => ProfileRecipe(
+    phone.id,
+    phone.cameras.first.id,
+    RandomizationSettings(
+      isoMin: 125,
+      isoMax: 125,
+      sampling: SamplingOptions(
+        window: CaptureWindow(local, local, firstMinute: 613, lastMinute: 613),
+      ),
+    ),
+    keepFields: keep ? sharedDateOffsets.values.toSet() : {},
+    overrides: extra,
+  );
+  MediaSession input(
+    String id, {
+    MediaKind kind = MediaKind.jpeg,
+    String? zone,
+    List<String> notes = const [],
+    String? tracks,
+  }) {
+    final s = fixture(id: id, kind: kind);
+    return MediaSession(
+      id: id,
+      displayName: 'Source_${id.substring(id.length - 2)}.${kind.name}',
+      origin: s.origin,
+      createdAt: s.createdAt,
+      notes: s.notes,
+      inspection: MediaInspection(
+        kind: kind,
+        byteCount: 4096,
+        metadata: {
+          ...s.inspection.metadata,
+          if (zone != null)
+            for (final field in sharedDateOffsets.values) field: zone,
+        },
+        structure: {
+          ...s.inspection.structure,
+          if (tracks != null) 'trackTypes': tracks,
+        },
+        notes: notes,
+      ),
+    );
+  }
+
+  Future<void> mount(
+    WidgetTester t,
+    List<MediaSession> sources, {
+    int width = 390,
+  }) async {
+    t.view.physicalSize = Size(width.toDouble(), width < 370 ? 568 : 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final models = await loadCameraProfiles();
+    final phone = models.firstWhere((m) => m.model == 'iPhone 15 Pro Max');
+    bridge = FakeMediaBridge()
+      ..sessions = sources
+      ..fieldsByFormat = {
+        for (final kind in MediaKind.values)
+          kind.name: (kind.isImage ? imageFields : videoFields).toList(),
+      };
+    c = EditorController(bridge);
+    addTearDown(c.dispose);
+    await c.initialize();
+    await c.savePreset('Keep my time zone', fallback, recipe: recipe(phone));
+    await c.savePreset('Only ISO 102', fallback);
+    await c.savePreset(
+      'Fixed original date',
+      fallback,
+      recipe: recipe(
+        phone,
+        extra: MetadataPatch(
+          values: {'dateTimeOriginal': '2024:01:01 00:00:07'},
+        ),
+      ),
+    );
+    expect(c.presets, hasLength(3), reason: c.error);
+    c.batchSelection.addAll(sources.map((s) => s.id));
+    if (sources.length > 1) {
+      c.startBatchEditing();
+    } else {
+      c.select(sources.first);
+    }
+    root = GlobalKey();
+    await t.pumpWidget(
+      RepaintBoundary(
+        key: root,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: width == 320 ? AppTheme.lightTheme() : AppTheme.darkTheme(),
+          home: Scaffold(
+            body: MetadataForm(
+              controller: c,
+              session: c.selected!,
+              batch: sources.length > 1,
+              fillAvailableSpace: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Finder by(String key) => find.byKey(Key(key));
+  Future<void> show(WidgetTester t, Finder f) async {
+    expect(f, findsOneWidget);
+    if (f.hitTestable().evaluate().isEmpty) {
+      await Scrollable.ensureVisible(t.element(f), alignment: .4);
+      await t.pumpAndSettle();
+    }
+    expect(f.hitTestable(), findsOneWidget);
+  }
+
+  Future<void> touch(WidgetTester t, Finder f) async {
+    await show(t, f);
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> key(WidgetTester t, String k) => touch(t, by(k));
+  Future<void> edit(WidgetTester t, String id) async {
+    await key(t, 'reviewFile-$id');
+    await key(t, 'editFile-$id');
+    expect(find.byType(OverrideEditor), findsOneWidget);
+  }
+
+  Future<void> choose(WidgetTester t, String label) async {
+    await touch(t, find.text('Use a different preset'));
+    await touch(t, find.text(label).last);
+  }
+
+  MetadataPatch output(String id) =>
+      c.sessions.singleWhere((s) => s.id == id).processing!.metadataPatch!;
+
+  for (final width in [320, 390]) {
+    testWidgets(
+      'Individual generated photo preset retains the capture instant at width $width',
+      (t) async {
+        await mount(t, [
+          input(sourceId, kind: MediaKind.mp4),
+          input(second, zone: offset),
+        ], width: width);
+        await key(t, 'primaryeditAction');
+        final names = {...bridge.reservedOutputNames};
+        await edit(t, second);
+        await choose(t, 'Keep my time zone');
+        await snap(t, '$width-zone');
+        await key(t, 'useExceptions');
+        await show(t, by('editFile-$second'));
+        await snap(t, '$width-review');
+        await key(t, 'primaryreviewAction');
+        expect(bridge.processes, 2, reason: c.error);
+        final edited = output(second);
+        expect(edited.values['iso'], 125);
+        expect(output(sourceId).values['movieCreateDate'], isNotNull);
+        expect(
+          c.sessions.every(
+            (s) => s.processing?.outputDisplayName == names[s.id],
+          ),
+          isTrue,
+        );
+        final expected = local.toUtc().add(Duration(hours: offHours));
+        final wall = captureDatePatch(expected, image: true);
+        for (final entry in sharedDateOffsets.entries) {
+          expect(edited.values, isNot(contains(entry.value)));
+          expect(edited.removals, isNot(contains(entry.value)));
+          expect(
+            edited.values[entry.key],
+            startsWith((wall.values[entry.key] as String).substring(0, 16)),
+          );
+        }
+      },
+    );
+    testWidgets(
+      'A generated exception cannot keep an absent photo zone at width $width',
+      (t) async {
+        await mount(t, [
+          input(sourceId),
+          input(second, kind: MediaKind.png),
+        ], width: width);
+        await key(t, 'primaryeditAction');
+        await edit(t, second);
+        await choose(t, 'Keep my time zone');
+        await snap(t, '$width-missing');
+        expect(find.textContaining('missing photo time zone'), findsOneWidget);
+        await choose(t, 'Only ISO 102');
+        await key(t, 'useExceptions');
+        await key(t, 'primaryreviewAction');
+        expect(bridge.processes, 2, reason: c.error);
+        expect(output(second).values, {'iso': 102});
+        expect(output(sourceId).values.containsKey('dateTimeOriginal'), isTrue);
+      },
+    );
+    testWidgets(
+      'Undoing a file-specific preset restores the exact shared changes at width $width',
+      (t) async {
+        await mount(t, [input(sourceId), input(second)], width: width);
+        await key(t, 'primaryeditAction');
+        await edit(t, second);
+        await choose(t, 'Only ISO 102');
+        await key(t, 'useExceptions');
+        await show(t, by('resetFile-$second'));
+        await snap(t, '$width-custom');
+        await key(t, 'resetFile-$second');
+        await key(t, 'primaryreviewAction');
+        expect(bridge.processes, 2);
+        expect(output(sourceId).equivalent(output(second)), isTrue);
+      },
+    );
+  }
+
+  testWidgets(
+    'A fixed wall time in an individual recipe remains local while generated dates convert',
+    (t) async {
+      await mount(t, [input(sourceId), input(second, zone: offset)]);
+      await key(t, 'primaryeditAction');
+      await edit(t, second);
+      await choose(t, 'Fixed original date');
+      await key(t, 'useExceptions');
+      await key(t, 'primaryreviewAction');
+      expect(bridge.processes, 2, reason: c.error);
+      final edited = output(second);
+      expect(edited.values['dateTimeOriginal'], '2024:01:01 00:00:07');
+      expect(edited.values, isNot(contains('offsetTimeOriginal')));
+      final expected = local.toUtc().add(Duration(hours: offHours));
+      final wall = captureDatePatch(expected, image: true);
+      expect(
+        edited.values['modifyDate'],
+        startsWith((wall.values['modifyDate'] as String).substring(0, 16)),
+      );
+    },
+  );
+
+  testWidgets(
+    'Show more than ten files and single preset override on last source only',
+    (t) async {
+      final files = [
+        for (var i = 11; i <= 33; i++)
+          input('00000000-0000-4000-8000-0000000000$i'),
+      ];
+      await mount(t, files, width: 320);
+      await key(t, 'primaryeditAction');
+      expect(find.textContaining('13 remaining'), findsOneWidget);
+      await key(t, 'moreReviews');
+      expect(find.textContaining('3 remaining'), findsOneWidget);
+      await key(t, 'moreReviews');
+      expect(by('moreReviews'), findsNothing);
+      await edit(t, files.last.id);
+      await choose(t, 'Only ISO 102');
+      await key(t, 'useExceptions');
+      await key(t, 'primaryreviewAction');
+      expect(bridge.processes, files.length, reason: c.error);
+      expect(output(files.last.id).values, {'iso': 102});
+      final shared = output(files.first.id);
+      for (final s in files.take(22)) {
+        expect(output(s.id).equivalent(shared), isTrue);
+      }
+    },
+  );
+  for (final n in [1, 2]) {
+    for (final track in ['meta', 'mdta', 'notes']) {
+      testWidgets(
+        'Location disabled before processing for $track in $n files',
+        (t) async {
+          await mount(t, [
+            if (n == 2) input(sourceId),
+            input(
+              second,
+              kind: MediaKind.mov,
+              tracks: 'vide, soun, $track',
+              notes: track == 'notes' ? ['Timed metadata in recording.'] : [],
+            ),
+          ]);
+          await snap(t, '$n-$track-home');
+          final enabled = by('locationOptions').evaluate().isNotEmpty;
+          await key(t, 'primaryeditAction');
+          await snap(t, '$n-$track');
+          expect(enabled, isFalse);
+          expect(find.textContaining('Timed tracks stay'), findsOneWidget);
+          expect(bridge.processes, 0);
+        },
+      );
+    }
+    for (final note in [
+      'Additional XMP',
+      'Additional PNG text',
+      'Competing metadata store',
+    ]) {
+      testWidgets('Conflicting metadata warning for $note in $n files', (
+        t,
+      ) async {
+        await mount(t, [
+          if (n == 2) input(sourceId),
+          input(second, notes: [note]),
+        ]);
+        await key(t, 'primaryeditAction');
+        if (note.startsWith('Competing')) await snap(t, '$n-duplicate');
+        expect(find.textContaining('Other metadata stores'), findsOneWidget);
+        expect(bridge.processes, 0);
+      });
+    }
+  }
+}

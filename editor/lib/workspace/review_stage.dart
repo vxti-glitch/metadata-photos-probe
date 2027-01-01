@@ -95,10 +95,24 @@ extension _ReviewStage on _MetadataFormState {
             keptOffsets: item.inspection.metadata,
             keepFields: recipe.keepFields,
           );
+    // A generated wall time is tied to the clock used to sample it. Convert
+    // the instant before dropping a kept offset. Leave fixed dates alone.
+    final base = item.inspection.kind.isImage
+        ? randomDatesWithKeptZones(
+            generated.patch,
+            keepFields: recipe.keepFields,
+            destinationMetadata: item.inspection.metadata,
+            fixedDates: {
+              ...recipe.keepFields,
+              ...override.values.keys,
+              ...override.removals,
+            },
+          )
+        : generated.patch;
     return FileOverride(
       override,
       recipe.keepFields,
-    ).applyTo(generated.patch, video: !item.inspection.kind.isImage);
+    ).applyTo(base, video: !item.inspection.kind.isImage);
   }
 
   Future<void> _fileChanges(MediaSession session) async {

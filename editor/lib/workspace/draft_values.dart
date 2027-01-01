@@ -95,57 +95,11 @@ extension _DraftValues on _MetadataFormState {
     if (notify) _updateDraft(() {});
   }
 
-  bool get _hasCompetingMetadata {
-    if (widget.batch) {
-      return widget.controller.sessions
-          .where(
-            (s) =>
-                widget.controller.batchSelection.contains(s.id) &&
-                !_excluded.contains(s.id),
-          )
-          .any(
-            (s) =>
-                s.inspection.structure['competingMetadata'] == 'true' ||
-                s.inspection.notes.any(
-                  (n) =>
-                      n.contains('Additional XMP') ||
-                      n.contains('Additional PNG text') ||
-                      n.contains('competing'),
-                ),
-          );
-    }
-    return widget.session.inspection.structure['competingMetadata'] == 'true' ||
-        widget.session.inspection.notes.any(
-          (n) =>
-              n.contains('Additional XMP') ||
-              n.contains('Additional PNG text') ||
-              n.contains('competing'),
-        );
-  }
+  bool get _hasCompetingMetadata =>
+      _sources.any((s) => Inspection(s, const {}).competing);
 
-  bool get _hasTimedMetadata {
-    if (widget.batch) {
-      return widget.controller.sessions
-          .where(
-            (s) =>
-                widget.controller.batchSelection.contains(s.id) &&
-                !_excluded.contains(s.id),
-          )
-          .any(
-            (s) =>
-                s.inspection.structure['trackTypes']?.contains('meta') ==
-                    true ||
-                s.inspection.notes.any((n) => n.contains('timed metadata')),
-          );
-    }
-    return widget.session.inspection.structure['trackTypes']?.contains(
-              'meta',
-            ) ==
-            true ||
-        widget.session.inspection.notes.any(
-          (n) => n.contains('timed metadata'),
-        );
-  }
+  bool get _hasTimedMetadata =>
+      _sources.any((s) => Inspection(s, const {}).timedLocation);
 
   MetadataPatch _patch({bool allowEmpty = false, Set<String>? fields}) {
     final values = <String, Object>{};
@@ -251,14 +205,7 @@ extension _DraftValues on _MetadataFormState {
     );
     final removals = <String>[];
     final hasCompeting =
-        _hasCompetingMetadata ||
-        source.inspection.structure['competingMetadata'] == 'true' ||
-        source.inspection.notes.any(
-          (n) =>
-              n.contains('Additional XMP') ||
-              n.contains('Additional PNG text') ||
-              n.contains('competing'),
-        );
+        _hasCompetingMetadata || Inspection(source, const {}).competing;
     if (!hasCompeting) {
       final presentKeys = widget.batch
           ? widget.controller.sessions

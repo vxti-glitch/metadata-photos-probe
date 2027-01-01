@@ -28,6 +28,7 @@ import 'workspace/removal.dart';
 import 'workspace/post_review.dart';
 import 'workspace/generation_screen.dart';
 import 'workspace/generator.dart';
+import 'workspace/inspection.dart';
 import 'workspace/inspector_screen.dart';
 import 'workspace/batch_screen.dart';
 
