@@ -149,6 +149,32 @@ def tool(*args):
     return subprocess.check_output(["xcrun", *args], text=True, timeout=90)
 
 
+def probe_rows(lines, expected, folder=MAC):
+    # LLVM aggregates LF and LH per function. Closures and nested functions
+    # share source lines, so reconcile LF/LH with the JSON summary separately.
+    fields = {}
+    name = None
+    for line in lines.splitlines():
+        if line.startswith("SF:"):
+            name = line[3:]
+        elif line == "end_of_record":
+            name = None
+        elif name in expected and line.startswith(("LF:", "LH:")):
+            fields.setdefault(name, {})[line[:2]] = int(line[3:])
+    summaries = {k: (x["LH"], x["LF"]) for k, x in fields.items()}
+    if summaries != expected:
+        raise ValueError("LCOV and LLVM summary disagree on function totals")
+    samples = lcov(lines, expected)
+    distinct = {k: (sum(v.values()), len(v)) for k, v in samples.items()}
+    if set(distinct) != set(expected) or any(
+        total and not distinct[k][1] for k, (_, total) in expected.items()
+    ):
+        raise ValueError("Missing Swift line records")
+    row = gather(distinct, samples, folder, False)
+    row["functionLineTotals"] = {Path(k).name: list(v) for k, v in summaries.items()}
+    return row
+
+
 def swift(output):
     path = Path(output)
     files = json.loads(path.read_text())["data"][0]["files"]
@@ -167,7 +193,7 @@ def swift(output):
     lines = tool(
         "llvm-cov", "export", "-format=lcov", "-instr-profile", profile, executable
     )
-    return gather(expected, lcov(lines, expected), MAC, False)
+    return probe_rows(lines, expected)
 
 
 def archive(bundle):

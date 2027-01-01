@@ -54,6 +54,18 @@ class LineReports(unittest.TestCase):
             {"a.swift": {2: False, 3: True, 4: False}},
         )
 
+    def test_llvm_function_total_is_not_a_distinct_line_count(self):
+        with TemporaryDirectory() as td:
+            file = Path(td) / "Example.swift"
+            file.write_text("func f() {\n  task { run() }\n}\n")
+            raw = f"SF:{file}\nDA:1,1\nDA:2,1\nDA:3,0\nLH:3\nLF:4\nend_of_record\n"
+            row = line_coverage.probe_rows(raw, {str(file): (3, 4)}, file.parent)
+            self.assertEqual(row["functionLineTotals"]["Example.swift"], [3, 4])
+            self.assertEqual([row["covered"], row["lines"]], [2, 3])
+            self.assertEqual(row["perFile"]["Example.swift"]["missing"], [3])
+            with self.assertRaises(ValueError):
+                line_coverage.probe_rows(raw, {str(file): (2, 3)}, file.parent)
+
     def test_nested_conditions_and_aggregate_count_production_once(self):
         code = "func f() {\n#if targetEnvironment(simulator)\nfoo()\n#if EDITOR_REMOTE_QA\nbar()\n#endif\n#else\nrelease()\n#endif\n}\n"
         with TemporaryDirectory() as td:

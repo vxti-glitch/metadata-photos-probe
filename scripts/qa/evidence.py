@@ -222,7 +222,16 @@ def emit():
     put("tests.json", results)
     coverage = {}
     if (PRIVATE / "swift-complete").exists():
-        coverage["swift"] = swift_coverage()
+        try:
+            coverage["swift"] = swift_coverage()
+        except Exception as exc:
+            print("QA_MISS swift-coverage", type(exc).__name__)
+            failures.append("swift-coverage")
+            # Diagnostics on the console remain useful even if one profile
+            # cannot be read. The job must still fail after saving other data.
+            import traceback
+
+            traceback.print_exc()
     dart = ROOT / "editor/coverage/lcov.info"
     if dart.is_file():
         entries = re.findall(r"^DA:\d+,(\d+)", read(dart), re.M)
