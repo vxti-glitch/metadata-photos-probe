@@ -108,16 +108,16 @@ public enum StoredMediaArchive {
         guard output.isFileURL, !FileManager.default.fileExists(atPath: output.path) else { throw ProbeError.outputExists }
         let partial = output.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".partial")
         try Data().write(to: partial, options: .withoutOverwriting)
-        var committed = false
-        defer { if !committed { try? FileManager.default.removeItem(at: partial) } }
+        defer { try? FileManager.default.removeItem(at: partial) }
         let file = try FileHandle(forUpdating: partial)
         defer { try? file.close() }
         var entries = [Member]()
         var position: UInt32 = 0
         for item in items {
             try Task.checkCancellation()
-            let attrs = try item.file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard attrs.isRegularFile == true, attrs.isSymbolicLink != true, attrs.fileSize == Int(item.size)
+            let attrs = try FileManager.default.attributesOfItem(atPath: item.file.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular,
+                  (attrs[.size] as? NSNumber)?.uint64Value == UInt64(item.size)
                 else { throw ProbeError.readbackFailed("ZIP input changed") }
             let member = try writeMember(item, in: file, at: position)
             entries.append(member)
@@ -146,9 +146,7 @@ public enum StoredMediaArchive {
         }
         try check(try file.read(upToCount: directory.count + 1) == directory)
         try file.close()
-        try Task.checkCancellation()
-        try FileManager.default.moveItem(at: partial, to: output)
-        committed = true
+        try ExclusiveOutput.publish(partial, to: output)
     }
 
     private static func writeMember(_ item: Item, in file: FileHandle, at position: UInt32) throws -> Member {
