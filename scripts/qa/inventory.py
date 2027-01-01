@@ -70,7 +70,7 @@ def inventory():
     info["defaultXcode"] = first("xcodebuild", "-version")
     version = (
         "26.6"
-        if base["QA_LANE"] == "sanitizers" or base["QA_MODE"] == "Documents"
+        if base["QA_HOST"] == "macos-26" and base["QA_MODE"] != "Inventory"
         else "26.2"
     )
     selected = next(

@@ -21,7 +21,7 @@ from plan import matrix
 MODE = ".github/qa-mode.txt"
 REF = "refs/heads/" + remote.BRANCH
 URL = "https://github.com/" + remote.REPO + ".git"
-REMOTE_MODES = "Quick Full Native Controls Diagnostics Simulator Documents Startup Compare Places Recovery Driven Visual Video Media Keychain Performance Release Regression All".split()
+REMOTE_MODES = "Quick Full Native Controls Diagnostics Modern Simulator Documents Startup Compare Places Recovery Driven Visual Video Media Keychain Performance Release Regression All".split()
 
 
 def check_workflows(root):

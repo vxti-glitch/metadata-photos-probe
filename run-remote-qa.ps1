@@ -1,7 +1,7 @@
 # PowerShell 7 · run-remote-qa.ps1 · Isolated Metadata Editor quality checks
 #Requires -Version 7.2
 [CmdletBinding()]
-param([ValidateSet('Quick','Full','Native','Controls','Diagnostics','Simulator','Documents','Startup','Compare','Places','Recovery','Driven','Visual','Video','Media','Keychain','Performance','Release','Regression','All')][string]$Mode = 'Quick',
+param([ValidateSet('Quick','Full','Native','Controls','Diagnostics','Modern','Simulator','Documents','Startup','Compare','Places','Recovery','Driven','Visual','Video','Media','Keychain','Performance','Release','Regression','All')][string]$Mode = 'Quick',
       [string]$Evidence, [string]$Revision, [string]$RunId, [switch]$Resume,
       [switch]$PlanOnly, [switch]$Offline)
 $ErrorActionPreference = 'Stop'
