@@ -78,12 +78,10 @@ class EditorController extends ChangeNotifier {
   RandomizationSettings? lastGeneration;
   Object? _unreadableGeneration;
   Future<void> rememberGeneration(RandomizationSettings settings) async {
-    final previous = lastGeneration;
-    lastGeneration = settings.withoutLocation();
+    if (!_canStoreChoices) return;
     try {
-      await _persist();
+      await _persist(ranges: settings.withoutLocation());
     } catch (failure) {
-      lastGeneration = previous;
       if (!_disposed) recordError(readableError(failure));
     }
   }
@@ -177,6 +175,8 @@ class EditorController extends ChangeNotifier {
   Future<void> _persistenceTail = Future<void>.value();
   int _persistenceRevision = 0;
   int _pendingPersistenceWrites = 0;
+  int _pendingCameraWrites = 0;
+  bool _pendingPlaceWrite = false;
   bool _deferredErrorHistoryPersistence = false;
 
   static const _errorHistoryKeys = [
@@ -196,7 +196,16 @@ class EditorController extends ChangeNotifier {
     }
   }
 
-  Future<void> _persist() async {
+  // A camera, location or range write can overlap an appearance or history
+  // change. Publish these choices only after storage accepts them.
+  bool get _canStoreChoices => !_disposed && !busy && ready && _stateRestored;
+
+  Future<void> _persist({
+    CameraLibrary? library,
+    PlaceBook? book,
+    RandomizationSettings? ranges,
+    String? visit,
+  }) async {
     if (_stateWriteBlocked) {
       statePersistenceError =
           'Earlier work is protected until recovery finishes.';
@@ -213,13 +222,10 @@ class EditorController extends ChangeNotifier {
         'updateChecked': _lastUpdateCheck!.toUtc().toIso8601String(),
       if (_stateRestored && _dismissedUpdate != null)
         'dismissedUpdate': _dismissedUpdate,
-      if (_stateRestored) 'cameras': cameras.toMap(),
-      if (_stateRestored) 'places': places.toMap(),
+
       if (_stateRestored)
         'disabledWorkflows': disabledWorkflows.toList()..sort(),
-      if (_stateRestored && lastGeneration != null)
-        'generation': lastGeneration!.withoutLocation().toMap(),
-      if (_unreadableGeneration != null)
+      if (_stateRestored && _unreadableGeneration != null)
         'unreadableGeneration': _unreadableGeneration,
       'schemaVersion': 1,
       if (_stateRestored) 'rejectedPresets': List.of(_isolatedPresets),
@@ -237,7 +243,6 @@ class EditorController extends ChangeNotifier {
       'appearance': appearance,
     };
     if (_stateRestored) {
-      if (lastGeneration == null) state.remove('generation');
       if (_lastUpdateCheck == null) state.remove('updateChecked');
       if (_dismissedUpdate == null) state.remove('dismissedUpdate');
     }
@@ -288,15 +293,37 @@ class EditorController extends ChangeNotifier {
     }
     final revision = ++_persistenceRevision;
     _pendingPersistenceWrites++;
+    final changesCameras = library != null || visit != null;
+    if (changesCameras) _pendingCameraWrites++;
+    if (book != null) _pendingPlaceWrite = true;
     final write = _persistenceTail.then((_) async {
       try {
+        // Resolve the three libraries at the head of the queue. An earlier
+        // write may have succeeded or rolled back since this was scheduled.
+        final nextCameras =
+            library ?? (visit == null ? cameras : cameras.visit(visit));
+        final nextRanges = ranges ?? lastGeneration;
+        if (_stateRestored) {
+          state['cameras'] = nextCameras.toMap();
+          state['places'] = (book ?? places).toMap();
+          if (nextRanges == null) {
+            state.remove('generation');
+          } else {
+            state['generation'] = nextRanges.withoutLocation().toMap();
+          }
+        }
         await bridge.saveEditorState(state);
+        if (book != null) places = book;
+        if (changesCameras) cameras = nextCameras;
+        if (ranges != null) lastGeneration = ranges;
         _editorState = state;
         if (revision == _persistenceRevision && statePersistenceError != null) {
           statePersistenceError = null;
           if (!_disposed) _emit();
         }
       } finally {
+        if (book != null) _pendingPlaceWrite = false;
+        if (changesCameras) _pendingCameraWrites--;
         _pendingPersistenceWrites--;
       }
     });
@@ -925,6 +952,10 @@ class EditorController extends ChangeNotifier {
   Future<void> initialize() => _run(EditorOperation.loading, (
     generation,
   ) async {
+    // A retry may be reloading an entirely different journal. Do not let a
+    // failed recovery write the previous session's values into this one.
+    capabilities = null;
+    _stateRestored = false;
     _stateWriteBlocked = true;
     final appearanceRevision = _appearanceRevision;
     var state = await bridge.loadEditorState();
@@ -956,12 +987,14 @@ class EditorController extends ChangeNotifier {
     }
     _editorState = state;
     _stateWriteBlocked = false;
-    final storedBrand = state['selectedBrand'];
-    if (storedBrand is String) selectedBrand = storedBrand;
-    final storedProfileId = state['selectedProfileId'];
-    if (storedProfileId is String) selectedProfileId = storedProfileId;
-    final storedCameraId = state['selectedCameraId'];
-    if (storedCameraId is String) selectedCameraId = storedCameraId;
+    String? savedString(String key) {
+      final value = state[key];
+      return value is String ? value : null;
+    }
+
+    selectedBrand = savedString('selectedBrand');
+    selectedProfileId = savedString('selectedProfileId');
+    selectedCameraId = savedString('selectedCameraId');
     final recent = state['recentFailures'];
     recentFailures.clear();
     if (recent is List) {
@@ -976,17 +1009,12 @@ class EditorController extends ChangeNotifier {
     _dismissedUpdate = state['dismissedUpdate'] is String
         ? state['dismissedUpdate'] as String
         : null;
-    final storedErrorCode = state['lastErrorCode'];
-    if (storedErrorCode is String) {
-      lastErrorCode = storedErrorCode;
-      if (recentFailures.isEmpty) _noteFailure(storedErrorCode);
+    lastErrorCode = savedString('lastErrorCode');
+    if (lastErrorCode != null && recentFailures.isEmpty) {
+      _noteFailure(lastErrorCode!);
     }
-    final storedErrorMessage = state['lastErrorMessage'];
-    if (storedErrorMessage is String) lastErrorMessage = storedErrorMessage;
-    final storedErrorTime = state['lastErrorTime'];
-    if (storedErrorTime is String) {
-      lastErrorTime = DateTime.tryParse(storedErrorTime);
-    }
+    lastErrorMessage = savedString('lastErrorMessage');
+    lastErrorTime = DateTime.tryParse(savedString('lastErrorTime') ?? '');
     final restored = RestoredWorkspace.read(state, sessions);
     presets = restored.presets;
     final disabled = state['disabledWorkflows'];
@@ -1007,6 +1035,7 @@ class EditorController extends ChangeNotifier {
       preferences = preferences.changing('preset', null);
     }
     cameras = CameraLibrary.restore(state['cameras']);
+    _unreadableGeneration = state['unreadableGeneration'];
     lastGeneration = null;
     if (state['generation'] != null) {
       try {
@@ -1038,7 +1067,6 @@ class EditorController extends ChangeNotifier {
         ),
       );
     }
-    capabilities = engine;
     _sessions = sessions;
     _restoreHolds(state['heldReceipts']);
     _holdUnconfirmedOutputs();
@@ -1049,6 +1077,8 @@ class EditorController extends ChangeNotifier {
     await _readDeliveries();
     if (!_current(generation)) return;
     _stateRestored = true;
+    statePersistenceError = null;
+    capabilities = engine;
     activity = activity.sync(queue, receipts);
   }, needsReady: false);
 
@@ -1634,30 +1664,26 @@ class EditorController extends ChangeNotifier {
   }
 
   Future<bool> savePlaces(PlaceBook changed) async {
-    if (busy || !_stateRestored) return false;
-    final prior = places;
-    places = changed;
+    // A second whole-book replacement was built from an out-of-date copy.
+    if (!_canStoreChoices || _pendingPlaceWrite) return false;
     try {
-      await _persist();
+      await _persist(book: changed);
       if (!_disposed) _emit();
       return true;
     } catch (failure) {
-      if (identical(changed, places)) places = prior;
       if (!_disposed) recordError(readableError(failure));
       return false;
     }
   }
 
   Future<bool> saveCameras(CameraLibrary changed) async {
-    if (busy || !_stateRestored) return false;
-    final prior = cameras;
-    cameras = changed;
+    // Visits are incremental, but a full replacement must include them.
+    if (!_canStoreChoices || _pendingCameraWrites > 0) return false;
     try {
-      await _persist();
+      await _persist(library: changed);
       if (!_disposed) _emit();
       return true;
     } catch (failure) {
-      if (identical(changed, cameras)) cameras = prior;
       if (!_disposed) recordError(readableError(failure));
       return false;
     }
@@ -1668,18 +1694,20 @@ class EditorController extends ChangeNotifier {
     String? profileId,
     String? cameraId,
   }) async {
+    if (!_canStoreChoices) return;
     selectedBrand = brand;
     selectedProfileId = profileId;
     selectedCameraId = cameraId;
-    if (profileId != null) cameras = cameras.visit(profileId);
-    notifyListeners();
     try {
-      await _persist();
+      final saving = _persist(visit: profileId);
+      _emit();
+      await saving;
+      _emit();
     } catch (failure) {
       // Profile selection is also invoked from UI callbacks that intentionally
       // do not await persistence. Surface storage failures here so they cannot
       // become unhandled async errors or silently look like a saved preference.
-      recordError(readableError(failure));
+      if (!_disposed) recordError(readableError(failure));
     }
   }
 
@@ -1688,12 +1716,13 @@ class EditorController extends ChangeNotifier {
   Future<void> matchHostDevice() async {
     try {
       final host = await getHostDevice();
-      if (host != null && host['profileId'] != null) {
+      if (_canStoreChoices && host != null && host['profileId'] != null) {
         await rememberSelectedProfile(
           brand: host['brand'] ?? 'Apple',
           profileId: host['profileId'],
           cameraId: 'main',
         );
+        if (!_canStoreChoices) return;
         notice = 'Matched device: ${host['model'] ?? 'iPhone'}';
       }
     } catch (_) {}

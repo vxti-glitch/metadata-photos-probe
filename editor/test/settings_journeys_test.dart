@@ -9,6 +9,10 @@ import 'package:metadata_editor/camera_profiles.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/license_gate.dart';
 import 'package:metadata_editor/metadata_patch.dart';
+import 'package:metadata_editor/metadata_form.dart';
+
+import 'fake_media_bridge.dart' show fixture;
+
 import 'package:metadata_editor/preferences_screen.dart';
 import 'package:metadata_editor/settings_destinations.dart';
 import 'package:metadata_editor/support/diagnostics_screen.dart';
@@ -161,6 +165,38 @@ void main() {
       expect(c.cameras.primary, isNull);
       expect(c.cameras.lens, isNull);
       expect(find.text('Match this phone'), findsOneWidget);
+    },
+  );
+  journey(
+    'An explicit default remains identifiable in a new editor on the same model',
+    (t) async {
+      final phone = (await loadCameraProfiles()).singleWhere(
+        (e) => e.id == 'apple-iphone-15-pro-max',
+      );
+      b.sessions = [fixture()];
+      await c.initialize();
+      expect(
+        await c.saveCameras(c.cameras.setDefault(phone, phone.cameras.last)),
+        isTrue,
+      );
+      c.select(c.sessions.single);
+      await open(
+        t,
+        Scaffold(
+          body: MetadataForm(
+            controller: c,
+            session: c.sessions.single,
+            fillAvailableSpace: true,
+          ),
+        ),
+      );
+      await shot(t, 'explicit-draft');
+      expect(find.text('Front Camera'), findsOneWidget);
+      expect(find.textContaining('Auto-matched'), findsNothing);
+      await press(t, k('chooseMainCamera'));
+      expect(find.textContaining('Default'), findsWidgets);
+      expect(find.textContaining('Auto-matched'), findsNothing);
+      await shot(t, 'explicit-lens');
     },
   );
   journey(

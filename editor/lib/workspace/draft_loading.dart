@@ -83,7 +83,10 @@ extension _DraftLoading on _MetadataFormState {
       profile ??= sampled?.model ?? preferred ?? matched ?? saved;
       brand = profile?.brand;
       _autoMatched =
-          sampled == null && matched != null && profile?.id == matched.id;
+          sampled == null &&
+          preferred == null &&
+          matched != null &&
+          profile?.id == matched.id;
       final savedCamera = profile?.id == widget.controller.selectedProfileId
           ? profile?.cameras
                 .where((c) => c.id == widget.controller.selectedCameraId)
