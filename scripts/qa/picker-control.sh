@@ -1,11 +1,11 @@
 #!/bin/bash
 # bash · picker-control.sh · UIKit-only comparator on an isolated GitHub simulator.
 set -euo pipefail
-[[ "$EDITOR_CI_HOST" == github-hosted && ( "$QA_LANE" == simulator || "$QA_LANE" == provider || "$QA_LANE" == places ) && "$EDITOR_REMOTE_QA" == 1 ]]
+[[ "$EDITOR_CI_HOST" == github-hosted && ( "$QA_LANE" == simulator || "$QA_LANE" == provider || "$QA_LANE" == places || "$QA_LANE" == reconnect ) && "$EDITOR_REMOTE_QA" == 1 ]]
 [[ "$GITHUB_ACTIONS" == true && "$GITHUB_REF" == refs/heads/codex/metadata-editor-v2-remote-qa ]]
 [[ "$1" =~ ^[a-fA-F0-9-]{36}$ ]]
 case "$QA_MODE" in
-  PickerControl|Places|Documents|Simulator|Pickers|Journeys) ;;
+  PickerControl|Places|Reconnect|Documents|Simulator|Pickers|Journeys) ;;
   *) exit 1 ;;
 esac
 root="$QA_PRIVATE/PickerControl.app"
@@ -40,7 +40,7 @@ with open(sys.argv[1], "xb") as handle:
     handle.write(picker_outputs.recipe_bytes())
 PY
 fi
-if [[ "$QA_MODE" == Places ]]; then
+if [[ "$QA_MODE" == Places || "$QA_MODE" == Reconnect ]]; then
   cp -n "$QA_PRIVATE/picker/Motion.mp4" "$data/Documents/TestFilm.mp4"
 fi
 echo "QA_CHECK picker-control-built"

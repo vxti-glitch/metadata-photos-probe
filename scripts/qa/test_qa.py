@@ -421,6 +421,84 @@ class CheckedVersions(unittest.TestCase):
 
 
 class PresetExchange(unittest.TestCase):
+    def test_reconnect_verifier_binds_both_pickers_to_the_original_plan(self):
+        from copy import deepcopy
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seeds = root / "picker"
+            seeds.mkdir()
+            for name in ("Canvas.png", "Motion.mp4"):
+                (seeds / name).write_bytes(name.encode())
+            picker_outputs.disconnect(root, root)
+            parsed = json.loads(
+                (
+                    root
+                    / "Library/Application Support/NativeMediaSessions/editor-state.json"
+                ).read_text()
+            )
+            self.assertEqual(parsed, picker_outputs.recovery_plan(seeds))
+            self.assertRaises(FileExistsError, picker_outputs.disconnect, root, root)
+            before = parsed["queue"]
+            jobs = deepcopy(before)
+            manifests = {}
+            for i, (job, origin) in enumerate(
+                zip(jobs, ["Files", "Photos original"], strict=True)
+            ):
+                uid = f"test-{i}"
+                job.update(
+                    status="completed",
+                    sessionId=uid,
+                    processingId=f"done-{i}",
+                    planId=f"change-{i}",
+                )
+                manifests[uid] = dict(
+                    id=uid,
+                    origin=origin,
+                    sourceSHA256=job["sourceDigest"],
+                    history=[],
+                    processing=dict(
+                        id=job["processingId"],
+                        planID=job["planId"],
+                        metadataPatch=job["patch"],
+                        outputDisplayName=job["reservedName"],
+                        integrity=dict(status="verified"),
+                    ),
+                )
+            verify = picker_outputs.recovery_rows
+            verify(before, jobs, manifests)
+            for changes in [
+                dict(status="failed"),
+                dict(automaticSave=True),
+                dict(reservedName="OTHER.PNG"),
+                dict(patch=jobs[1]["patch"]),
+                dict(attempt=2),
+                dict(processingId="missing"),
+                dict(planId=before[0]["planId"]),
+            ]:
+                self.assertRaises(
+                    ValueError,
+                    verify,
+                    before,
+                    [dict(jobs[0], **changes), jobs[1]],
+                    manifests,
+                )
+            for changes in [
+                dict(origin="Files"),
+                dict(reconnectedFrom="old"),
+                dict(sourceSHA256=jobs[0]["sourceDigest"]),
+            ]:
+                self.assertRaises(
+                    ValueError,
+                    verify,
+                    before,
+                    jobs,
+                    dict(manifests, **{"test-1": dict(manifests["test-1"], **changes)}),
+                )
+            self.assertRaises(
+                ValueError, verify, before, jobs, dict(manifests, extra={})
+            )
+
     def test_export_is_exact_and_names_are_distinct_after_restart(self):
         with TemporaryDirectory() as name:
             root = Path(name)
@@ -558,7 +636,7 @@ class Isolation(Scratch):
             set(j["lane"] for j in matrix("Visual")["include"]),
         )
         self.assertEqual(matrix("All")["include"][-4:], matrix("Visual")["include"])
-        for mode in ("Modern", "Documents", "Presentation"):
+        for mode in ("Modern", "Documents", "Presentation", "Reconnect"):
             for job in matrix(mode)["include"]:
                 self.assertIn(job, matrix("All")["include"])
         for m in ("release live", "", "publish"):

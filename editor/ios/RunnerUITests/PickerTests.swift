@@ -227,8 +227,14 @@ final class PickerTests: JourneyBase {
                 if item(goal).waitForExistence(timeout: 1) { return }
                 let choices = app.buttons.matching(NSPredicate(format: "label IN[c] %@",
                                                                  ["Open", "Done"] as NSArray))
-                let deadline = ProcessInfo.processInfo.systemUptime + 16
+                let deadline = ProcessInfo.processInfo.systemUptime + 35
                 repeat {
+                    // Single selection can dismiss the document service without
+                    // an Open button. Wait for the requested app response too.
+                    if item(goal).exists {
+                        print("QA_CHECK single-file-opened")
+                        return
+                    }
                     for button in choices.allElementsBoundByIndex where button.isEnabled && button.isHittable {
                         let point = button.frame.centerPoint
                         guard point.x > app.frame.midX, app.frame.contains(point) else { continue }
@@ -371,6 +377,60 @@ final class PickerTests: JourneyBase {
             start.press(forDuration: 0.12, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.90)))
             print("QA_ACT dismiss-export")
         }
+    }
+
+    func testLocateMissingOriginalsFromFilesAndPhotosAfterRelaunch() {
+        activate()
+        defer { app.terminate() }
+        func locate(_ via: String, _ stage: String) {
+            untilHittable("Locate original", stage + "-row").tap()
+            see("Select the unedited file", stage + "-guide")
+            moment(stage + "-choice")
+            tap(via, stage + "-source", exact: true)
+        }
+        tap("Resume batch", "recover")
+        see("Check your files", "absent")
+        moment("missing-originals")
+        locate("Files", "cancel")
+        _ = native(["Cancel", "Close"], "close-recovery", wait: 30)
+        see("Check your files", "cancelled", timeout: 25)
+        XCTAssertFalse(item("Resume 1 file").exists)
+        moment("unchanged")
+        locate("Files", "wrong")
+        chooseSample("TestFilm", expected: "Choose the unedited original")
+        see("Choose the unedited original", "mismatch")
+        XCTAssertFalse(item("Resume 1 file").exists)
+        moment("different-file")
+        locate("Files", "first")
+        chooseSample("TestCard", expected: "Resume 1 file")
+        see("Resume 1 file", "one-file")
+        XCTAssertFalse(item("Choose the unedited original").exists)
+        moment("first-match")
+        app.terminate()
+        launch("--qa-offline")
+        see(home, "cold-open", timeout: 30)
+        tap("Resume batch", "open-again")
+        see("Resume 1 file", "only-one")
+        moment("cold-recovery")
+        locate("Photos", "second")
+        chooseMovie("original")
+        if !item("Resume 2 files").waitForExistence(timeout: 3) {
+            _ = native(["Add", "Add (1)", "Done", "Open", "Select", "Add 1 Item"],
+                       "confirm-video", wait: 6, strict: false)
+        }
+        see("Resume 2 files", "two-files", timeout: 35)
+        XCTAssertFalse(item("Locate original").exists)
+        moment("second-match")
+        tap("Resume 2 files", "resume")
+        see("2 of 2 ready", "processed-again", timeout: 60)
+        see("Export 2 copies", "both-ready")
+        moment("matched")
+        app.terminate()
+        launch("--qa-offline")
+        see(home, "finished", timeout: 35)
+        XCTAssertFalse(item("Resume batch").exists)
+        moment("nothing-waiting")
+        print("QA_JOURNEY located-originals")
     }
 
     func testPresetFileRoundTrip() {

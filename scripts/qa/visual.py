@@ -32,6 +32,7 @@ def main(lane):
         "gallery",
         "documents",
         "recipes",
+        "reconnect",
         "inplace",
         "duplicate",
         "direct",

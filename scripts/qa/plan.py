@@ -5,6 +5,10 @@ from pathlib import Path
 
 
 def matrix(mode):
+    if mode == "Reconnect":
+        return {
+            "include": [dict(host="macos-15", lane="reconnect", mode=mode, timeout=50)]
+        }
     if mode == "Presentation":
         return {
             "include": [
@@ -66,6 +70,7 @@ def matrix(mode):
                 ]
             )
         if mode == "All":
+            suite.extend(matrix("Reconnect")["include"])
             suite.extend(matrix("Presentation")["include"])
             suite.extend(matrix("Upgrade")["include"])
             suite.extend(matrix("Modern")["include"])

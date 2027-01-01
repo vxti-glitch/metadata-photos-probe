@@ -12,7 +12,7 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Workspace|Admission|Presentation|Places|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Workspace|Reconnect|Admission|Presentation|Places|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Workspace ]]; then
@@ -41,7 +41,7 @@ if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performan
 fi
 phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
-if [[ "$QA_MODE" == Documents || "$QA_MODE" == Presentation || "$QA_MODE" == Places ]]; then
+if [[ "$QA_MODE" == Documents || "$QA_MODE" == Presentation || "$QA_MODE" == Places || "$QA_MODE" == Reconnect ]]; then
   destination="$(python3 "$qa_path/simulator_target.py" "$runtime" standard 2>"$QA_PRIVATE/selection.log")"
 elif [[ "$QA_MODE" == Visual ]]; then
   case "$QA_LANE" in
@@ -185,6 +185,16 @@ if [[ "$QA_MODE" == Places ]]; then
   phase pin python3 "$qa_path/bounded.py" 600 "${target[@]}" "-only-testing:RunnerUITests/PickerTests/testPrivateMapPinRoundTrip" -resultBundlePath "$QA_PRIVATE/pin.xcresult" test-without-building || qa_failed=1
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/pin.log" 1 testPrivateMapPinRoundTrip || qa_failed=1
   phase verify-pins python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" pins || qa_failed=1
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
+if [[ "$QA_MODE" == Reconnect ]]; then
+  phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
+  phase comparator bash "$qa_path/picker-control.sh" "$device"
+  phase disconnect python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" disconnect
+  phase grant xcrun simctl privacy "$device" grant photos "$qa_app"
+  ui_run reconnect PickerTests testLocateMissingOriginalsFromFilesAndPhotosAfterRelaunch
+  phase verify-reconnect python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" reconnect || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

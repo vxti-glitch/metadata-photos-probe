@@ -16,6 +16,7 @@ UI = {
     "Keychain": "startup admission renewal",
     "Visual": "layout",
     "Documents": "documents recipes",
+    "Reconnect": "reconnect",
     "Presentation": "library gallery",
     "Places": "library maps inspector movie",
     "PickerControl": "inplace duplicate direct external",
@@ -319,6 +320,10 @@ def required(job):
             stages.update(["text-scale", "appearance"])
         if mode == "Keychain":
             counts["license"] = 24
+        if mode == "Reconnect":
+            stages.update(
+                ["seed", "comparator", "disconnect", "grant", "verify-reconnect"]
+            )
         if mode == "Presentation":
             stages.update(["seed", "verify-card", "open-library"])
             counts["added"] = 1
@@ -529,6 +534,7 @@ def verify(directory, job, summary, sha=None):
     if mode in {
         "Simulator",
         "Documents",
+        "Reconnect",
         "Visual",
         "Keychain",
         "Places",
@@ -651,6 +657,21 @@ def verify(directory, job, summary, sha=None):
                 unchanged=True, exports=1, items=2, stored=4, renamed=2, clean=True
             ),
             "preset roundtrip proof",
+        )
+    if mode == "Reconnect":
+        expect(
+            ["JOURNEY", "located-originals"] in tests["reconnect"]["markers"]
+            and read("checks")["reconnect"]
+            == dict(
+                imports=2,
+                processed=2,
+                fields=4,
+                originals=2,
+                unchanged=True,
+                plansRestored=2,
+                deliveries=0,
+            ),
+            "matching originals from both pickers",
         )
     if mode in ("Documents", "Simulator"):
         expect(

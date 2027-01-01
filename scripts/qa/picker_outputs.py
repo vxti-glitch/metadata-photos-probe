@@ -138,6 +138,153 @@ def inspect_recipes(data, external):
     return dict(unchanged=True, exports=1, items=2, stored=4, renamed=2, clean=True)
 
 
+def recovery_plan(inputs):
+    # Two interruptions with valid frozen patches but no surviving private media.
+    # This is the prior editor's documented import format. No Apple database is touched.
+    rows = []
+    for i, (kind, source, values) in enumerate(
+        [
+            ("PNG", "Canvas.png", dict(artist="Morning", iso=250)),
+            ("MP4", "Motion.mp4", dict(artist="Evening", make="Sample")),
+        ]
+    ):
+        rows.append(
+            dict(
+                sessionId=f"31F08FC1-F90D-4C4C-88CA-57166D91242{i}",
+                planId=f"51F08FC1-F90D-4C4C-88CA-57166D91242{i}",
+                status="interrupted",
+                reservedName=f"IMG_630{i}.{kind}",
+                sourceDigest=m.digest(m.local(inputs, source)),
+                patch=dict(values=values, removals=[]),
+                automaticSave=False,
+                attempt=1,
+            )
+        )
+    return dict(
+        schemaVersion=1,
+        automaticSave=False,
+        appearance="light",
+        queue=rows,
+        selection=[],
+        presets=[],
+    )
+
+
+def disconnect(data, lab):
+    support = data / "Library/Application Support"
+    require(not (support / "MediaWorkspace2").exists(), "unexpected workspace")
+    legacy = support / "NativeMediaSessions"
+    legacy.mkdir(parents=True)
+    with (legacy / "editor-state.json").open("x", encoding="utf8") as f:
+        json.dump(recovery_plan(lab / "picker"), f)
+
+
+def recovery_rows(original, jobs, manifests):
+    require(len(original) == len(jobs) == len(manifests) == 2, "missing or extra jobs")
+    seen = set()
+    for prior, row, origin in zip(
+        original, jobs, ["Files", "Photos original"], strict=True
+    ):
+        k = row["sessionId"]
+        processed = manifests[k]["processing"]
+        require(
+            row["status"] == "completed"
+            and k not in seen
+            and row["attempt"] == 1
+            and row["processingId"] == processed["id"]
+            and row.get("automaticSave") is False
+            and k != prior["sessionId"]
+            and row["planId"] != prior["planId"]
+            and processed["planID"] == row["planId"]
+            and manifests[k]["id"] == k
+            and manifests[k]["origin"] == origin
+            and not manifests[k]["history"]
+            and not manifests[k].get("reconnectedFrom")
+            and row["reservedName"]
+            == prior["reservedName"]
+            == processed["outputDisplayName"]
+            and row["patch"] == prior["patch"] == processed["metadataPatch"]
+            and row["sourceDigest"]
+            == prior["sourceDigest"]
+            == manifests[k]["sourceSHA256"]
+            and not processed.get("autoExportFolder")
+            and processed["integrity"]["status"] in {"verified", "incomplete"},
+            "recovery receipt changed the plan",
+        )
+        seen.add(k)
+
+
+def inspect_reconnected(data, lab, external):
+    base = data / "Library/Application Support"
+    seeds = lab / "picker"
+    original = recovery_plan(seeds)
+    require(
+        json.loads((base / "NativeMediaSessions/editor-state.json").read_bytes())
+        == original,
+        "prior state changed",
+    )
+    store = base / "MediaWorkspace2"
+    database = m.local(store, "workspace-v2.sqlite")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        require(
+            db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
+            "recovery journal",
+        )
+        require(
+            db.execute("SELECT COUNT(*) FROM deliveries").fetchone() == (0,),
+            "unrequested delivery",
+        )
+        require(
+            db.execute("SELECT COUNT(*) FROM prepared").fetchone() == (2,),
+            "output count",
+        )
+        jobs = [
+            json.loads(row[0])
+            for row in db.execute("SELECT body FROM jobs ORDER BY id")
+        ]
+        manifests = {
+            k: json.loads(b) for k, b in db.execute("SELECT id,body FROM manifests")
+        }
+    rows = original["queue"]
+    recovery_rows(rows, jobs, manifests)
+    n = 0
+    for index, (seed, alias, kind) in enumerate(
+        [("Canvas.png", "TestCard.png", "png"), ("Motion.mp4", "TestFilm.mp4", "mp4")]
+    ):
+        row = rows[index]
+        m.local(external, alias, row["sourceDigest"])
+        m.local(data / "Documents", seed, row["sourceDigest"])
+        key = jobs[index]["sessionId"]
+        record = manifests[key]
+        edited = record["processing"]
+        source = m.local(store / key, record["sourceName"], row["sourceDigest"])
+        file = m.local(store / key, edited["outputName"], edited["outputSHA256"])
+        require(
+            m.digest(source) != m.digest(file)
+            and not m.differences(m.media(source, kind), m.media(file, kind)),
+            "media changed",
+        )
+        tags = m.independent_tags([source, file])
+        args = (row["patch"]["values"], [], tags[source], tags[file], False)
+        if kind == "mp4":
+            result = m.check_movie(source, file, *args)
+            require(v.v.track_tables(source) == v.v.track_tables(file), "track changed")
+        else:
+            result = m.check_picture(*args)
+        require(set(result["fields"]) == set(row["patch"]["values"]), "restored tags")
+        n += len(result["fields"])
+    require(not list((data / "Documents").rglob("IMG_*")), "unsolicited auto save")
+    return dict(
+        imports=2,
+        processed=2,
+        fields=n,
+        originals=2,
+        unchanged=True,
+        plansRestored=2,
+        deliveries=0,
+    )
+
+
 def inspect(data, lab, phase, external):
     # The last-used folder selected by the public Save sheet can be either
     # container. The source must survive and exactly one delivery must exist.
@@ -371,7 +518,17 @@ if __name__ == "__main__":
     require(
         os.environ["EDITOR_CI_HOST"] == "github-hosted"
         and os.environ["EDITOR_REMOTE_QA"] == "1"
-        and phase in ("documents", "photos", "pins", "inspector", "movie", "recipes"),
+        and phase
+        in (
+            "documents",
+            "photos",
+            "pins",
+            "inspector",
+            "movie",
+            "recipes",
+            "disconnect",
+            "reconnect",
+        ),
         "disposable only",
     )
     root = Path(
@@ -409,7 +566,11 @@ if __name__ == "__main__":
         in str(other),
         "separate fixture container required",
     )
-    if phase == "recipes":
+    if phase == "disconnect":
+        disconnect(root, private)
+    elif phase == "reconnect":
+        info[phase] = inspect_reconnected(root, private, other / "Documents")
+    elif phase == "recipes":
         info[phase] = inspect_recipes(root, other / "Documents")
     else:
         info[phase] = inspect(root, private, phase, other / "Documents")
