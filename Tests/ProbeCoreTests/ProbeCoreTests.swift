@@ -513,6 +513,34 @@ final class ProbeCoreTests: XCTestCase {
         </rdf:RDF> </x:xmpmeta>          <?xpacket end="w"?>
         """
         XCTAssertTrue(HEICMetadataWriter.isDateOnlyXMP(Data(date.utf8)))
+        let child = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 7.0.0">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about=""
+               xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/">
+              <photoshop:DateCreated>2026-01-02T03:04:05</photoshop:DateCreated>
+            </rdf:Description>
+          </rdf:RDF>
+        </x:xmpmeta>
+        """
+        XCTAssertTrue(HEICMetadataWriter.isDateOnlyItem(Data(child.utf8)))
+        for conflict in [
+            "<dc:creator>X</dc:creator>",
+            "<photoshop:DateCreated>2026-01-02</photoshop:DateCreated>",
+            "<!-- annotation -->",
+            "\0"
+        ] {
+            let combined = child.replacingOccurrences(of: "</rdf:Description>", with: conflict + "</rdf:Description>")
+            XCTAssertFalse(HEICMetadataWriter.isDateOnlyItem(Data(combined.utf8)))
+        }
+        for invalid in [
+            child.replacingOccurrences(of: "photoshop:DateCreated>", with: "photoshop:Credit>"),
+            child.replacingOccurrences(of: "ns.adobe.com", with: "example.invalid"),
+            child.replacingOccurrences(of: "2026-01-02T03:04:05", with: "2026-01-02</photoshop:DateCreated><creator>"),
+            child + date, date + child, child + "\0\0"
+        ] {
+            XCTAssertFalse(HEICMetadataWriter.isDateOnlyItem(Data(invalid.utf8)))
+        }
         let terminated = Data(date.utf8) + Data([0])
         XCTAssertTrue(HEICMetadataWriter.isDateOnlyItem(terminated))
         XCTAssertFalse(HEICMetadataWriter.isDateOnlyItem(terminated + Data([0])))

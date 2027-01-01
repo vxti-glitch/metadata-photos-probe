@@ -77,12 +77,18 @@ public enum HEICMetadataWriter {
     static func isDateOnlyXMP(_ bytes: Data) -> Bool {
         // Accept one complete, bounded serialization. Never evaluate XML
         // entities or infer safety from a missing substring in an opaque item.
-        guard bytes.count <= 64 * 1024, let text = String(data: bytes, encoding: .utf8) else { return false }
+        guard bytes.count <= 64 * 1024, !bytes.contains(0),
+              let text = String(data: bytes, encoding: .utf8) else { return false }
         let packet = #"\A\s*(?:<\?xpacket begin="[^"<]{0,3}" id="[a-zA-Z0-9]{1,40}"\?>\s*)?"#
-        let meta = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"(?: x:xmptk="XMP Core [0-9.]{1,20}")?>\s*"#
-        let rdf = #"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\s*"#
-        let date = #"<rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:DateCreated="[0-9T:Z.+-]{10,40}"\s*/>"#
+        let meta = #"<x:xmpmeta\s+xmlns:x="adobe:ns:meta/"(?:\s+x:xmptk="XMP Core [0-9.]{1,20}")?\s*>\s*"#
+        let rdf = #"<rdf:RDF\s+xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"\s*>\s*"#
+        let description = #"<rdf:Description\s+rdf:about=""\s+xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/""#
+        // Prior ImageIO releases write an attribute. Newer ones emit a
+        // single child. Neither spelling can carry a second field.
+        let attribute = #"\s+photoshop:DateCreated="[0-9T:Z.+-]{10,40}"\s*/>"#
+        let child = #"\s*>\s*<photoshop:DateCreated>[0-9T:Z.+-]{10,40}</photoshop:DateCreated>\s*</rdf:Description>"#
         let end = #"\s*</rdf:RDF>\s*</x:xmpmeta>\s*(?:<\?xpacket end="[wr]"\?>)?\s*\z"#
+        let date = description + "(?:" + attribute + "|" + child + ")"
         return text.range(of: packet + meta + rdf + date + end, options: .regularExpression) != nil
     }
     static func exif(_ url: URL) throws -> Data {
