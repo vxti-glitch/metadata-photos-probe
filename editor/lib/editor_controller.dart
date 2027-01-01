@@ -45,6 +45,8 @@ enum EditorOperation {
   openingWebsite,
   openingEmail,
   preferences,
+  presets,
+  updatingQueue,
   storage,
   cleaning,
   restoring,
@@ -141,7 +143,9 @@ class EditorController extends ChangeNotifier {
   bool _stateWriteBlocked = false;
   final _reviewedNames = <String, String>{};
   bool _batchRunning = false;
-  bool _multipleJobs = false;
+  // Retry and resume can each affect a different subset of the original batch.
+  int _attemptTotal = 0, _attempted = 0;
+  bool get _multipleJobs => _attemptTotal > 1;
   String? _pauseMessage;
   bool _pauseRequested = false;
   bool get canPause =>
@@ -324,8 +328,10 @@ class EditorController extends ChangeNotifier {
   ImportSource? _acquiringFrom;
   PendingImport? pendingImport;
   double? get progressFraction {
+    if (cancellationRequested) return null;
+    if (_batchRunning && _multipleJobs) return _attempted / _attemptTotal;
     final event = _importProgress;
-    if (cancellationRequested || event == null || event.percent == null) {
+    if (event == null || event.percent == null) {
       return null;
     }
     return event.percent! / 100;
@@ -374,6 +380,8 @@ class EditorController extends ChangeNotifier {
       return 'Cancel requested · waiting for the current operation to finish';
     }
     return switch (operation) {
+      EditorOperation.presets => 'Saving presets…',
+      EditorOperation.updatingQueue => 'Updating batch…',
       EditorOperation.preferences => 'Saving preferences…',
       EditorOperation.storage => 'Checking storage…',
       EditorOperation.cleaning => 'Clearing temporary files…',
@@ -392,6 +400,12 @@ class EditorController extends ChangeNotifier {
         _checkingIndex == 0
             ? 'Checking your selection…'
             : 'Checking copy $_checkingIndex of $_checkingTotal…',
+      EditorOperation.processing when _pauseRequested =>
+        'Pausing after this file…',
+      EditorOperation.processing when _multipleJobs =>
+        _attempted == _attemptTotal
+            ? 'Finishing batch…'
+            : 'Processing file ${_attempted + 1} of $_attemptTotal…',
       EditorOperation.processing =>
         'Writing metadata and checking media integrity…',
       EditorOperation.exporting => 'Choose where to save the processed copy…',
@@ -1065,7 +1079,7 @@ class EditorController extends ChangeNotifier {
     MetadataPatch patch, {
     ProfileRecipe? recipe,
     String folder = '',
-  }) => _run(EditorOperation.deleting, (_) async {
+  }) => _run(EditorOperation.presets, (_) async {
     final item = SavedPreset.decode(
       SavedPreset(
         newPlanId(),
@@ -1079,7 +1093,7 @@ class EditorController extends ChangeNotifier {
   });
 
   Future<void> deletePreset(SavedPreset preset) =>
-      _run(EditorOperation.deleting, (_) async {
+      _run(EditorOperation.presets, (_) async {
         await _commitPresets(
           presets.where((p) => p.id != preset.id).toList(),
           'Preset deleted.',
@@ -1379,7 +1393,7 @@ class EditorController extends ChangeNotifier {
         .where((q) => q.sessionId == id && !q.finished)
         .firstOrNull;
     if (row == null) return;
-    await _run(EditorOperation.deleting, (_) async {
+    await _run(EditorOperation.updatingQueue, (_) async {
       final before = row.stage, message = row.message;
       row.stage = WorkStage.skipped;
       row.message = 'Skipped. Original unchanged.';
@@ -1393,25 +1407,26 @@ class EditorController extends ChangeNotifier {
     });
   }
 
-  Future<void> skipRemaining() => _run(EditorOperation.deleting, (_) async {
-    final prior = {
-      for (final item in queue.where((q) => !q.finished))
-        item: (item.stage, item.message),
-    };
-    for (final item in prior.keys) {
-      item.stage = WorkStage.skipped;
-      item.message = 'Skipped. Original unchanged.';
-    }
-    try {
-      await _persist();
-    } catch (_) {
-      for (final item in prior.keys) {
-        item.stage = prior[item]!.$1;
-        item.message = prior[item]!.$2;
-      }
-      rethrow;
-    }
-  });
+  Future<void> skipRemaining() =>
+      _run(EditorOperation.updatingQueue, (_) async {
+        final prior = {
+          for (final item in queue.where((q) => !q.finished))
+            item: (item.stage, item.message),
+        };
+        for (final item in prior.keys) {
+          item.stage = WorkStage.skipped;
+          item.message = 'Skipped. Original unchanged.';
+        }
+        try {
+          await _persist();
+        } catch (_) {
+          for (final item in prior.keys) {
+            item.stage = prior[item]!.$1;
+            item.message = prior[item]!.$2;
+          }
+          rethrow;
+        }
+      });
 
   Future<void> retryFile(String id) =>
       _runSubset((q) => q.sessionId == id && (q.canRetry || q.canResume));
@@ -1492,6 +1507,8 @@ class EditorController extends ChangeNotifier {
         cancellationRequested ||
         operation == EditorOperation.loading ||
         operation == EditorOperation.preparingCopies ||
+        operation == EditorOperation.presets ||
+        operation == EditorOperation.updatingQueue ||
         operation == EditorOperation.deleting ||
         operation == EditorOperation.openingBrowser ||
         operation == EditorOperation.openingWebsite ||
@@ -1669,7 +1686,7 @@ class EditorController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> resetPresets() => _run(EditorOperation.deleting, (_) async {
+  Future<void> resetPresets() => _run(EditorOperation.presets, (_) async {
     final before = List<SavedPreset>.of(presets);
     final beforeBrand = selectedBrand;
     final beforeProfileId = selectedProfileId;

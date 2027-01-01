@@ -89,9 +89,18 @@ extension _EditorControls on _MetadataFormState {
           onPressed: busy || _reviewedNames.isEmpty
               ? null
               : _createReviewedCopy,
-          icon: const Icon(CupertinoIcons.check_mark, size: 20),
+          icon: Icon(
+            c.operation == EditorOperation.processing
+                ? CupertinoIcons.hourglass
+                : CupertinoIcons.check_mark,
+            size: 20,
+          ),
           label: Text(
-            widget.controller.hasWorkToResume
+            c.operation == EditorOperation.processing
+                ? c.pauseRequested
+                      ? 'Pausing…'
+                      : 'Working…'
+                : widget.controller.hasWorkToResume
                 ? 'Review unfinished files'
                 : widget.batch
                 ? 'Create ${_reviewedNames.length} copies'

@@ -94,7 +94,7 @@ if [[ "$QA_MODE" != Admission ]]; then
   phase verify-documents python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" documents || qa_failed=1
   ui_run photos PickerTests testPickPhotosBatch
   phase verify-photos python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" photos || qa_failed=1
-  ui_run renewal PickerTests testInterruptedActivationAndRevocation
+  if [[ "$QA_MODE" != Pickers ]]; then ui_run renewal PickerTests testInterruptedActivationAndRevocation; fi
 fi
 if [[ "$native_suite" == 1 ]]; then
   bundle="$QA_PRIVATE/native.xcresult"

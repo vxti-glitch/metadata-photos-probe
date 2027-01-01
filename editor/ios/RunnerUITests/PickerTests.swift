@@ -129,8 +129,14 @@ final class PickerTests: JourneyBase {
 
     private func chooseSample(_ alias: String) {
         let entry = item(alias)
+        // Wait for the remote document browser to replace the Flutter tree.
+        // The app header behind the sheet has the same label as its folder.
+        let browse = see("Browse", "file-browser", exact: true, timeout: 35)
         let section = item("Metadata Editor", exact: true)
-        for i in 0..<8 {
+        let local = item("On My iPhone")
+        var openedFolder = false
+        var openedLocation = false
+        for i in 0..<10 {
             if entry.waitForExistence(timeout: 2), entry.isHittable {
                 moment("picker-content")
                 entry.tap()
@@ -139,21 +145,19 @@ final class PickerTests: JourneyBase {
                 return
             }
             if i == 0 { moment("picker-open") }
-            if section.exists && section.isHittable {
+            if !openedFolder && section.exists && section.isHittable && section.frame.midY > 100 {
                 section.tap()
+                openedFolder = true
                 print("QA_TAP documents")
-            } else if item("On My iPhone").exists && item("On My iPhone").isHittable {
-                item("On My iPhone").tap()
+            } else if !openedLocation && !openedFolder && local.exists && local.isHittable {
+                local.tap()
+                openedLocation = true
                 print("QA_TAP on-device")
-            } else if item("Browse", exact: true).exists && item("Browse", exact: true).isHittable {
-                item("Browse", exact: true).tap()
+            } else if !openedLocation && !openedFolder && browse.exists && browse.isHittable {
+                browse.tap()
                 print("QA_TAP browse")
-            } else if app.navigationBars.buttons.firstMatch.exists &&
-                        app.navigationBars.buttons.firstMatch.label != "Cancel" {
-                app.navigationBars.buttons.firstMatch.tap()
-                print("QA_TAP up")
-            } else {
-                app.swipeDown()
+            } else if i == 5 {
+                moment("document-browser")
             }
         }
         moment("missing-documents")

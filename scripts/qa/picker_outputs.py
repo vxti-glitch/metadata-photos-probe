@@ -30,12 +30,44 @@ def inspect(data, lab, phase):
     for p in samples.values():
         m.local(docs, p.name, m.digest(p))
     origins = Counter((r["origin"], r["inspection"]["kind"]) for _, r in sessions)
-    expected = {("Files", "png"): 1}
-    if phase == "photos":
-        expected.update({("Photos original", "png"): 1, ("Photos original", "mp4"): 1})
-    require(origins == expected, "missing or extra picker results")
-    outputs = set()
+    # Isolate the two tests even if the prior Files picker did not finish.
+    # A successful Files proof still requires its project to survive relaunch.
+    verified_files = (
+        "documents" in json.loads((lab / "checks.json").read_bytes())
+        if (lab / "checks.json").exists()
+        else False
+    )
     automatic = set()
+    if phase == "photos":
+        prior = [(k, rec) for k, rec in sessions if rec["origin"] == "Files"]
+        require(
+            len(prior) == 1 if verified_files else len(prior) <= 1,
+            "prior project count",
+        )
+        for k, rec in prior:
+            require(
+                rec["id"] == k and rec["inspection"]["kind"] == "png",
+                "unexpected prior project",
+            )
+            result = rec.get("processing")
+            if verified_files:
+                require(result and not rec["history"], "lost prior result")
+                m.local(docs, result["outputDisplayName"], result["outputSHA256"])
+            if result and result.get("autoExportFolder"):
+                automatic.add(result["outputDisplayName"])
+                m.local(
+                    docs / "Processed Media",
+                    result["outputDisplayName"],
+                    result["outputSHA256"],
+                )
+        sessions = [(k, rec) for k, rec in sessions if rec["origin"] != "Files"]
+        origins = Counter((r["origin"], r["inspection"]["kind"]) for _, r in sessions)
+        expected = {("Photos original", "png"): 1, ("Photos original", "mp4"): 1}
+    else:
+        expected = {("Files", "png"): 1}
+    require(origins == expected, "missing or extra picker results")
+    known = len(automatic)
+    outputs = set(automatic)
     from_album = []
     checked = 0
     counts = Counter()
@@ -116,8 +148,8 @@ def inspect(data, lab, phase):
         imports=len(sessions),
         fromLibrary=len(from_album),
         fields=checked,
-        manualFiles=1,
-        automatic=len(automatic),
+        manualFiles=int(phase == "documents"),
+        automatic=len(automatic) - known,
         verifiedOriginals=len(sessions),
         status=dict(counts),
     )

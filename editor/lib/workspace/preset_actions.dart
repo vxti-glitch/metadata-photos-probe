@@ -47,7 +47,7 @@ extension PresetActions on EditorController {
   }
 
   Future<void> changePreset(SavedPreset item) =>
-      _run(EditorOperation.deleting, (_) async {
+      _run(EditorOperation.presets, (_) async {
         final next = List.of(presets);
         final i = next.indexWhere((p) => p.id == item.id);
         if (i < 0) throw const FormatException('Reopen your saved presets.');
@@ -58,7 +58,7 @@ extension PresetActions on EditorController {
       });
 
   Future<void> addPresets(List<SavedPreset> incoming) => _run(
-    EditorOperation.importing,
+    EditorOperation.presets,
     (_) async {
       if (incoming.isEmpty) return;
       final items = incoming.map((p) => PresetBundle.entry(p.toMap())).toList();
@@ -71,7 +71,7 @@ extension PresetActions on EditorController {
   );
 
   Future<void> movePreset(String id, int by) =>
-      _run(EditorOperation.deleting, (_) async {
+      _run(EditorOperation.presets, (_) async {
         final next = List.of(presets);
         final index = next.indexWhere((p) => p.id == id);
         final target = index + by;
@@ -82,7 +82,7 @@ extension PresetActions on EditorController {
       });
 
   Future<void> workflows(Set<String> hidden) =>
-      _run(EditorOperation.deleting, (_) async {
+      _run(EditorOperation.presets, (_) async {
         final previous = disabledWorkflows;
         try {
           disabledWorkflows = Set.of(hidden);
@@ -117,7 +117,7 @@ extension PresetActions on EditorController {
   }
 
   Future<void> resolvePreset(int index, SavedPreset? replacement) =>
-      _run(EditorOperation.deleting, (_) async {
+      _run(EditorOperation.presets, (_) async {
         final next = replacement == null
             ? presets
             : PresetBundle.append(presets, [

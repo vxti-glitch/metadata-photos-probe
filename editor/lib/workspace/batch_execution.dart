@@ -66,7 +66,8 @@ extension _BatchExecution on EditorController {
     await _run(EditorOperation.processing, (generation) async {
       _batchRunning = true;
       _pauseRequested = false;
-      _multipleJobs = ids.length > 1;
+      _attemptTotal = ids.length;
+      _attempted = 0;
       _pauseMessage = null;
       try {
         if (executor != null) {
@@ -132,6 +133,7 @@ extension _BatchExecution on EditorController {
               item.sourceDigest != null &&
                   item.sourceDigest != source.sourceDigest) {
             item.restore(null);
+            _attempted++;
             await _persist();
             _emit();
             continue;
@@ -240,6 +242,7 @@ extension _BatchExecution on EditorController {
               _pauseRequested = true;
             }
           }
+          _attempted++;
           queueCompleted++;
           await _persist();
           _emit();
@@ -268,7 +271,8 @@ extension _BatchExecution on EditorController {
               : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
         }
       } finally {
-        _multipleJobs = false;
+        _attemptTotal = 0;
+        _attempted = 0;
         _pauseMessage = null;
         _pauseRequested = false;
         _batchRunning = false;
