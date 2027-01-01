@@ -181,55 +181,103 @@ extension _PresetDraft on _MetadataFormState {
 
   Future<void> _setTextFields(Set<String> fields, bool zone) async {
     final input = TextEditingController(text: inputs[fields.first]?.text ?? '');
+    final fieldError = GlobalKey();
     String? failure;
     final value = await _ownedControllerDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          scrollable: true,
-          title: Text(zone ? 'Adjust time zone' : 'Copyright information'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (zone)
-                const Footnote(
-                  'Set the offset on supported photo dates. The local clock time stays the same. Video dates stay in UTC.',
+        builder: (ctx, update) {
+          final available =
+              MediaQuery.sizeOf(ctx).height -
+              MediaQuery.viewInsetsOf(ctx).bottom;
+          final compact =
+              available <
+              MediaQuery.textScalerOf(ctx).scale(305).clamp(360, 560);
+          return AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 16,
+            ),
+            scrollable: true,
+            title: compact
+                ? null
+                : Text(zone ? 'Adjust time zone' : 'Copyright information'),
+            contentPadding: compact
+                ? const EdgeInsets.fromLTRB(18, 18, 18, 6)
+                : null,
+            actionsPadding: compact
+                ? const EdgeInsets.fromLTRB(12, 0, 12, 10)
+                : null,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (zone && !compact)
+                  const Footnote(
+                    'Set the offset on supported photo dates. The local clock time stays the same. Video dates stay in UTC.',
+                  ),
+                if (zone && !compact) const SizedBox(height: 14),
+                TextField(
+                  key: const Key('workflowInput'),
+                  controller: input,
+                  autofocus: true,
+                  onChanged: (_) {
+                    if (failure != null) update(() => failure = null);
+                  },
+                  decoration: InputDecoration(
+                    labelText: zone ? 'UTC offset' : 'Copyright',
+                    hintText: zone ? '+05:30' : null,
+                    error: failure == null
+                        ? null
+                        : Semantics(
+                            key: fieldError,
+                            liveRegion: true,
+                            child: Text(failure!),
+                          ),
+                  ),
                 ),
-              TextField(
-                key: const Key('workflowInput'),
-                controller: input,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: zone ? 'UTC offset (±HH:MM)' : 'Copyright',
-                  errorText: failure,
-                  errorMaxLines: 4,
-                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                key: const Key('applyWorkflowInput'),
+                onPressed: () {
+                  final literal = input.text.trim();
+                  final problem =
+                      MetadataPatch(
+                        values: {for (final field in fields) field: literal},
+                      ).validate(
+                        image: _sources.any((s) => s.inspection.kind.isImage),
+                      );
+                  if (literal.isEmpty) {
+                    update(
+                      () => failure = zone
+                          ? 'Enter an offset such as +05:30.'
+                          : 'Enter copyright information.',
+                    );
+                  } else if (problem != null) {
+                    update(() => failure = problem);
+                  } else {
+                    Navigator.pop(ctx, literal);
+                    return;
+                  }
+                  FocusScope.of(ctx).unfocus();
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    final error = fieldError.currentContext;
+                    if (error != null && error.mounted) {
+                      Scrollable.ensureVisible(error, alignment: .85);
+                    }
+                  });
+                },
+                child: const Text('Apply'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              key: const Key('applyWorkflowInput'),
-              onPressed: () {
-                final literal = input.text.trim();
-                final problem = MetadataPatch(
-                  values: {for (final field in fields) field: literal},
-                ).validate();
-                if (problem == null && literal.isNotEmpty) {
-                  Navigator.pop(ctx, literal);
-                } else {
-                  update(() => failure = problem ?? 'Enter a value.');
-                }
-              },
-              child: const Text('Apply'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
     input.dispose();

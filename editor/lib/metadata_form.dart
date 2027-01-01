@@ -164,7 +164,22 @@ class _MetadataFormState extends State<MetadataForm>
   ProfileCamera? camera;
   String? brand;
   late RandomizationSettings settings;
-  String? formError;
+  final _issueAnchor = GlobalKey();
+  String? _formError;
+  String? get formError => _formError;
+
+  set formError(String? value) {
+    _formError = value;
+    if (value == null || !widget.fillAvailableSpace) return;
+    // Actions may return to a long, scrolled form from another route.
+    // Reveal the issue even if a second attempt produced the same message.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _formError != value) return;
+      final target = _issueAnchor.currentContext;
+      if (target != null) Scrollable.ensureVisible(target, alignment: .22);
+    });
+  }
+
   MetadataPatch? profileBaseline;
   MetadataPatch? _generatedDateFamily;
   final explicitOverrides = <String>{};

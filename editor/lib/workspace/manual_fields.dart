@@ -2,7 +2,12 @@
 part of '../metadata_form.dart';
 
 extension _ManualFields on _MetadataFormState {
-  void _intent(String key, {String? mode}) => _updateDraft(() {
+  void _intent(String key, {String? mode}) =>
+      _updateDraft(() => _recordFieldIntent(key, mode: mode));
+
+  // The inspector and the input controls both make explicit edits. Process
+  // a multi-field copy in one update so Undo restores the complete draft.
+  void _recordFieldIntent(String key, {String? mode}) {
     _calendarFields.remove(key);
     if (_MetadataFormState._dateFieldKeys.contains(key)) {
       _quickDateSelected = false;
@@ -22,7 +27,7 @@ extension _ManualFields on _MetadataFormState {
       }
     }
     formError = null;
-  });
+  }
 
   Widget _metadataGroup(String group) {
     final allowed = supported;

@@ -365,14 +365,14 @@ class _InspectorScreenState extends State<InspectorScreen> {
               Text(
                 conflict
                     ? 'Different values found'
-                    : e.editable
+                    : selectable
                     ? 'Editable'
                     : 'Read only',
                 style: TextStyle(
                   fontSize: 12,
                   color: conflict
                       ? color.warning
-                      : e.editable
+                      : selectable
                       ? color.accent
                       : color.muted,
                 ),

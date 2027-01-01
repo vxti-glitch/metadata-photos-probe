@@ -227,7 +227,11 @@ extension _EditStage on _MetadataFormState {
         if (formError != null)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: Text(formError!, style: TextStyle(color: colors.error)),
+            child: Semantics(
+              key: _issueAnchor,
+              liveRegion: true,
+              child: Text(formError!, style: TextStyle(color: colors.error)),
+            ),
           ),
       ],
     );
@@ -268,10 +272,8 @@ extension _EditStage on _MetadataFormState {
     _updateDraft(() {
       for (final e in fields.entries) {
         inputs[e.key]?.text = e.value.toString();
-        modes[e.key] = 'set';
-        explicitOverrides.add(e.key);
+        _recordFieldIntent(e.key, mode: 'set');
       }
-      formError = null;
     });
   }
 

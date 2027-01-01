@@ -76,10 +76,7 @@ void main() {
           if (zone != null)
             for (final field in sharedDateOffsets.values) field: zone,
         },
-        structure: {
-          ...s.inspection.structure,
-          if (tracks != null) 'trackTypes': tracks,
-        },
+        structure: {...s.inspection.structure, 'trackTypes': ?tracks},
         notes: notes,
       ),
     );

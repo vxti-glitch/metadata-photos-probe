@@ -260,6 +260,7 @@ extension _ReviewStage on _MetadataFormState {
         ],
         if (formError != null)
           Semantics(
+            key: _issueAnchor,
             liveRegion: true,
             child: Text(formError!, style: TextStyle(color: c.error)),
           ),
