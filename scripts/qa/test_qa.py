@@ -111,6 +111,38 @@ class LineReports(unittest.TestCase):
             with self.assertRaises(ValueError):
                 line_coverage.excluded("#if OTHER\n#endif")
 
+    def test_counter_file_admission_includes_only_production_swift(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            runner = root / "Runner"
+            runner.mkdir()
+            code = runner / "A.swift"
+            code.touch()
+
+            def file(p):
+                return {
+                    "filename": p.as_posix(),
+                    "summary": {"lines": {"covered": 1, "count": 2}},
+                }
+
+            data = [
+                file(code),
+                file(runner / "GeneratedPluginRegistrant.m"),
+                file(runner / "<compiler-generated>"),
+                file(root / "RunnerTests/SimulatorProvider.swift"),
+                file(root / "RunnerTests/A.swift"),
+            ]
+            self.assertEqual(
+                line_coverage.linked_swift(data, runner), {code.as_posix(): (1, 2)}
+            )
+            for bad in [
+                data[1:],
+                data + [file(code)],
+                data + [file(runner / "Missing.swift")],
+            ]:
+                with self.assertRaises(ValueError):
+                    line_coverage.linked_swift(bad, runner)
+
     def test_direct_simulator_counters_split_modules_and_reject_missing_phase(self):
         with TemporaryDirectory() as folder:
             base = Path(folder)

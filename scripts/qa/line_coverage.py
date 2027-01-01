@@ -326,6 +326,28 @@ def simulator(folder):
     return combined(rows, missing)
 
 
+def linked_swift(entries, root):
+    """A Runner image also maps Objective-C plugin registration and compiler records."""
+    source_dir = root.resolve()
+    required = {path.name for path in root.glob("*.swift")}
+    seen, files = set(), {}
+    for row in entries:
+        path = Path(row["filename"])
+        if path.suffix != ".swift" or path.parent.resolve() != source_dir:
+            continue
+        if path.name not in required or path.name in seen:
+            print("QA_MISS linked-unexpected-" + root.name)
+            raise ValueError("Unexpected Swift source")
+        seen.add(path.name)
+        totals = row["summary"]["lines"]
+        files[row["filename"]] = (totals["covered"], totals["count"])
+    if not required or seen != required:
+        for base in sorted(required - seen):
+            print("QA_MISS linked-missing-" + Path(base).stem)
+        raise ValueError("Missing linked Swift source")
+    return files
+
+
 def driven_coverage(folder, binary, stages):
     """Read only this run's continuous Simulator profiles, never the prior upgrade build."""
     modules = {"Runner": IOS, "ProbeCore": MAC}
@@ -340,14 +362,7 @@ def driven_coverage(folder, binary, stages):
         summary = json.loads(tool("llvm-cov", "export", "-summary-only", *args))
         trace = tool("llvm-cov", "export", "-format=lcov", *args)
         for name, root in modules.items():
-            files = {
-                f["filename"]: (
-                    f["summary"]["lines"]["covered"],
-                    f["summary"]["lines"]["count"],
-                )
-                for f in summary["data"][0]["files"]
-                if Path(f["filename"]).parent.resolve() == root.resolve()
-            }
+            files = linked_swift(summary["data"][0]["files"], root)
             result = probe_rows(trace, files, root, clean=name == "Runner")
             if result["covered"] <= 0:
                 raise ValueError("No covered lines in driven " + name)
