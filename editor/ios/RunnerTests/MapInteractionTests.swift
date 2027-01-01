@@ -55,28 +55,61 @@ final class MapInteractionTests: XCTestCase {
         XCTAssertNil(picker.presentedViewController)
     }
 
+    private func record(_ view: UIView, _ name: String) throws {
+        // Offscreen UIKit control test. Replace only the tile layer with
+        // a neutral fill. No map tiles, positions, real search or account data.
+        let map = try XCTUnwrap(view.subviews.compactMap { $0 as? MKMapView }.first)
+        guard map.annotations.isEmpty else { return XCTFail("Unexpected map content") }
+        map.isHidden = true
+        view.backgroundColor = UIColor.systemTeal
+        defer { map.isHidden = false }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+        let png = renderer.pngData { context in view.layer.render(in: context.cgContext) }
+        let snap = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        snap.name = "qa-map-" + name
+        snap.lifetime = .keepAlways
+        add(snap)
+    }
+
     func testLargestTextLeavesRoomForAnInteractiveMap() throws {
-        for size in [CGSize(width: 320, height: 460), CGSize(width: 667, height: 288), CGSize(width: 393, height: 524)] {
+        let layouts: [(String, CGFloat, CGFloat)] = [("compact", 320, 460), ("wide", 667, 288), ("regular", 393, 524)]
+        for (name, width, height) in layouts {
+            let size = CGSize(width: width, height: height)
             let picker = LocationPickerViewController(initialLat: nil, initialLng: nil) { _ in XCTFail("No point applied") }
             let label = try status(picker)
             let panel = try XCTUnwrap(label.superview)
             let locate = try XCTUnwrap(picker.view.subviews.compactMap { $0 as? UIButton }.first)
             let search = try XCTUnwrap(picker.view.subviews.compactMap { $0 as? UISearchBar }.first)
-            let category = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+            let hint = label.text ?? ""
             picker.view.frame = CGRect(origin: .zero, size: size)
-            picker.view.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
-            label.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: category)
-            for text in [label.text ?? "", "Location access is off. Drop a pin or use coordinates. You can also change access in Settings."] {
-                label.text = text
-                picker.view.setNeedsLayout()
-                picker.view.layoutIfNeeded()
-                XCTAssertGreaterThanOrEqual(panel.frame.minY - max(locate.frame.maxY, search.frame.maxY), 56, "No usable map strip at \(size)")
-                XCTAssertTrue(picker.view.bounds.contains(panel.frame))
-                let required = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
-                if required.height > label.bounds.height + 1 {
-                    let scroller = (panel as? UIScrollView) ?? panel.superview as? UIScrollView
-                    XCTAssertTrue(scroller?.isScrollEnabled == true)
-                    XCTAssertGreaterThanOrEqual((scroller?.contentSize.height ?? 0) + 1, required.height)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                picker.view.overrideUserInterfaceStyle = style
+                for scale in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
+                    let category = UITraitCollection(preferredContentSizeCategory: scale)
+                    picker.view.traitOverrides.preferredContentSizeCategory = scale
+                    label.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: category)
+                    let condition = [name, style == .dark ? "dark" : "light", scale == .large ? "regular" : "largest"].joined(separator: "-")
+                    for text in [hint, "Location access is off. Drop a pin or use coordinates. You can also change access in Settings."] {
+                        label.text = text
+                        picker.view.setNeedsLayout()
+                        picker.view.layoutIfNeeded()
+                        if text != hint { try record(picker.view, condition) }
+                        XCTAssertGreaterThanOrEqual(panel.frame.minY - max(locate.frame.maxY, search.frame.maxY), 56, condition)
+                        XCTAssertTrue(picker.view.bounds.contains(panel.frame))
+                        XCTAssertGreaterThanOrEqual(panel.frame.height, 44)
+                        let required = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
+                        XCTAssertGreaterThanOrEqual(label.bounds.height + 1, required.height)
+                        if required.height > panel.bounds.height - 19 {
+                            let scroller = (panel as? UIScrollView) ?? panel.superview as? UIScrollView
+                            XCTAssertTrue(scroller?.isScrollEnabled == true)
+                            XCTAssertGreaterThanOrEqual((scroller?.contentSize.height ?? 0) + 1, required.height + 20)
+                            scroller?.scrollRectToVisible(CGRect(x: 1, y: required.height + 16, width: 1, height: 2), animated: false)
+                            XCTAssertGreaterThan(scroller?.contentOffset.y ?? 0, 0)
+                            scroller?.setContentOffset(.zero, animated: false)
+                        }
+                    }
                 }
             }
         }

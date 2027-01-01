@@ -333,7 +333,7 @@ def required(job):
             ).split()
         )
         if mode == "Workspace":
-            return stages | {"workspace"}, {"workspace": 46}
+            return stages | {"workspace", "map-panels"}, {"workspace": 46}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -369,7 +369,7 @@ def required(job):
             )
         if mode == "Simulator":
             stages.update(
-                "code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
+                "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
             counts["native-tests"] = 130
     if lane == "native" or mode == "Simulator":
@@ -480,6 +480,17 @@ def verify(directory, job, summary, sha=None):
 
     tests = read("tests")
     test_counts(tests, counts)
+    if mode in ("Workspace", "Simulator"):
+        from map_stills import EXPECTED
+
+        expect(
+            ["CHECK", "native-map-layouts"] in tests["map-panels"]["markers"]
+            and all(
+                (directory / "screens" / (k[3:] + ".png")).stat().st_size
+                for k in EXPECTED
+            ),
+            "missing map control views",
+        )
     if lane == "native":
         for key, n in [("packaging", 47), ("policy", 11)]:
             cases = tests[key].get("pythonCases", [])
