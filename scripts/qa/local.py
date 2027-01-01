@@ -223,23 +223,60 @@ def flutter_cases(path):
     return cases, ok and bool(cases) and set(started) == ended
 
 
+def dart_trace(file):
+    """Accept complete line records from the pinned Flutter coverage collector."""
+    name = None
+    for line in file.read_text(encoding="utf8").splitlines():
+        if line.startswith("SF:") and name is None:
+            name = line[3:].replace(chr(92), "/").split("/editor/")[-1]
+            if (
+                not name.startswith("lib/")
+                or ".." in Path(name).parts
+                or not name.endswith(".dart")
+            ):
+                raise ValueError("Unknown Dart source")
+            points, counts = {}, {}
+        elif name is not None and re.fullmatch(r"DA:[1-9]\d*,\d+", line):
+            number, hits = map(int, line[3:].split(","))
+            if number in points:
+                raise ValueError("Repeated Dart source line")
+            points[number] = hits
+        elif (
+            name is not None
+            and re.fullmatch(r"L[FH]:\d+", line)
+            and line[:2] not in counts
+        ):
+            counts[line[:2]] = int(line[3:])
+        elif name is not None and line == "end_of_record":
+            if counts != {"LF": len(points), "LH": sum(n > 0 for n in points.values())}:
+                raise ValueError("Dart trace disagrees with its line counts")
+            yield name, points
+            name = None
+        elif line.strip():
+            raise ValueError("Unexpected Dart trace line")
+    if name is not None:
+        raise ValueError("Truncated Dart trace")
+
+
 def coverage(paths):
     seen = {}
     for file in paths:
-        for line in file.read_text(encoding="utf8").splitlines():
-            if line.startswith("SF:"):
-                name = line[3:].replace(chr(92), "/").split("/editor/")[-1]
-                if not name.startswith("lib/") or ".." in Path(name).parts:
-                    raise ValueError("Unknown source")
-                hit = seen.setdefault(name, {})
-            if line.startswith("DA:"):
-                i, n = map(int, line[3:].split(",")[:2])
+        records = 0
+        for name, points in dart_trace(file):
+            records += len(points)
+            hit = seen.setdefault(name, {})
+            for i, n in points.items():
                 hit[i] = max(hit.get(i, 0), n)
+        if not records:
+            raise ValueError("Empty Dart trace")
     if not seen:
         raise ValueError("Empty coverage")
     per = {}
     for name, points in sorted(seen.items()):
-        header = (EDITOR / name).read_text(encoding="utf8").splitlines()[:5]
+        lines = (EDITOR / name).read_text(encoding="utf8").splitlines()
+        if points and max(points) > len(lines):
+            raise ValueError("Coverage outside Dart source")
+        header = lines[:5]
         generated = (
             ".g.dart" in name
             or "generated/" in name

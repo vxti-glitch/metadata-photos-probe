@@ -102,18 +102,41 @@ def summarize(lines):
 def merge(reports):
     aggregate = {}
     for row in reports:
+        totals = {"lines": 0, "covered": 0, "files": len(row["perFile"])}
         for name, data in row["perFile"].items():
-            misses = set(data["missing"])
-            executable = {n for a, b in data["ranges"] for n in range(a, b + 1)}
+            ordered = data["missing"]
+            misses = set(ordered)
+            executable = set()
+            previous = 0
+            for a, b in data["ranges"]:
+                if (
+                    type(a) is not int
+                    or type(b) is not int
+                    or a < 1
+                    or (previous and a <= previous + 1)
+                    or b < a
+                    or b > 1_000_000
+                ):
+                    raise ValueError("Invalid or noncanonical Swift line range")
+                executable.update(range(a, b + 1))
+                previous = b
             if (
-                not misses <= executable
+                any(type(n) is not int for n in ordered)
+                or ordered != sorted(misses)
+                or not misses <= executable
+                or type(data["lines"]) is not int
+                or type(data["covered"]) is not int
                 or len(executable) != data["lines"]
                 or len(executable - misses) != data["covered"]
             ):
                 raise ValueError("Invalid coverage denominator")
+            totals["lines"] += len(executable)
+            totals["covered"] += len(executable - misses)
             target = aggregate.setdefault(name, {})
             for line in executable:
                 target[line] = target.get(line, False) or line not in misses
+        if any(type(row[k]) is not int or row[k] != v for k, v in totals.items()):
+            raise ValueError("Inconsistent coverage totals")
     return summarize(aggregate)
 
 

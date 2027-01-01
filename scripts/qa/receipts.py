@@ -5,8 +5,9 @@ import json
 import re
 from collections import Counter
 
+import line_coverage
 from capture_clock import verify_clock
-from local import flutter_cases, load, local_plan
+from local import coverage, flutter_cases, load, local_plan
 from plan import matrix
 from remote import allowed, recheck
 
@@ -171,6 +172,13 @@ def verify_windows(w, local, campaign):
         )
     if "coverage" in stages:
         cov = local["coverage"]
+        expect(
+            cov
+            == coverage(
+                w / (key + ".lcov") for key in sorted(flutter_stages & expected)
+            ),
+            "Dart coverage differs from trace",
+        )
         for k in ("lines", "covered"):
             expect(
                 cov[k]
@@ -353,6 +361,50 @@ def test_counts(data, minimum):
         expect(len(data.get(name, {}).get("tests", [])) >= n, "missing cases " + name)
 
 
+def verify_lines(row, folder, stages=None):
+    """Recompute the distinct-line totals, file membership and simulator exclusions."""
+    summary = line_coverage.merge([row])
+    expect(summary["covered"] > 0, "empty Swift coverage")
+    names = {p.name for p in folder.glob("*.swift")}
+    expect(set(summary["perFile"]) == names, "Swift coverage file list")
+    omitted = row["omittedSimulatorOnly"]
+    expect(set(omitted) <= names, "unknown Swift source")
+    for name, data in summary["perFile"].items():
+        code = (folder / name).read_text(encoding="utf-8")
+        skip = line_coverage.excluded(code) if stages is not None else set()
+        limit = len(code.splitlines())
+        ignore = omitted.get(name, [])
+        expect(
+            ignore == sorted(set(ignore)) and set(ignore) <= skip,
+            "incorrect Swift exclusion",
+        )
+        for a, b in data["ranges"]:
+            expect(
+                b <= limit and skip.isdisjoint(range(a, b + 1)),
+                "Swift production lines",
+            )
+    if stages is None:
+        expect(set(row["functionLineTotals"]) == names, "missing SwiftPM aggregate")
+        return
+    sources = row["sources"]
+    expect(
+        not row["absentStages"] and set(sources) == stages, "incomplete Runner coverage"
+    )
+    for hit, total in sources.values():
+        expect(
+            type(hit) is int
+            and type(total) is int
+            and 0 < hit <= summary["covered"]
+            and hit <= total <= summary["lines"],
+            "Runner profile counts",
+        )
+    expect(
+        sum(pair[0] for pair in sources.values()) >= summary["covered"]
+        and sum(pair[1] for pair in sources.values()) >= summary["lines"],
+        "Runner coverage union",
+    )
+
+
 def verify(directory, job, summary):
     lane, mode = job["lane"], job["mode"]
     stages, counts = required(job)
@@ -424,9 +476,7 @@ def verify(directory, job, summary):
         )
     if lane == "native" or mode == "Simulator":
         cov = read("coverage")["swift"]
-        expect(
-            cov["lines"] >= cov["covered"] > 0 and cov["files"] >= 18, "Swift coverage"
-        )
+        verify_lines(cov, line_coverage.MAC)
         if mode not in ("Quick", "Native"):
             media = read("media")
             expect(
@@ -437,6 +487,25 @@ def verify(directory, job, summary):
             )
     if mode not in UI:
         return
+    if mode in {
+        "Simulator",
+        "Documents",
+        "Visual",
+        "Keychain",
+        "Places",
+        "Presentation",
+    }:
+        extras = {
+            "Simulator": {"native"},
+            "Places": {"receipt", "pin"},
+            "Keychain": {"license"},
+            "Presentation": {"added"},
+        }
+        verify_lines(
+            read("coverage")["ios"]["Runner"],
+            line_coverage.IOS,
+            set(UI[mode].split()) | extras.get(mode, set()),
+        )
     metrics = read("metrics")
     expect(
         metrics["codeSign"]["identity"]
@@ -541,7 +610,6 @@ def verify(directory, job, summary):
             "Files handoff",
         )
     if mode == "Simulator":
-        expect(read("coverage")["ios"]["Runner"]["covered"] > 0, "app coverage")
         expect(
             ["JOURNEY", "selection-restored"] in tests["photos"]["markers"],
             "missing file restoration",

@@ -111,6 +111,56 @@ class LineReports(unittest.TestCase):
             with self.assertRaises(ValueError):
                 line_coverage.excluded("#if OTHER\n#endif")
 
+    def test_reject_contradictory_swift_receipt(self):
+        baseline = line_coverage.summarize({"File.swift": {1: True, 3: False, 4: True}})
+        variants = [dict(lines=5), dict(files=4), dict(covered=1), dict(covered=True)]
+        for diff in variants:
+            with self.subTest(diff=diff), self.assertRaises(ValueError):
+                line_coverage.merge([baseline | diff])
+        entry = baseline["perFile"]["File.swift"]
+        for diff in (
+            dict(missing=[3, 3]),
+            dict(ranges=[[1, 1], [1, 1], [3, 4]]),
+            dict(ranges=[[3, 4], [1, 1]]),
+            dict(ranges=[[0, 0], [3, 4]]),
+            dict(ranges=[[1, 1], [3, 4], [42, 40]]),
+        ):
+            with self.subTest(diff=diff), self.assertRaises(ValueError):
+                line_coverage.merge(
+                    [baseline | {"perFile": {"File.swift": entry | diff}}]
+                )
+
+    def test_require_runner_archive_for_each_targeted_stage(self):
+        sources = {"a.swift": {1: True, 2: False}}
+        item = dict(
+            **line_coverage.summarize(sources),
+            sources={"layout": [1, 2]},
+            absentStages=[],
+            omittedSimulatorOnly={},
+        )
+        with TemporaryDirectory() as d:
+            path = Path(d) / "a.swift"
+            path.write_text("let ok = true\nlet waiting = false\n")
+            receipts.verify_lines(item, Path(d), {"layout"})
+            for delta in (
+                dict(sources={"missing": [1, 2]}),
+                dict(absentStages=["layout"]),
+                dict(sources={"layout": [0, 2]}),
+                dict(sources={"layout": [2, 2]}),
+                dict(omittedSimulatorOnly={"a.swift": [1]}),
+            ):
+                self.assertRaises(
+                    ValueError, receipts.verify_lines, item | delta, Path(d), {"layout"}
+                )
+            path.write_text("let ok = true\n")
+            self.assertRaises(
+                ValueError, receipts.verify_lines, item, Path(d), {"layout"}
+            )
+            path.write_text("#if EDITOR_REMOTE_QA\nlet waiting = false\n#endif\n")
+            self.assertRaises(
+                ValueError, receipts.verify_lines, item, Path(d), {"layout"}
+            )
+
     def test_known_runner_build_flags_only(self):
         omitted = {
             p.name
@@ -725,6 +775,26 @@ class Events(Scratch):
             items[-2] = self.sample()[-2] | change
             self.assertEqual(self.parse(items)[0][-1][1], outcome)
 
+    def test_truncated_or_inconsistent_dart_traces_stop_the_report(self):
+        folder = self.d / "lib"
+        folder.mkdir()
+        (folder / "a.dart").write_text("int foo() => 1;\n")
+        f = self.d / "run.lcov"
+        original = "SF:lib/a.dart\nDA:1,1\nLF:1\nLH:1\nend_of_record\n"
+        with patch.object(local, "EDITOR", self.d):
+            for delta in (
+                original.split("end_of_record")[0],
+                original.replace("DA:1,1", "DA:1,1\nDA:1,0"),
+                original.replace("DA:1,1", "DA:2,1"),
+                original.replace("DA:1,1", "DA:1,-1"),
+                original.replace("LH:1", "LH:0"),
+                original.replace("LF:1", "LF:2"),
+                original + "DA:1,1\n",
+            ):
+                with self.subTest(trace=delta), self.assertRaises(ValueError):
+                    f.write_text(delta)
+                    local.coverage([f])
+
     def test_lcov_union(self):
         folder = self.d / "lib"
         folder.mkdir()
@@ -732,11 +802,11 @@ class Events(Scratch):
         for k in (0, 1):
             f = self.d / str(k)
             f.write_text(
-                f"SF:lib/foo.dart\nDA:1,{k}\nDA:2,{1-k}\nDA:3,0\nSF:lib/gen.g.dart\nDA:1,0\n"
+                f"SF:lib/foo.dart\nDA:1,{k}\nDA:2,{1-k}\nDA:3,0\nLF:3\nLH:1\nend_of_record\nSF:lib/gen.g.dart\nDA:1,0\nLF:1\nLH:0\nend_of_record\n"
             )
             files.append(f)
         for name in ("gen.g.dart", "foo.dart", "missing.dart"):
-            (folder / name).write_text("// code")
+            (folder / name).write_text("// code\n// second\n// third\n")
         with patch.object(local, "EDITOR", self.d):
             data = local.coverage(files)
             self.assertEqual(
@@ -924,6 +994,15 @@ class Events(Scratch):
             codec_name="h264",
         )
         local.save(self.d / "visual.json", {"layout": recording})
+        files = {p.name: {} for p in line_coverage.IOS.glob("*.swift")}
+        files["SceneDelegate.swift"] = {1: True}
+        row = dict(
+            **line_coverage.summarize(files),
+            sources={"layout": [1, 1]},
+            omittedSimulatorOnly={},
+            absentStages=[],
+        )
+        local.save(self.d / "coverage.json", {"ios": {"Runner": row}})
         receipts.verify(self.d, job, stage)
         metrics = local.load(self.d / "metrics.json")
         local.save(self.d / "metrics.json", metrics | dict(rangesStored=False))
