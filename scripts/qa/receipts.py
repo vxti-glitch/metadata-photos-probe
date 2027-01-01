@@ -332,7 +332,7 @@ def required(job):
             counts["added"] = 1
         if mode == "Places":
             stages.update(
-                "seed comparator verify-inspector verify-movie verify-pins".split()
+                "seed comparator grant-location verify-inspector verify-movie verify-pins".split()
             )
             counts.update(pin=1, receipt=1)
         if mode == "PickerControl":
@@ -661,6 +661,8 @@ def verify(directory, job, summary, sha=None):
             and d["checkedCopies"] == 3
             and d["retainedVersions"] == 1
             and ["CHECK", "retained-project-no-pin"] in tests["pin"]["markers"]
+            and ["CHECK", "long-press-and-tap"] in tests["pin"]["markers"]
+            and ["CHECK", "proxy-position"] in tests["pin"]["markers"]
             and d["pins"] == 1
             and d["confirmedHandoffs"] == 2
             and d["fields"] >= movie["fields"] + 20
@@ -724,6 +726,14 @@ def verify(directory, job, summary, sha=None):
                 for t in tests["native-tests"]["tests"]
             ),
             "missing HEIF picker check",
+        )
+        expect(
+            ["CHECK", "photos-read-only-seven"] in tests["native-tests"]["markers"],
+            "read-only Photos resource coverage",
+        )
+        expect(
+            ["CHECK", "confirmed-live-pair"] in tests["native-tests"]["markers"],
+            "Live Photo components",
         )
         expect(metrics["workspaceChecks"], "workspace channels and cleanup")
         expect(

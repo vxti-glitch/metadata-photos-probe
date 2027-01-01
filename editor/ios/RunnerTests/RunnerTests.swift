@@ -954,7 +954,7 @@ class RunnerTests: XCTestCase {
     try await Self.encodeFixture(url, fileType: fileType, side: side, frames: frames)
   }
 
-  private nonisolated static func encodeFixture(_ url: URL, fileType: AVFileType, side: Int, frames: Int) async throws {
+  nonisolated static func encodeFixture(_ url: URL, fileType: AVFileType, side: Int, frames: Int, liveID: String? = nil) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
     defer { if writer.status == .writing { writer.cancelWriting() } }
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
@@ -964,8 +964,35 @@ class RunnerTests: XCTestCase {
         kCVPixelBufferWidthKey as String: side, kCVPixelBufferHeightKey as String: side])
     guard writer.canAdd(input) else { throw ProbeError.writeFailed("Synthetic video input unavailable") }
     writer.add(input)
+    var pair: (input: AVAssetWriterInput, adapter: AVAssetWriterInputMetadataAdaptor, frame: AVTimedMetadataGroup)?
+    if let liveID {
+      let key = AVMutableMetadataItem()
+      key.identifier = .quickTimeMetadataContentIdentifier
+      key.dataType = kCMMetadataBaseDataType_UTF8 as String
+      key.value = liveID as NSString
+      writer.metadata = [key]
+      let marker = AVMutableMetadataItem()
+      marker.identifier = AVMetadataIdentifier(rawValue: "mdta/com.apple.quicktime.still-image-time")
+      marker.dataType = kCMMetadataBaseDataType_SInt8 as String
+      marker.value = NSNumber(value: Int8(0))
+      let range = CMTimeRange(start: CMTime(value: Int64(frames/2), timescale: 30),
+                              duration: CMTime(value: 1, timescale: 30))
+      let group = AVTimedMetadataGroup(items: [marker], timeRange: range)
+      guard let hint = group.copyFormatDescription() else { throw ProbeError.writeFailed("Missing marker type") }
+      let meta = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: hint)
+      let adapter = AVAssetWriterInputMetadataAdaptor(assetWriterInput: meta)
+      guard writer.canAdd(meta) else { throw ProbeError.writeFailed("Missing timed input") }
+      writer.add(meta)
+      pair = (meta, adapter, group)
+    }
     guard writer.startWriting() else { throw writer.error ?? ProbeError.writeFailed("Synthetic video writer failed") }
     writer.startSession(atSourceTime: .zero)
+    if let pair {
+      guard pair.adapter.append(pair.frame) else {
+        throw writer.error ?? ProbeError.writeFailed("Missing still frame marker")
+      }
+      pair.input.markAsFinished()
+    }
     guard let pool = adaptor.pixelBufferPool else { throw ProbeError.writeFailed("Synthetic video pool unavailable") }
     let clock = ContinuousClock()
     let stop = clock.now.advanced(by: .seconds(90))

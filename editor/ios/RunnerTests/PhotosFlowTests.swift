@@ -1,6 +1,9 @@
 // Swift · PhotosFlowTests.swift · iOS Simulator · hosted runner's disposable library only
 #if targetEnvironment(simulator) && EDITOR_DISPOSABLE_PHOTOS
 import Photos
+import ImageIO
+import UIKit
+import UniformTypeIdentifiers
 import ProbeCore
 import XCTest
 @testable import Runner
@@ -126,6 +129,75 @@ final class PhotosFlowTests: XCTestCase {
     }
     #endif
 
+    #if EDITOR_REMOTE_QA
+    func testPairedLivePhotoInspectsBothOriginalResourcesWithoutFlattening() async throws {
+        XCTAssertEqual(PHPhotoLibrary.authorizationStatus(for: .readWrite), .authorized)
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let key = UUID().uuidString
+        let photo = folder.appendingPathComponent(key + ".JPG")
+        let movie = folder.appendingPathComponent(key + ".MOV")
+        let renderer = UIGraphicsImageRendererFormat()
+        renderer.opaque = true
+        renderer.scale = 1
+        let rect = CGRect(x: 0, y: 0, width: 480, height: 480)
+        let image = UIGraphicsImageRenderer(size: rect.size, format: renderer).image { context in
+            UIColor(white: CGFloat((45 * 50) % 256) / 255, alpha: 1).setFill()
+            context.fill(rect)
+        }
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(photo as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        let properties = [kCGImagePropertyMakerAppleDictionary as String: ["17": key]]
+        CGImageDestinationAddImage(destination, try XCTUnwrap(image.cgImage), properties as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let src = try XCTUnwrap(CGImageSourceCreateWithURL(photo as CFURL, nil))
+        let saved = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any])
+        XCTAssertEqual((saved[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any])?["17"] as? String, key)
+        try await RunnerTests.encodeFixture(movie, fileType: .mov, side: 480, frames: 90, liveID: key)
+        let before = try [photo, movie].map { try WholeFileDigest.sha256($0) }
+        print("QA_CHECK paired-encoded")
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, fileURL: photo, options: nil)
+            request.addResource(with: .pairedVideo, fileURL: movie, options: nil)
+        }
+        let assets = PHAsset.fetchAssets(with: .image, options: nil)
+        let created = (0..<assets.count).map { assets.object(at: $0) }.filter { asset in
+            PHAssetResource.assetResources(for: asset).contains { $0.originalFilename == photo.lastPathComponent }
+        }
+        XCTAssertEqual(created.count, 1)
+        let asset = try XCTUnwrap(created.first)
+        XCTAssertTrue(asset.mediaSubtypes.contains(.photoLive))
+        let kinds = PHAssetResource.assetResources(for: asset).map(\.type)
+        XCTAssertTrue(kinds.contains(.photo) && kinds.contains(.pairedVideo))
+        for source: ImportSource in [.original, .edited] {
+            XCTAssertThrowsError(try source.photoIndex(video: false, live: true, types: kinds)) { error in
+                guard case ImportIssue.livePair = error else { return XCTFail("Wrong reason") }
+            }
+        }
+        let service = try await editorTestLicense()
+        let store = NativeSessionStore(authorize: {
+            try await MainActor.run {
+                guard service.allowsAccess else { throw NativeMediaError.invalidArgument }
+            }
+        }, root: folder.appendingPathComponent("isolated"))
+        let reports = try await store.observePhoto(asset.localIdentifier) { item,total,_ in
+            XCTAssertEqual(total, 2)
+            XCTAssertTrue((1...2).contains(item))
+        }
+        XCTAssertEqual(reports.map(\.image), [true, false])
+        XCTAssertEqual(reports.map(\.name), [photo.lastPathComponent, movie.lastPathComponent])
+        XCTAssertEqual(reports.compactMap { $0.entries.first { $0["name"] == "Component" }?["value"] },
+                       ["Live Photo · Still", "Live Photo · Motion"])
+        XCTAssertTrue(reports.allSatisfy { $0.byteCount > 0 && ($0.preview?.isEmpty == false) })
+        let list = try await store.list()
+        XCTAssertTrue(list.isEmpty)
+        XCTAssertEqual(try [photo, movie].map { try WholeFileDigest.sha256($0) }, before)
+        print("QA_CHECK confirmed-live-pair")
+    }
+    #endif
+
     func testDisposablePhotosOriginalEditSaveAndReimport() async throws {
         let read = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let add = PHPhotoLibrary.authorizationStatus(for: .addOnly)
@@ -157,6 +229,20 @@ final class PhotosFlowTests: XCTestCase {
             try await PhotosResource.addPermission()
             try await PhotosResource.add([input])
             let first = try await original(input.lastPathComponent, isVideo: video)
+            let beforeInspect = try await store.list().map(\.id)
+            let reports = try await store.observePhoto(first.assetLocalIdentifier) { item, total, _ in
+                XCTAssertEqual(item, 1)
+                XCTAssertEqual(total, 1)
+            }
+            XCTAssertEqual(reports.count, 1)
+            let report = try XCTUnwrap(reports.first)
+            XCTAssertEqual(report.name, first.originalFilename)
+            XCTAssertEqual(report.image, !video)
+            XCTAssertEqual(report.byteCount, Int64(try input.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1))
+            XCTAssertFalse(report.entries.isEmpty)
+            XCTAssertFalse(report.preview?.isEmpty ?? true)
+            let afterInspect = try await store.list().map(\.id)
+            XCTAssertEqual(afterInspect, beforeInspect)
             let imported = try await store.importPhotoResource(first)
             XCTAssertEqual(imported.sourceSHA256, firstDigest)
             XCTAssertEqual(imported.origin, "Photos original")
@@ -185,6 +271,7 @@ final class PhotosFlowTests: XCTestCase {
             roundTrips += 1
         }
         XCTAssertEqual(roundTrips, fixtures.count)
+        print("QA_CHECK photos-read-only-seven")
     }
 }
 #endif

@@ -3,6 +3,7 @@ import XCTest
 
 #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
 import CryptoKit
+import CoreLocation
 
 private extension CGRect {
     var centerPoint: CGPoint { CGPoint(x: midX, y: midY) }
@@ -554,7 +555,12 @@ final class PickerTests: JourneyBase {
 
     // This test never exports a recording or any XCTest attachments.
     func testPrivateMapPinRoundTrip() {
-        defer { app.terminate() }
+        let simulatorPoint = CLLocation(latitude: 8.125, longitude: -42.25)
+        XCUIDevice.shared.location = XCUILocation(location: simulatorPoint)
+        defer {
+            app.terminate()
+            XCUIDevice.shared.location = nil
+        }
         // Keep the previous delivery and its original as controls. Reuse
         // that project to isolate map input from a second system picker.
         activate()
@@ -576,7 +582,18 @@ final class PickerTests: JourneyBase {
             NSPredicate(format: "label MATCHES %@", #"-?\d{1,3}\.\d{6}, -?\d{1,3}\.\d{6}"#)
         ).firstMatch
         guard coords.waitForExistence(timeout: 10) else { return XCTFail("No pin") }
-        let label = coords.label
+        let firstPin = coords.label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.61)).tap()
+        let changed = app.descendants(matching: .any).matching(
+            NSPredicate(format:"label MATCHES %@ AND label != %@", #"-?\d{1,3}\.\d{6}, -?\d{1,3}\.\d{6}"#, firstPin)
+        ).firstMatch
+        guard changed.waitForExistence(timeout: 10) else { return XCTFail("Tap did not update the marker") }
+        print("QA_CHECK long-press-and-tap")
+        tap("Use current location", "explicit-position")
+        see("Estimated accuracy", "proxy-position", timeout: 30)
+        let coordinate = simulatorPoint.coordinate
+        let label = String(format: "%.6f, %.6f", locale: Locale(identifier: "en_US_POSIX"),
+                           coordinate.latitude, coordinate.longitude)
         let digest = SHA256.hash(data: Data(label.utf8)).map { String(format: "%02x", $0) }.joined()
         print("PICKED_DIGEST " + digest)
         XCTAssertTrue(see("Apply", "pinned", exact: true).isEnabled)

@@ -186,6 +186,7 @@ if [[ "$QA_MODE" == Places ]]; then
   phase verify-inspector python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" inspector || qa_failed=1
   ui_run movie PickerTests testPhotoVideoToFiles
   phase verify-movie python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" movie || qa_failed=1
+  phase grant-location xcrun simctl privacy "$device" grant location "$qa_app"
   # Never extract attachments or record the pin, including on failure.
   phase pin python3 "$qa_path/bounded.py" 600 "${target[@]}" "-only-testing:RunnerUITests/PickerTests/testPrivateMapPinRoundTrip" -resultBundlePath "$QA_PRIVATE/pin.xcresult" test-without-building || qa_failed=1
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/pin.log" 1 testPrivateMapPinRoundTrip || qa_failed=1
