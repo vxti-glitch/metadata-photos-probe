@@ -911,6 +911,43 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertEqual(wrongTarget.checks.first { $0.name == "requested movie dates" }?.status, .failed)
     }
 
+    func testExistingEXIFRequiresExactGPSReferencesEvenAtZero() async throws {
+        let source = folder.appendingPathComponent("reference.jpg")
+        let valid = folder.appendingPathComponent("valid.jpg")
+        try makeImage(source, type: UTType.jpeg.identifier, orientation: 6)
+        let original = try WholeFileDigest.sha256(source)
+        let request = MetadataPatch(values: [
+            "latitude": .number(0), "longitude": .number(0),
+            "altitude": .number(0), "imageDirection": .number(170)
+        ])
+        try StillContainerMetadata.write(source: source, output: valid, kind: .jpeg, patch: request)
+        let policy = IntegrityPolicy.allowAdditionalMetadataChanges
+        let initial = try await MediaIntegrity.compareMetadata(source: source, output: valid, patch: request, integrityPolicy: policy)
+        XCTAssertNotEqual(initial.status, .mismatch)
+        let data = try Data(contentsOf: valid)
+        let exif = try XCTUnwrap(StillContainerMetadata.layout(valid, kind: .jpeg).exif)
+        let start = try XCTUnwrap(data.range(of: exif)).lowerBound
+        let tiff = try ExifMetadataEditor.TIFF(exif)
+        let gps = try tiff.directory(XCTUnwrap(tiff.directoryFor(0x8825)))
+        let mutations: [(UInt16, UInt8, String)] = [
+            (1, 83, "latitude"), (3, 87, "longitude"), (5, 1, "altitude"), (16, 77, "imageDirection")
+        ]
+        for (tag, wrong, field) in mutations {
+            let ref = try XCTUnwrap(gps.entries.first { $0.tag == tag })
+            var changed = data
+            changed[start + ref.payloadRange.lowerBound] = wrong
+            let copy = folder.appendingPathComponent("wrong-\(tag).jpg")
+            try changed.write(to: copy)
+            let actual = try await MetadataEngine.inspect(copy)
+            // Signed zero and a magnetic heading compare numerically equal.
+            XCTAssertNoThrow(try request.validateReadback(actual), field)
+            let report = try await MediaIntegrity.compareMetadata(source: source, output: copy, patch: request, integrityPolicy: policy)
+            XCTAssertEqual(report.status, .mismatch, field)
+            XCTAssertTrue(report.checks.contains { $0.name == "TIFF target \(field)" && $0.status == .failed }, field)
+        }
+        XCTAssertEqual(try WholeFileDigest.sha256(source), original)
+    }
+
     func testMapCoordinateEditDoesNotExemptUnselectedAltitude() async throws {
         let original = folder.appendingPathComponent("altitude-original.mov")
         let source = folder.appendingPathComponent("altitude-source.mov"), output = folder.appendingPathComponent("altitude-drift.mov")
