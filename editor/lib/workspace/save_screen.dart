@@ -601,8 +601,10 @@ class _SaveScreenState extends State<SaveScreen> {
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: Text(
                                   c.busy
-                                      ? (c.operation ==
-                                                EditorOperation.checkingCopies
+                                      ? (c.finalizing ||
+                                                c.operation ==
+                                                    EditorOperation
+                                                        .checkingCopies
                                             ? c.progressLabel
                                             : 'Preparing your copies…')
                                       : c.error ?? c.notice!,
@@ -638,6 +640,7 @@ class _SaveScreenState extends State<SaveScreen> {
                               (c.operation == EditorOperation.exporting ||
                                   c.operation ==
                                       EditorOperation.checkingCopies) &&
+                              !c.finalizing &&
                               !c.cancellationRequested)
                             TextButton(
                               onPressed: c.cancel,

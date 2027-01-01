@@ -111,7 +111,6 @@ extension _BatchExecution on EditorController {
             presets.any((p) => p.id == presetId) ? presetId : null,
           );
         }
-        queueCompleted = queueCompletedCount;
         try {
           await _persist();
         } catch (_) {
@@ -120,6 +119,12 @@ extension _BatchExecution on EditorController {
           rethrow;
         }
         _emit();
+        void finishing() {
+          _finishTransfer(
+            queue.length > 1 ? 'Finishing batch…' : 'Finishing your copy…',
+          );
+        }
+
         for (final item in List<QueueItem>.of(queue)) {
           if (!_current(generation) || _pauseRequested) break;
           if (!ids.contains(item.sessionId) ||
@@ -134,6 +139,7 @@ extension _BatchExecution on EditorController {
                   item.sourceDigest != source.sourceDigest) {
             item.restore(null);
             _attempted++;
+            if (_attempted == _attemptTotal) finishing();
             await _persist();
             _emit();
             continue;
@@ -243,7 +249,7 @@ extension _BatchExecution on EditorController {
             }
           }
           _attempted++;
-          queueCompleted++;
+          if (_attempted == _attemptTotal) finishing();
           await _persist();
           _emit();
           if (!ready) break;
@@ -256,6 +262,7 @@ extension _BatchExecution on EditorController {
             }
           }
         }
+        if (_current(generation)) finishing();
         if (!_disposed) await _persist();
         if (_current(generation)) {
           selected = _sessions
@@ -280,7 +287,10 @@ extension _BatchExecution on EditorController {
                     : '$queueAttentionCount need attention.',
             ].join(' ');
           } else {
-            notice = 'Batch finished: $queueCompletedCount/$queueTotal ready.';
+            notice =
+                !wasBatchMode && queueTotal == 1 && queueCompletedCount == 1
+                ? EditorController.copyReadyNotice
+                : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
           }
         }
       } finally {

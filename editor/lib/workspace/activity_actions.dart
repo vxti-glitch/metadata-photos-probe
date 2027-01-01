@@ -112,7 +112,6 @@ extension ActivityActions on EditorController {
         if (queue.any((q) => q.sessionId == session)) {
           activity = activity.sync(queue, receipts).detach();
           queue = [];
-          queueCompleted = 0;
         }
         _rememberInPlace(revived);
         acknowledgedProcessingId = null;

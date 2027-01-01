@@ -150,7 +150,20 @@ class EditorController extends ChangeNotifier {
   String? _pauseMessage;
   bool _pauseRequested = false;
   bool get canPause =>
-      _batchRunning && !_pauseRequested && !cancellationRequested;
+      _batchRunning &&
+      !_pauseRequested &&
+      !cancellationRequested &&
+      !finalizing;
+  // The native writer or destination has already replied. The journal may
+  // still need a round trip, but a late cancel cannot undo this commit.
+  String? _finishing;
+  bool get finalizing => _finishing != null;
+  void _finishTransfer(String label) {
+    if (_disposed || cancellationRequested || finalizing) return;
+    _finishing = label;
+    _emit();
+  }
+
   bool get pauseRequested => _pauseRequested;
   String? selectedBrand;
   String? selectedProfileId;
@@ -174,7 +187,7 @@ class EditorController extends ChangeNotifier {
   bool _deferredAppearancePersistence = false;
   bool _stateRestored = false;
   Map<String, Object?> _editorState = {};
-  int queueCompleted = 0;
+  int get queueCompleted => queueCompletedCount;
   Future<void> _persistenceTail = Future<void>.value();
   int _persistenceRevision = 0;
   int _pendingPersistenceWrites = 0;
@@ -358,7 +371,7 @@ class EditorController extends ChangeNotifier {
   ImportSource? _acquiringFrom;
   PendingImport? pendingImport;
   double? get progressFraction {
-    if (cancellationRequested) return null;
+    if (cancellationRequested || finalizing) return null;
     if (_batchRunning && _multipleJobs) return _attempted / _attemptTotal;
     final event = _importProgress;
     if (event == null || event.percent == null) {
@@ -409,6 +422,7 @@ class EditorController extends ChangeNotifier {
     if (cancellationRequested) {
       return 'Cancel requested · waiting for the current operation to finish';
     }
+    if (_finishing != null) return _finishing!;
     return switch (operation) {
       EditorOperation.presets => 'Saving presets…',
       EditorOperation.updatingQueue => 'Updating batch…',
@@ -757,6 +771,7 @@ class EditorController extends ChangeNotifier {
     final selectedId = selected?.id;
     if (next == EditorOperation.loading) _startupAttempted = true;
     operation = next;
+    _finishing = null;
     _lastFailure = null;
     error = null;
     notice = null;
@@ -862,6 +877,13 @@ class EditorController extends ChangeNotifier {
             }
           }
         }
+        if (ready && _current(generation)) {
+          if (next == EditorOperation.exporting) {
+            _finishTransfer('Checking save history…');
+          } else if (next == EditorOperation.processing) {
+            _finishTransfer('Finishing your copy…');
+          }
+        }
         if (ready &&
             {
               EditorOperation.exporting,
@@ -886,6 +908,7 @@ class EditorController extends ChangeNotifier {
         }
         if (!_disposed) {
           operation = null;
+          _finishing = null;
           cancellationRequested = false;
           _emit();
           _flushDeferredErrorHistoryPersistence();
@@ -1562,6 +1585,7 @@ class EditorController extends ChangeNotifier {
 
   Future<void> cancel() async {
     if (!busy ||
+        finalizing ||
         cancellationRequested ||
         operation == EditorOperation.loading ||
         operation == EditorOperation.preparingCopies ||
@@ -1627,7 +1651,6 @@ class EditorController extends ChangeNotifier {
     _isolatedJobs = [];
     _heldReceipts.clear();
     _reviewedNames.clear();
-    queueCompleted = 0;
     activity = activity.configure(clear: true);
     queue = [];
     batchSelection.clear();

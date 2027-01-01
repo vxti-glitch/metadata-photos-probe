@@ -329,7 +329,8 @@ class _EditorHomeState extends State<EditorHome> {
                             ),
                           if (controller.pendingImport != null)
                             ImportFeedback(controller: controller),
-                          if (controller.notice != null &&
+                          if (!controller.finalizing &&
+                              controller.notice != null &&
                               !(isEditing &&
                                   !isBatch &&
                                   session?.processing != null &&

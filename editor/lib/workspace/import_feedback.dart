@@ -25,11 +25,12 @@ class TransferProgress extends StatelessWidget {
           style: const TextStyle(fontSize: 14),
         ),
       ),
-      if ([
-        EditorOperation.importing,
-        EditorOperation.processing,
-        EditorOperation.exporting,
-      ].contains(controller.operation))
+      if (!controller.finalizing &&
+          [
+            EditorOperation.importing,
+            EditorOperation.processing,
+            EditorOperation.exporting,
+          ].contains(controller.operation))
         TextButton(
           key: const Key('cancel'),
           onPressed: controller.cancellationRequested

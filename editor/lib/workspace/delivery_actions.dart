@@ -66,6 +66,7 @@ extension DeliveryActions on EditorController {
         if (r.destination == destination && r.duplicateRisk)
           r.output: r.outcome.completed ? r.outcome : r.earlier,
     };
+    _finishTransfer('Checking save history…');
     await _readDeliveries();
     _deliveryReadGeneration = generation;
     if (!_current(generation)) return;

@@ -59,7 +59,9 @@ class BatchScreen extends StatelessWidget {
       final paused = waiting > 0;
       final working = c.operation == EditorOperation.processing;
       final available = !c.busy && c.ready;
-      final status = working
+      final status = working && c.finalizing
+          ? 'Finishing…'
+          : working
           ? (c.pauseRequested ? 'Pausing…' : 'Processing')
           : paused
           ? 'Batch paused'
@@ -75,7 +77,9 @@ class BatchScreen extends StatelessWidget {
           : ready > 0
           ? 'saveReady'
           : 'closeQueue';
-      final label = working
+      final label = working && c.finalizing
+          ? c.progressLabel
+          : working
           ? c.pauseRequested
                 ? 'Pausing after this file'
                 : 'Pause after this file'
@@ -132,7 +136,7 @@ class BatchScreen extends StatelessWidget {
                     value: 'review',
                     child: Text('Review settings'),
                   ),
-                if (working)
+                if (working && !c.finalizing)
                   const PopupMenuItem(
                     value: 'cancel',
                     child: Text('Interrupt current file'),
@@ -229,7 +233,7 @@ class BatchScreen extends StatelessWidget {
                         ],
                         if (c.error != null ||
                             c.statePersistenceError != null ||
-                            c.notice != null)
+                            (!c.finalizing && c.notice != null))
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
                             child: Semantics(
