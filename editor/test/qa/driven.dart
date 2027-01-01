@@ -490,7 +490,34 @@ class _Drive {
     await open('partial');
     await c.setAppearance('dark');
     await shot('partial-dark');
+    await tap('manualEditing');
+    await driver.pump(const Duration(milliseconds: 520));
+    await tap('advancedMetadata');
+    await driver.pump(const Duration(milliseconds: 540));
+    await tap('expand-description', finder: find.text('Description').last);
+    await driver.pump(const Duration(milliseconds: 540));
+    const edits = <String, String>{
+      'description': 'First screenshot',
+      'artist': 'Studio',
+      'copyright': 'Lab',
+      'comments': 'Été 検証',
+    };
+    for (final item in edits.entries) {
+      final action = '${item.key}Mode';
+      if (driver.widget<DropdownButton<String>>(key(action)).value != 'set') {
+        await tap(action);
+        await driver.pump(const Duration(milliseconds: 660));
+        await tap('set-${item.key}', finder: find.text('Set').last);
+        await driver.pump(const Duration(milliseconds: 660));
+      }
+      await replaceField(item.key, item.value);
+    }
+    await tap('collapse', finder: find.text('Manual editing'));
+    await driver.pump(const Duration(milliseconds: 540));
     await export('partial');
+    final patch = records.last['patch'] as Map<String, Object?>;
+    final values = patch['values'] as Map<String, Object>;
+    check(edits.entries.every((e) => values[e.key] == e.value), 'screen-text');
     check(
       records.length == 3 &&
           c.sessions.length == 3 &&

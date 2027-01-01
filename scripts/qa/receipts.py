@@ -253,7 +253,7 @@ def required(job):
         counts.update(address=55, thread=55)
     elif lane == "corpus":
         stages.update("controls inputs readback requests".split())
-        counts.update(directories=3, mirrors=2, transactions=3)
+        counts.update(directories=3, mirrors=2, simultaneous=2, transactions=3)
     elif lane == "native":
         stages.update("policy packaging".split())
     else:
@@ -473,7 +473,12 @@ def verify(directory, job, summary):
                 "custom names and ZIP review",
             )
         if mode == "Workflows":
-            expect(result["files"] >= 3 and result["rejected"] >= 2, "partial batch")
+            expect(
+                result["files"] >= 3
+                and result["rejected"] >= 2
+                and result["manualPNG"] == 4,
+                "partial batch and PNG text",
+            )
         else:
             expect(
                 result["files"] >= 50

@@ -102,6 +102,58 @@ final class PNGScreenshotTests: XCTestCase {
         }
     }
 
+    func testConcurrentEditorsProduceExactlyOneVerifiedCopy() async throws {
+        let input = folder.appendingPathComponent("original.png")
+        let output = folder.appendingPathComponent("only-one.png")
+        let original = screenshot(colorType: 6)
+        try original.write(to: input)
+        let results = await withTaskGroup(of: String.self) { group in
+            for index in 0..<16 {
+                group.addTask {
+                    let value = "Editor \(index)"
+                    let patch = MetadataPatch(values: ["artist": .string(value)])
+                    do {
+                        let result = try await MetadataEngine.processMetadataPatch(source: input,
+                            output: output, patch: patch, integrityPolicy: .allowAdditionalMetadataChanges)
+                        guard result.integrity.status == .verified, result.outputURL == output,
+                              result.outputInspection.metadata["artist"] == value else { return "invalid" }
+                        return value
+                    } catch ProbeError.outputExists {
+                        return "occupied"
+                    } catch {
+                        return "unexpected"
+                    }
+                }
+            }
+            var results = [String]()
+            for await value in group { results.append(value) }
+            return results
+        }
+        let winners = results.filter { $0.hasPrefix("Editor ") }
+        XCTAssertEqual(winners.count, 1)
+        XCTAssertEqual(results.filter { $0 == "occupied" }.count, 15)
+        let final = try await MetadataEngine.inspect(output)
+        XCTAssertEqual(final.metadata["artist"], winners.first)
+        XCTAssertEqual(try StillContainerMetadata.pngFingerprint(input), try StillContainerMetadata.pngFingerprint(output))
+        XCTAssertEqual(try Data(contentsOf: input), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["only-one.png", "original.png"])
+    }
+
+    func testConcurrentChecksUseCurrentFileSizeAtReopen() throws {
+        let file = folder.appendingPathComponent("again.png")
+        let original = screenshot(colorType: 6)
+        let alternate = screenshot(colorType: 6, text: true)
+        try original.write(to: file)
+        let first = try StillContainerMetadata.layout(file, kind: .png)
+        XCTAssertFalse(first.competingMetadata)
+        _ = try file.resourceValues(forKeys: [.fileSizeKey])
+        try alternate.write(to: file)
+        let updated = try StillContainerMetadata.layout(file, kind: .png)
+        XCTAssertTrue(updated.competingMetadata)
+        try (alternate + Data([0])).write(to: file)
+        XCTAssertThrowsError(try StillContainerMetadata.layout(file, kind: .png))
+    }
+
     func testTextMirrorsAllowSelectedWritesReplacementAndRemoval() async throws {
         let input = folder.appendingPathComponent("base.png")
         let bytes = screenshot(colorType: 6)
@@ -113,7 +165,8 @@ final class PNGScreenshotTests: XCTestCase {
             let removed = folder.appendingPathComponent(UUID().uuidString + ".png")
             var edit = MetadataPatch()
             for name in group { edit.values[name] = .string("First") }
-            let first = try await MetadataEngine.processMetadataPatch(source: input, output: file, patch: edit)
+            let first = try await MetadataEngine.processMetadataPatch(source: input, output: file, patch: edit,
+                                                                      integrityPolicy: .allowAdditionalMetadataChanges)
             XCTAssertEqual(first.integrity.status, .verified)
             for name in group {
                 XCTAssertEqual(first.outputInspection.metadata[name], "First")
@@ -147,10 +200,12 @@ final class PNGScreenshotTests: XCTestCase {
                                                                   patch: MetadataPatch(values: ["software": .string("New")]))
         XCTAssertEqual(comparison.status, .mismatch)
         XCTAssertTrue(comparison.checks.contains { $0.name == "ImageIO non-target properties" && $0.status == .failed })
+        let extra = folder.appendingPathComponent("competing.png")
         var bytes = try Data(contentsOf: edited)
         bytes.insert(contentsOf: StillContainerMetadata.pngChunk("tEXt", Data("Author\0Extra".utf8)), at: 33)
-        try bytes.write(to: altered)
-        let changed = try await MediaIntegrity.compareMetadata(source: input, output: altered, patch: artist,
+        try bytes.write(to: extra)
+        _ = try StillContainerMetadata.layout(extra, kind: .png)
+        let changed = try await MediaIntegrity.compareMetadata(source: input, output: extra, patch: artist,
                                                                integrityPolicy: .allowAdditionalMetadataChanges)
         XCTAssertEqual(changed.status, .mismatch)
         XCTAssertTrue(changed.checks.contains { $0.name == "PNG compressed pixels and non-target chunks" && $0.status == .failed })

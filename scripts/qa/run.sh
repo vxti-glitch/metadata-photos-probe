@@ -54,6 +54,8 @@ case "$QA_LANE" in
    failed=0
    phase directories swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter CompactDirectoryTests || failed=1
    require_tests directories 3 || failed=1
+   phase simultaneous swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter PNGScreenshotTests/testConcurrent || failed=1
+   require_tests simultaneous 2 || failed=1
    phase mirrors swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter PNGScreenshotTests/testTextMirrors || failed=1
    require_tests mirrors 2 || failed=1
    phase transactions swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter HostedCorpusTests || failed=1

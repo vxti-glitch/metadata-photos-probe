@@ -514,6 +514,18 @@ def verify_series(private, root, workspace):
                     "missing screen",
                 )
                 v.validate_plan(r)
+                require(
+                    all(
+                        values.get(key) == value
+                        for key, value in {
+                            "artist": "Studio",
+                            "copyright": "Lab",
+                            "description": "First screenshot",
+                            "comments": "Été 検証",
+                        }.items()
+                    ),
+                    "unplanned PNG edits",
+                )
             result = m.check_picture(values, removals, tags[a], tags[b], False)
         require(
             set(result["fields"]) == set(values) | set(removals), "unverified field"
@@ -525,7 +537,9 @@ def verify_series(private, root, workspace):
             removed=len(removals),
             preserved=True,
         )
-    report["readback"] = dict(files=3, media=3, rejected=2, workflows=results)
+    report["readback"] = dict(
+        files=3, media=3, rejected=2, workflows=results, manualPNG=4
+    )
     (private / "checks.json").write_text(json.dumps(report))
     print("QA_CHECK verified-consecutive")
 
