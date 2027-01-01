@@ -2,7 +2,7 @@ name: iOS feasibility probe
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!codex/metadata-editor-v2-remote-qa"]
     paths-ignore:
       - '**.md'
       - 'docs/**'

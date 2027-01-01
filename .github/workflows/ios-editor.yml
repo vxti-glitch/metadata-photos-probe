@@ -2,7 +2,7 @@ name: Flutter and Swift metadata editor
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!codex/metadata-editor-v2-remote-qa"]
     paths:
       - 'editor/**'
       - 'Sources/**'

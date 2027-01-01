@@ -1,0 +1,57 @@
+name: Editor isolated QA
+run-name: "Editor QA · ${{ github.event.head_commit.message }}"
+on:
+  push:
+    branches: ['codex/metadata-editor-v2-remote-qa']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editor-qa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'vxti-glitch/metadata-photos-probe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - id: plan
+        run: python3 scripts/qa/plan.py >> "$GITHUB_OUTPUT"
+  verify:
+    needs: plan
+    name: "${{ matrix.lane }} / ${{ matrix.host }}"
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: ${{ matrix.timeout }}
+    env:
+      QA_LANE: ${{ matrix.lane }}
+      QA_HOST: ${{ matrix.host }}
+      QA_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check revision and inventory Apple tools
+        env:
+          EDITOR_CI_HOST: ${{ runner.environment }}
+        run: |
+          test "$EDITOR_CI_HOST" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/qa/inventory.py
+      - name: Upload only the allowlisted report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: qa-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.host }}-${{ matrix.lane }}
+          path: build/qa-public/inventory.json
+          if-no-files-found: error
+          retention-days: 7
