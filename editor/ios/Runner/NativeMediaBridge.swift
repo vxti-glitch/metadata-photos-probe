@@ -22,6 +22,19 @@ final class NativeOperationGate {
     }
     func requestCancellation() { if token != nil { canceled = true } }
     func isCurrent(_ candidate: UUID) -> Bool { token == candidate }
+    // The Photos authorization reply can arrive while the permission alert
+    // still owns the key window. Only resume this operation on its own screen.
+    func awaitPresentation(_ lease: UUID, ready: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while true {
+            try Task.checkCancellation()
+            guard isCurrent(lease), !canceled else { throw NativeMediaError.canceled }
+            guard clock.now < deadline else { throw NativeMediaError.busy }
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+    }
     @discardableResult func finish(_ candidate: UUID) -> Bool {
         guard token == candidate else { return false }
         token = nil; canceled = false
@@ -517,7 +530,7 @@ final class NativeMediaBridge: NSObject {
     private func presentPhotos(result: @escaping FlutterResult, batch: Bool = false,
                                source: ImportSource = .original, request: UUID? = nil, inspection: Bool = false,
                                recovery: RecoveryPicker? = nil) throws {
-        _ = try presenter()
+        let original = try presenter()
         let token = try recovery?.lease ?? start(result)
         task = Task {
             do {
@@ -525,6 +538,13 @@ final class NativeMediaBridge: NSObject {
                 if authorization == .notDetermined { authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
                 try Task.checkCancellation()
                 guard authorization == .authorized || authorization == .limited else { throw NativeMediaError.permission }
+                try await gate.awaitPresentation(token) {
+                    (try? self.presenter()) === original
+                }
+                try Task.checkCancellation()
+                guard gate.isCurrent(token), !gate.canceled, try presenter() === original else {
+                    throw NativeMediaError.canceled
+                }
                 var configuration = PHPickerConfiguration(photoLibrary: .shared())
                 configuration.selectionLimit = batch ? NativeSessionStore.maximumSessions : 1
                 configuration.selection = .ordered
@@ -548,7 +568,7 @@ final class NativeMediaBridge: NSObject {
                 }
                 picker.delegate = delegate
                 pickerDelegate = delegate; presentedPicker = picker
-                try presenter().present(picker, animated: true)
+                original.present(picker, animated: true)
                 picker.presentationController?.delegate = delegate
                 task = nil
             } catch { finish(token, value: Self.flutterError(error)) }

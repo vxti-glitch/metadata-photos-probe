@@ -33,6 +33,43 @@ final class WorkspaceTests: XCTestCase {
         NativeSessionStore(authorize: {}, root: root, previousRoot: old, autoExportRoot: published)
     }
 
+    func testPhotoPromptWaitsForActiveWindowAndRespectsCancellationOrReplacedLease() async throws {
+        let gate = NativeOperationGate()
+        let initial = try gate.begin()
+        var probes = 0
+        try await gate.awaitPresentation(initial) {
+            probes += 1
+            return probes == 3
+        }
+        XCTAssertEqual(probes, 3)
+        XCTAssertTrue(gate.isCurrent(initial))
+        do {
+            try await gate.awaitPresentation(initial) {
+                gate.requestCancellation()
+                return false
+            }
+            XCTFail("Canceled permission request reached the picker")
+        } catch NativeMediaError.canceled {}
+        XCTAssertTrue(gate.finish(initial))
+        let replacement = try gate.begin()
+        do {
+            try await gate.awaitPresentation(initial) {
+                XCTFail("Another lease must not be allowed to present")
+                return true
+            }
+            XCTFail("Stale request completed")
+        } catch NativeMediaError.canceled {}
+        let waiting = Task { @MainActor in
+            try await gate.awaitPresentation(replacement) { false }
+        }
+        waiting.cancel()
+        do {
+            try await waiting.value
+            XCTFail("Cancelled task presented the picker")
+        } catch is CancellationError {}
+        XCTAssertTrue(gate.finish(replacement))
+    }
+
     func testNameTemplatesReserveOnceWithoutReplacingSavedCopiesOrInterruptedWork() async throws {
         let store = workspace()
         let first = try await store.importFile(image)

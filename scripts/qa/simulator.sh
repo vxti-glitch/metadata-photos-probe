@@ -199,7 +199,7 @@ if [[ "$QA_MODE" == Reconnect ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
   phase comparator bash "$qa_path/picker-control.sh" "$device"
   phase disconnect python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" disconnect
-  phase grant xcrun simctl privacy "$device" grant photos "$qa_app"
+  phase reset xcrun simctl privacy "$device" reset photos "$qa_app"
   ui_run reconnect PickerTests testLocateMissingOriginalsFromFilesAndPhotosAfterRelaunch
   phase verify-reconnect python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" reconnect || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1

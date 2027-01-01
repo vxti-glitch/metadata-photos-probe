@@ -351,7 +351,7 @@ def required(job):
             counts["license"] = 31
         if mode == "Reconnect":
             stages.update(
-                ["seed", "comparator", "disconnect", "grant", "verify-reconnect"]
+                ["seed", "comparator", "disconnect", "reset", "verify-reconnect"]
             )
         if mode == "Presentation":
             stages.update(["seed", "verify-card", "open-library"])
@@ -738,7 +738,8 @@ def verify(directory, job, summary, sha=None):
         )
     if mode == "Reconnect":
         expect(
-            ["JOURNEY", "located-originals"] in tests["reconnect"]["markers"]
+            ["STATE", "recovery-photos-prompt"] in tests["reconnect"]["markers"]
+            and ["JOURNEY", "located-originals"] in tests["reconnect"]["markers"]
             and read("checks")["reconnect"]
             == dict(
                 imports=2,
