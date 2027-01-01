@@ -357,6 +357,27 @@ class Events(Scratch):
             (ValueError, av.FFmpegError), frames.decode, self.d / "clips/layout.mp4"
         )
 
+    def test_springboard_requires_drawn_icons(self):
+        import io
+
+        import ready
+        from PIL import Image, ImageDraw
+
+        def png(frame):
+            buffer = io.BytesIO()
+            frame.save(buffer, "PNG")
+            return buffer.getvalue()
+
+        frame = Image.new("RGB", (1080, 1920), "black")
+        draw = ImageDraw.Draw(frame)
+        draw.ellipse((480, 912, 600, 1012), fill="white")
+        self.assertFalse(ready.painted(png(frame)))
+        for x in [60, 270, 490, 720]:
+            draw.rectangle((x, 270, x + 145, 420), fill="white")
+        self.assertTrue(ready.painted(png(frame)))
+        with self.assertRaises(ValueError):
+            ready.wait("booted")
+
     def test_real_motion_and_truncated_clip(self):
         file = self.d / "gate.mp4"
         with av.open(str(file), "w") as m:

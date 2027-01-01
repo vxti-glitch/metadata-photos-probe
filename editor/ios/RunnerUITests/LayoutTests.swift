@@ -16,7 +16,8 @@ final class LayoutTests: JourneyBase {
             (.trait, "trait"), (.dynamicType, "type")
         ]
         let requested = types.reduce(XCUIAccessibilityAuditType()) { $0.union($1.0) }
-        var unattributedHit = false
+        var boundaryLabels = Set<String>()
+        var anonymousHits = 0
         try app.performAccessibilityAudit(for: requested) { issue in
             let category = types.first { $0.0 == issue.auditType }?.1 ?? "other"
             // A screen location and type allow diagnosis without exporting UI text.
@@ -52,60 +53,136 @@ final class LayoutTests: JourneyBase {
                     }
                 }
             }
-            print("QA_FAIL audit-\(screen)-\(category)-\(rect)-r\(role)-empty\(blank)-hit\(reachable)")
-            if category == "hit" && issue.element == nil {
-                unattributedHit = true
-            } else {
-                self.findings += 1
+            if category == "hit", (screen == "settings" || screen == "defaults") {
+                if let elem = issue.element {
+                    if (elem.elementType == .button || elem.elementType == .switch),
+                       !elem.label.isEmpty, frame.width >= 44, frame.height > 0, frame.height < 44 {
+                        boundaryLabels.insert(elem.label)
+                        print("QA_CHECK audit-candidate-\(screen)-\(rect)-r\(role)")
+                        return true
+                    }
+                } else {
+                    anonymousHits += 1
+                    print("QA_CHECK audit-unattributed-\(screen)")
+                    return true
+                }
             }
+            print("QA_FAIL audit-\(screen)-\(category)-\(rect)-r\(role)-empty\(blank)-hit\(reachable)")
+            self.findings += 1
             // Aggregate all issues so a failure does not truncate the next screen.
             return true
         }
         RunLoop.current.run(until: Date().addingTimeInterval(1.2))
-        if unattributedHit {
-            // Re-run hit regions independently of Dynamic Type (which repeatedly
-            // resizes the view). A repeat, or any small stable button, fails.
-            moment(screen + "-hit")
-            var shortTargets = 0
-            for element in app.buttons.allElementsBoundByIndex where element.exists && element.isHittable {
-                let size = element.frame.size
-                print("QA_CHECK button-\(screen)-\(Int(size.width))-\(Int(size.height))")
-                if min(size.width, size.height) < 44 { shortTargets += 1 }
-            }
-            // Flutter rows can be .staticText or .other before their
-            // actionable role is set. Describe frame geometry, never text.
-            for (i, control) in app.descendants(matching: .any).allElementsBoundByIndex.enumerated()
-              where control.exists && control.frame.intersects(app.frame) {
-                let f = control.frame
-                let tag = [f.minX, f.minY, f.width, f.height].map { $0.isFinite && abs($0) < 10000 ? Int($0) : -1 }
-                print("QA_CHECK item-\(i)-r\(control.elementType.rawValue)-\(tag[0])-\(tag[1])-\(tag[2])-\(tag[3])-h\(control.isHittable)")
-            }
-            try app.performAccessibilityAudit(for: .hitRegion) { repeated in
-                self.findings += 1
-                print("QA_FAIL repeated-hit-\(screen)")
-                return true
-            }
-            print("QA_LIMIT transient-hit-\(screen)-short\(shortTargets)")
-            self.findings += shortTargets
+        if anonymousHits > 0 || !boundaryLabels.isEmpty {
+            try verifyBoundaryHit(screen, implicated: boundaryLabels, anonymous: anonymousHits)
         }
         print("QA_CHECK audited-\(screen)")
     }
 
+    private func dragList(by distance: CGFloat) {
+        let window = app.windows.firstMatch
+        let h = max(1, window.frame.height)
+        let dy = max(-0.51, min(0.51, distance / h))
+        let center: CGFloat = h < 500 ? 0.57 : 0.54
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: center + dy / 2))
+        let stop = window.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: center - dy / 2))
+        start.press(forDuration: 0.08, thenDragTo: stop, withVelocity: .slow, thenHoldForDuration: 0.24)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.65))
+    }
+
+    // Flutter exposes the visible intersection of a scrollable row through
+    // XCTest. A partial row must be located again and measured in full. A
+    // second Apple audit must pass at the new position, including other rows.
+    private func verifyBoundaryHit(_ screen: String, implicated: Set<String>, anonymous: Int) throws {
+        let regions = ["settings": "App settings", "defaults": "Editing & saving options"]
+        guard let regionName = regions[screen] else {
+            findings += 1
+            print("QA_FAIL hit-outside-list-\(screen)")
+            return
+        }
+        let region = item(regionName, exact: true)
+        guard region.exists, region.frame.height > 200 else {
+            findings += 1
+            print("QA_FAIL hit-no-region-\(screen)")
+            return
+        }
+        let bounds = region.frame
+        var labels = implicated
+        var direction: CGFloat = 0
+        var clipped = 0
+        var edgeLabels = Set<String>()
+        for control in app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex {
+            guard control.exists else { continue }
+            let rect = control.frame
+            guard rect.width > 0, rect.height > 0, rect.intersects(bounds),
+                  min(rect.width, rect.height) < 44 else { continue }
+            let atTop = abs(rect.minY - bounds.minY) <= 2
+            let atBottom = abs(rect.maxY - bounds.maxY) <= 2
+            let name = control.label
+            guard atTop != atBottom, !name.isEmpty, rect.width >= 44 else {
+                findings += 1
+                print("QA_FAIL small-interior-\(screen)-\(Int(rect.width))-\(Int(rect.height))")
+                continue
+            }
+            clipped += 1
+            direction = atBottom ? 1 : -1
+            labels.insert(name)
+            edgeLabels.insert(name)
+            print("QA_CHECK edge-\(screen)-\(Int(rect.minY))-\(Int(rect.height))")
+        }
+        guard implicated.isSubset(of: edgeLabels), clipped >= anonymous, clipped > 0, !labels.isEmpty, direction != 0 else {
+            findings += 1
+            print("QA_FAIL unresolved-hit-\(screen)-clipped\(clipped)-anonymous\(anonymous)")
+            return
+        }
+        moment(screen + "-edge")
+        for step in 0..<5 {
+            dragList(by: direction * (step == 0 ? 94 : 53))
+            var verified = 0
+            for name in labels {
+                let target = item(name, exact: true)
+                guard target.exists else { continue }
+                let frame = target.frame
+                print("QA_CHECK target-\(screen)-\(step)-\(Int(frame.width))-\(Int(frame.height))")
+                if frame.height >= 44, frame.width >= 44, bounds.insetBy(dx: -1, dy: -1).contains(frame),
+                   target.isHittable { verified += 1 }
+            }
+            guard verified == labels.count else { continue }
+            var errors = 0
+            try app.performAccessibilityAudit(for: .hitRegion) { _ in
+                errors += 1
+                return true
+            }
+            if errors == 0 {
+                print("QA_LIMIT clipped-hit-\(screen)-remeasured\(verified)-audit-passed")
+                moment(screen + "-full")
+                return
+            }
+        }
+        findings += 1
+        print("QA_FAIL hit-recheck-\(screen)")
+    }
+
     private func scrollTo(_ label: String, _ name: String) -> XCUIElement {
         let target = item(label)
-        for step in 0..<13 {
-            if target.exists, target.isHittable { return target }
-            if step == 4 || step == 10 { moment("scroll-" + name + (step == 4 ? "-first" : "-later")) }
-            let view = app.windows.firstMatch
-            // Stay clear of the home indicator, the leading edge and switches.
-            let start = view.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.80))
-            let stop = view.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.29))
-            start.press(forDuration: 0.08, thenDragTo: stop, withVelocity: .slow, thenHoldForDuration: 0.12)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let nearTop = ["options", "option", "appearance", "defaults"].contains(name)
+        if nearTop {
+            _ = target.waitForExistence(timeout: 4)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.55))
         }
-        if target.exists, target.isHittable { return target }
+        for step in 0..<13 {
+            if target.exists, target.isHittable, (!nearTop || target.frame.height >= 44) { return target }
+            if step == 4 || step == 10 { moment("scroll-" + name + (step == 4 ? "-first" : "-later")) }
+            var travel = min(app.frame.height * 0.42, 300)
+            if target.exists, target.frame.height > 0 {
+                travel = target.frame.midY < app.frame.midY ? -134 : 134
+            } else if nearTop && (step < 2 || step == 6 || step == 7) {
+                travel = -travel
+            }
+            dragList(by: travel)
+        }
         moment("miss-" + name)
-        XCTFail("Expected \(name)")
+        XCTFail("Expected tappable \(name)")
         return target
     }
 
@@ -188,6 +265,8 @@ final class LayoutTests: JourneyBase {
         _ = scrollTo("Appearance", "appearance")
         try inspect("settings")
         scrollTo("Editing & saving", "defaults").tap()
+        _ = see("Default camera", "options-open", timeout: 18)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.65))
         _ = scrollTo("Use last ranges", "options")
         try inspect("defaults")
         let opt = scrollTo("Use last ranges", "option")
@@ -202,9 +281,9 @@ final class LayoutTests: JourneyBase {
         } else {
             print("QA_LIMIT switch-value")
         }
-        rotate(.landscapeRight, "defaults-wide")
+        let wide = rotate(.landscapeRight, "defaults-wide")
         _ = scrollTo("Pause batch on error", "pause")
-        moment("end-wide")
+        moment(wide ? "end-wide" : "end-still-portrait")
         rotate(.portrait, "end")
         goBack("Back to Settings", name: "return-settings", destination: "Editing & saving")
         goBack("Back to Home", name: "return-home", destination: home)

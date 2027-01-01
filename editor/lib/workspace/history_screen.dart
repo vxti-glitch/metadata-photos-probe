@@ -218,6 +218,7 @@ class RunDetails extends StatelessWidget {
     final choose = c.selected == null || c.selected?.processing != null;
     final choice = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -227,10 +228,7 @@ class RunDetails extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SectionLabel('Reuse shared settings'),
-              const Footnote(
-                'Reuses common values and removals. Coordinates, direction and text descriptions stay out. Review dates and camera details before processing.',
-              ),
-              const SizedBox(height: 12),
+
               InsetGroup(
                 children: [
                   if (!choose)
@@ -261,6 +259,9 @@ class RunDetails extends StatelessWidget {
                       ),
                     ),
                 ],
+              ),
+              const Footnote(
+                'Reuses shared changes and removals. Location and description values stay out. Review dates and camera details.',
               ),
             ],
           ),

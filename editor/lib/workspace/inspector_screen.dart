@@ -215,54 +215,72 @@ class _InspectorScreenState extends State<InspectorScreen> {
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
-        child: FractionallySizedBox(
-          heightFactor: .78,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Review report',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                          ),
+        child: LayoutBuilder(
+          builder: (context, limits) {
+            final compact = limits.maxHeight < 440;
+            final cancel = TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            );
+            return FractionallySizedBox(
+              heightFactor: compact ? 1 : .78,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Review report',
+                                    style: TextStyle(
+                                      fontSize: compact ? 18 : 22,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (compact) cancel,
+                              ],
+                            ),
+                            const Footnote(
+                              'Includes the filename and any readable names or locations.',
+                            ),
+                            const SizedBox(height: 14),
+                            SelectableText(
+                              action == 'json'
+                                  ? data.jsonText()
+                                  : lines.join('\n'),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                height: 1.45,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 8),
-                        const Footnote(
-                          'This report includes the original filename and any readable names or location tags. Review it before sharing.',
-                        ),
-                        const SizedBox(height: 14),
-                        SelectableText(
-                          action == 'json' ? data.jsonText() : lines.join('\n'),
-                          style: const TextStyle(fontSize: 13.5, height: 1.45),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    MainAction(
+                      label: action == 'copy'
+                          ? 'Copy report'
+                          : 'Save report to Files',
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                    ),
+                    if (!compact) cancel,
+                  ],
                 ),
-                const SizedBox(height: 8),
-                MainAction(
-                  label: action == 'copy'
-                      ? 'Copy report'
-                      : 'Save report to Files',
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel'),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
       ),
     );

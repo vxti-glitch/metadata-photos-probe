@@ -158,6 +158,8 @@ def extract(file, output, step=1500, extra=None):
             str(selector),
             "-fps_mode",
             "passthrough",
+            "-enc_time_base:v",
+            "filter",
             "-start_number",
             "0",
             "-threads:v",

@@ -42,7 +42,7 @@ def required(job):
         stages.update(
             (
                 BASE
-                + " boot analyze compile wire format install signature device-summary"
+                + " boot analyze compile wire format install springboard signature device-summary"
             ).split()
         )
         captures = UI[mode].split()

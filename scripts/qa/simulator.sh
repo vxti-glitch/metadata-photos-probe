@@ -58,6 +58,7 @@ phase compile "${target[@]}" build-for-testing
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 phase boot xcrun simctl bootstatus "$device" -b
 phase install xcrun simctl install "$device" "$app_path"
+phase springboard python3 "$qa_path/ready.py" "$device"
 phase signature /usr/bin/codesign -d -vvv --entitlements - "$app_path"
 phase flutter-info "$qa_sdk/flutter" --suppress-analytics --version --machine
 recorder=
@@ -74,7 +75,9 @@ ui_run() {
   local video="$QA_PRIVATE/$lane.mov" bundle="$QA_PRIVATE/$lane.xcresult"
   xcrun simctl io "$device" recordVideo --codec=h264 "$video" > "$QA_PRIVATE/record-$lane.log" 2>&1 &
   recorder=$!
-  phase "$lane" python3 "$qa_path/bounded.py" 600 "${target[@]}" "-only-testing:RunnerUITests/$suite/$name" -resultBundlePath "$bundle" test-without-building || qa_failed=1
+  local budget=600
+  if [[ "$lane" == layout ]]; then budget=825; fi
+  phase "$lane" python3 "$qa_path/bounded.py" "$budget" "${target[@]}" "-only-testing:RunnerUITests/$suite/$name" -resultBundlePath "$bundle" test-without-building || qa_failed=1
   stop_record
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/$lane.log" 1 "$name" || qa_failed=1
   phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
