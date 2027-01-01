@@ -948,7 +948,11 @@ class _Drive {
       'duplicate-prevented',
     );
     c.dismissMessage();
-    await sendTo('bundle', to: Destination.archive);
+    if (phase == 'restart') {
+      await exportThroughReview(copies, acknowledged);
+    } else {
+      await sendTo('bundle', to: Destination.archive);
+    }
     check(
       c.error == null &&
           c.receipts
@@ -963,6 +967,97 @@ class _Drive {
       'zip-saved',
     );
     await shot('saved');
+  }
+
+  Future<void> exportThroughReview(
+    List<MediaSession> copies,
+    Set<String> incomplete,
+  ) async {
+    await tap('saveReady');
+    await waitFor(() => key('chooseDestination').evaluate().length == 1);
+    await shot('destination');
+    await tap('clear-all', finder: find.text('Clear selection'));
+    await waitFor(() => find.text('0 copies selected').evaluate().isNotEmpty);
+    bool enabled() =>
+        driver.widget<MainAction>(key('deliverSelection')).onPressed != null;
+    check(!enabled(), 'empty-held');
+    await tap('restore-all', finder: find.text('Select all'));
+    await waitFor(() => find.text('50 copies selected').evaluate().isNotEmpty);
+    check(!enabled() && incomplete.isNotEmpty, 'limited-held');
+    await tap('chooseDestination');
+    await shot('destinations');
+    await tap('archive-option', finder: key('pick_archive'));
+    await waitFor(() => find.text('ZIP archive').evaluate().length == 1);
+    await shot('archive');
+    final list = find
+        .descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    var count = 0;
+    for (final copy in copies) {
+      final id = copy.processing!.id;
+      if (!incomplete.contains(id)) continue;
+      stage('show-limitation');
+      final accept = key('acceptOutput_$id');
+      if (accept.evaluate().isEmpty) {
+        await driver.scrollUntilVisible(
+          accept,
+          320,
+          scrollable: list,
+          maxScrolls: 30,
+          duration: const Duration(milliseconds: 110),
+        );
+      }
+      check(!enabled(), 'not-all-accepted');
+      if (count == 0) {
+        await Scrollable.ensureVisible(
+          accept.evaluate().single,
+          alignment: .65,
+          duration: const Duration(milliseconds: 220),
+        );
+        await shot('partial-check');
+      }
+      await tap('accept', finder: accept);
+      await driver.pump(const Duration(milliseconds: 180));
+      check(driver.widget<CheckboxListTile>(accept).value == true, 'accepted');
+      count++;
+    }
+    check(count == incomplete.length && enabled(), 'reviewed-all');
+    event('accepted', count);
+    file('sink').writeAsStringSync('bundle');
+    await shot('accepted');
+    await tap('deliverSelection');
+    if (c.preferences.confirmSave) await tap('confirmDelivery');
+    await waitFor(
+      () =>
+          !c.busy &&
+          c.receipts
+                  .where(
+                    (r) =>
+                        r.destination == Destination.archive &&
+                        r.outcome == SaveOutcome.saved,
+                  )
+                  .length ==
+              50,
+      seconds: 180,
+    );
+    await shot('zip-confirmed');
+    await tap('deliverSelection');
+    await waitFor(() => key('confirmDelivery').evaluate().length == 1);
+    check(
+      find.text('Send another copy?').evaluate().isNotEmpty,
+      'repeat-guard',
+    );
+    await shot('duplicate');
+    await tap('cancel-repeat', finder: find.text('Cancel').last);
+    await waitFor(() => key('confirmDelivery').evaluate().isEmpty);
+    await driver.pump(const Duration(milliseconds: 420));
+    check(!c.busy && c.error == null, 'repeat-dismissed');
+    Navigator.of(key('deliverSelection').evaluate().single).pop();
+    await waitFor(() => key('saveReady').evaluate().isNotEmpty);
+    event('reviewed-zip');
   }
 
   Future<void> tapPause() async {

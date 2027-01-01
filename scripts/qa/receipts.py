@@ -467,7 +467,10 @@ def verify(directory, job, summary):
         c = read("checks")
         result = c["readback"]
         if mode == "Driven":
-            expect(result["confirmedNames"] == 50, "custom names")
+            expect(
+                result["confirmedNames"] == 50 and result["zipControls"] is True,
+                "custom names and ZIP review",
+            )
         if mode == "Workflows":
             expect(result["files"] >= 3 and result["rejected"] >= 2, "partial batch")
         else:

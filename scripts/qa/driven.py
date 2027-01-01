@@ -331,6 +331,13 @@ def independent(private, root, workspace):
         require(
             any(row[1] == "named" for row in report["checkpoint"]["events"])
             and any(row[1] == "checked-plan" for row in report["restart"]["events"])
+            and any(row[1] == "reviewed-zip" for row in report["restart"]["events"])
+            and any(
+                row[1] == "accepted"
+                and row[2] == sum(r["status"] == "incomplete" for r in records)
+                and row[2] > 0
+                for row in report["restart"]["events"]
+            )
             and {Path(name).stem for name in names}
             == {f"Lab_{index:04}" for index in range(41, 91)},
             "counter and plan confirmation",
@@ -407,6 +414,7 @@ def independent(private, root, workspace):
         files=50,
         zip=50,
         shared=True,
+        zipControls=reviewed,
         confirmedNames=50 if reviewed else 0,
         formats=dict(Counter(r["kind"] for r in records)),
         status=dict(Counter(r["status"] for r in records)),

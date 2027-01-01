@@ -226,11 +226,12 @@ void main() {
                 id: '00000000-0000-4000-8000-000000000004',
               ),
             ];
-          if (!recognized)
+          if (!recognized) {
             bridge.nextHostDevice = {
               'hardware': 'Unknown99,1',
               'model': 'Unknown phone',
             };
+          }
           final controller = await mountBatch(tester, bridge);
           await expandManualEditing(tester);
           await tap(tester, 'advancedMetadata');
