@@ -135,25 +135,41 @@ def timestamps(path):
             "-select_streams",
             "v:0",
             "-show_entries",
-            "frame=best_effort_timestamp_time:stream=codec_name,time_base,duration,height,width",
+            "frame=pts_time,best_effort_timestamp_time:stream=codec_name,time_base,duration,height,width",
             "-of",
             "json",
             path,
         )
     )
     stream = data["streams"][0]
-    timeline = [float(frame["best_effort_timestamp_time"]) for frame in data["frames"]]
+    timeline = [
+        float(
+            frame["pts_time"]
+            if "pts_time" in frame
+            else frame["best_effort_timestamp_time"]
+        )
+        for frame in data["frames"]
+    ]
     if len(timeline) < 5 or not all(math.isfinite(t) for t in timeline):
         raise ValueError("Capture incomplete")
     return stream, timeline
 
 
 def export_movie(lane, clips, incoming, item):
+    from fractions import Fraction
+
+    import av
+
     original, source = timestamps(incoming)
     item.update(capturedFrames=len(source), sourceTimeBase=original["time_base"])
-    # Some simctl captures contain equal timestamps. Keep every frame,
-    # moving ties by one 60kHz tick and bounding any drift to 1ms.
+    # A filter graph reinitialization (e.g. when the Simulator rotates) can
+    # reset STARTPTS. Restore the independent, absolute camera clock to each
+    # encoded packet. No input metadata, EXIF, audio or other streams survive.
+    item["sourceReversals"] = sum(b < a for a, b in zip(source, source[1:]))
+    item["sourceTies"] = sum(b == a for a, b in zip(source, source[1:]))
+    item["sourceSpanUs"] = round((source[-1] - source[0]) * 1000000)
     video = PRIVATE / (lane + "-verified.mp4")
+    raw = PRIVATE / (lane + "-pictures.h264")
     execute(
         "ffmpeg",
         "-nostdin",
@@ -172,7 +188,7 @@ def export_movie(lane, clips, incoming, item):
         "-sn",
         "-dn",
         "-vf",
-        r"scale=540:-2:flags=lanczos,settb=expr=1/60000,setpts=if(isnan(PREV_OUTPTS)\,PTS-STARTPTS\,max(PTS-STARTPTS\,PREV_OUTPTS+1))",
+        "scale=540:-2:flags=lanczos,settb=1/30,setpts=N",
         "-fps_mode",
         "passthrough",
         "-enc_time_base:v",
@@ -187,11 +203,46 @@ def export_movie(lane, clips, incoming, item):
         "18",
         "-preset",
         "veryfast",
-        "-movflags",
-        "+faststart",
+        "-f",
+        "h264",
         "-n",
-        video,
+        raw,
     )
+    base = Fraction(1, 60000)
+    prev = -1
+    n = 0
+    with av.open(
+        str(raw), mode="r", format="h264", options={"protocol_whitelist": "file"}
+    ) as pictures:
+        with av.open(
+            str(video),
+            mode="w",
+            format="mp4",
+            options={"video_track_timescale": "60000", "movflags": "+faststart"},
+        ) as movie:
+            track = movie.add_stream_from_template(pictures.streams.video[0])
+            track.time_base = base
+            for packet in pictures.demux(video=0):
+                if not packet.size:
+                    continue
+                if n >= len(source):
+                    raise ValueError("Extra encoded frame")
+                pts = max(prev + 1, round((source[n] - source[0]) * 60000))
+                packet.pts = pts
+                packet.dts = pts
+                packet.duration = (
+                    max(1, round((source[n + 1] - source[0]) * 60000) - pts)
+                    if n + 1 < len(source)
+                    else 1000
+                )
+                packet.time_base = base
+                packet.stream = track
+                movie.mux(packet)
+                n += 1
+                prev = pts
+    item["packets"] = n
+    if n != len(source):
+        raise ValueError("Dropped encoded frames")
     output, times = timestamps(video)
     item.update(output)
     item["nb_read_frames"] = str(len(times))

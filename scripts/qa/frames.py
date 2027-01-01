@@ -139,7 +139,9 @@ def extract(file, output, step=1500, extra=None):
             [f"between(n\\,{a}\\,{b})" if b > a else f"eq(n\\,{a})" for a, b in groups]
         )
         selector = output / "selection.filter"
-        selector.write_text(filt + "\n", encoding="ascii")
+        # File names use the original timestamps. Give the PNG encoder a
+        # dense counter to avoid equal DTS when writing sub-frame intervals.
+        selector.write_text(filt + ",settb=1/25,setpts=N\n", encoding="ascii")
         command = [
             ffmpeg(),
             "-hide_banner",

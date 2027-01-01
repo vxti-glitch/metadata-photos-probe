@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file: data:; media-src 'self' file:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>Metadata Editor · Quality review</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#11253c;--dim:#50627b;--edge:#dfe5ee;--green:#106c54;--red:#a92837;--blue:#165aba;--paper:#f4f7fa;--white:#fff;--accent:#066de2;--nav:#092039}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,sans-serif}
+nav{background:var(--nav);color:#fff}
+nav>div,main,footer{max-width:1336px;margin:auto;padding:0 36px}
+nav>div,.row,.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+nav>div{min-height:72px}
+nav a{color:#d4e0ef;padding:12px 4px;font-size:14px}
+nav strong{margin-right:auto;display:flex;align-items:center;gap:12px;font-size:18px;letter-spacing:-.3px}
+nav span{color:#a0b6ce;font-size:12px;font-weight:500;border-left:1px solid #607386;padding-left:13px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(29px,3.3vw,44px);line-height:1.1;letter-spacing:-1.65px}
+h2{font-size:21px;letter-spacing:-.45px;line-height:1.33;margin-bottom:5px}
+h3{font-size:17px;margin-bottom:7px}
+a{color:var(--blue);text-underline-offset:3px;text-decoration:none}
+a:hover{text-decoration:underline}
+a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #de8612;outline-offset:3px}
+.eyebrow,th,.stamp{font-weight:650;letter-spacing:1.15px;text-transform:uppercase;font-size:11px}
+.eyebrow{color:var(--blue);margin-bottom:9px}
+.muted,small,figcaption,.table td:last-child{color:var(--dim)}
+.banner{padding:34px 1px 21px;display:flex;justify-content:space-between;gap:22px;align-items:flex-end;flex-wrap:wrap}
+.banner p{margin-top:9px}
+.stamp,.badge{display:inline-block;padding:4px 11px;border-radius:99px;background:#e1efff;color:var(--blue);letter-spacing:.2px;white-space:nowrap}
+.stamp{padding:7px 13px;letter-spacing:.75px}
+.badge{font-size:12px;font-weight:620}
+.good{color:var(--green);background:#dcf4e9}
+.bad{color:var(--red);background:#ffeaed}
+.warn{color:#8c4b00;background:#fff0d4}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
+.two{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.kpi,.panel,details,figure{border:1px solid var(--edge);background:var(--white);border-radius:16px;min-width:0;overflow:hidden}
+.kpi,.panel{padding:21px 23px}
+.kpi{display:flex;flex-direction:column;gap:3px}
+.kpi b{font-size:33px;letter-spacing:-1.4px;line-height:1.2}
+.kpi .eyebrow{color:var(--dim);margin-bottom:6px}
+.kpi small{font-size:13px}
+code,.mono,pre{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+code{background:#e8eef4;padding:3px 6px;border-radius:5px}
+.panel>p{color:var(--dim);font-size:14px}
+section{margin-top:23px;scroll-margin:16px}
+.panel .row,.row.between{justify-content:space-between}
+.row.wrap{margin-top:10px;gap:7px;align-items:baseline}
+.scroll{max-height:510px;overflow:auto;margin-top:15px}
+table{font-size:14px;border-collapse:collapse;text-align:left;width:100%;font-variant-numeric:tabular-nums}
+th{color:var(--dim);position:sticky;top:0;background:var(--white);white-space:nowrap}
+td,th{padding:11px 12px 11px 0;vertical-align:top;border-bottom:1px solid var(--edge)}
+tr:last-of-type td{border-bottom:0}
+td{overflow-wrap:anywhere}
+.score{min-width:110px;font-variant-numeric:tabular-nums}
+meter{width:100%;height:13px;display:block}
+meter::-webkit-meter-bar{background:#edf1f7;border:none}
+meter::-webkit-meter-optimum-value{background:var(--accent)}
+.call{border-left:3px solid var(--accent);padding-left:14px;margin:16px 0;font-size:14px}
+.call p+p{margin-top:5px}
+ul,ol{padding-left:22px;margin:12px 0 4px}
+li{margin:6px 0}
+details{margin-top:12px;border-radius:10px}
+summary{padding:13px 16px;cursor:pointer;font-weight:600}
+details[open]>summary{border-bottom:1px solid var(--edge)}
+details>div,details>pre{padding:16px}
+details .scroll{margin:0 13px}
+pre{margin:0;white-space:pre-wrap;max-height:420px;overflow:auto}
+.tools{margin:14px 0}
+select,input{font:inherit;background:var(--white);color:var(--ink);border:1px solid #b3c1d2;padding:9px 12px;border-radius:9px;max-width:100%}
+input{flex:1;min-width:10em}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(202px,100%),1fr));gap:15px}
+.gallery.clips{grid-template-columns:repeat(auto-fill,minmax(min(254px,100%),1fr))}
+figure{margin:0;background:#ecf1f6;padding:10px}
+figure img,video{display:block;object-fit:contain;width:100%;height:355px}
+video{background:#0b1728;border-radius:9px;height:390px}
+figcaption{font-size:13px;overflow-wrap:anywhere;padding:8px 2px 0}
+footer{padding-top:24px;padding-bottom:48px;color:var(--dim)}
+[hidden]{display:none!important}
+@media(max-width:990px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:100%}nav>div,main,footer{padding-left:18px;padding-right:18px}}
+@media(max-width:620px){nav>div{padding-top:16px;gap:7px}nav strong{width:100%}nav a{padding:7px 2px 11px}.banner{gap:12px;padding:24px 0 14px}.grid{gap:10px}.panel,.kpi{padding:14px}.kpi b{font-size:26px}.kpi small{font-size:12px}section{margin-top:15px}.gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}figure{padding:5px}figure img{height:280px}}
+@media print{nav a,.tools,.gallery,video{display:none}body{background:#fff}.scroll{max-height:none;overflow:visible}section{break-inside:avoid}details{display:none}}
+</style></head>
+<body><nav><div>
+<strong><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#203c59"/><path d="M7 14V7h7m12 0h7v7m0 12v7h-7m-12 0H7v-7m10-12h9m-12 6h9m-9 6h6" stroke="white" stroke-width="2.8" opacity=".97" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="14" r="2" fill="#4cb5ff"/></svg>Metadata Editor<span>LOCAL QA</span></strong>
+<a href="#results">Results</a><a href="#devices">Devices</a><a href="#review">Review</a><a href="#media">Media</a><a href="#evidence">Evidence</a><a href="#phone">iPhone</a>
+</div></nav>
+<main><div id="hero"></div>
+<section class="grid two" id="results"><article class="panel" id="tests"></article><article class="panel" id="coverage"></article></section>
+<section id="devices" class="panel"></section>
+<section id="review" class="panel"></section>
+<section id="cases" class="panel"><h2>Test explorer</h2><p>Search by feature, test method or file.</p>
+<div class="tools"><input id="q" type="search" aria-label="Filter cases" placeholder="Search cases"><select id="env" aria-label="Environment"></select><select id="state" aria-label="Outcome"></select><span id="found" role="status"></span></div><div id="records"></div></section>
+<section id="media" class="panel"></section>
+<section id="evidence" class="panel"><h2>Visual evidence</h2><p id="reviewed"></p><div id="compare"></div><div class="tools"><select id="lane" aria-label="Device lane"></select><select id="screen" aria-label="Screen group"></select><input id="filter" type="search" aria-label="Find screens" placeholder="Filter by screen name"></div><div class="gallery" id="images"></div><div class="gallery clips" id="movies"></div></section>
+<section id="history" class="panel"></section>
+<section id="phone" class="panel"></section></main>
+<footer class="row"><a href="QA-REPORT.md">Summary</a><a href="QA-STATUS.json">Machine results</a><a href="QA-COVERAGE.md">Coverage</a><a href="QA-VISUAL-REVIEW.md">Review log</a><a href="QA-BUG-REGISTER.md">Defect register</a><a href="QA-DEVICE-MATRIX.md">Device matrix</a><a href="QA-PHYSICAL-IPHONE-CHECKLIST.md">iPhone checks</a></footer>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), html=(id,v)=>{$(id).innerHTML=v}, uniq=a=>[...new Set(a)].sort(), R=JSON.parse($('data').textContent), C=R.campaign, S=C.source, V=R.review,W=R.workflow, N=R.total;
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const badge=(v,css='')=>'<span class="badge '+css+'">'+esc(v)+'</span>', pass=x=>badge(x?'Pass':'Failed',x?'good':'bad');
+const table=(titles,rows,empty='No recorded results for this scope.')=>!rows.length?'<p class="muted">'+esc(empty)+'</p>':'<div class="scroll"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+esc(t)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(t=>'<td>'+t+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+const sum=(o,field)=>o.reduce((n,x)=>n+(x[field]||0),0), count=n=>(n||0).toLocaleString('en-US');
+const gh=(u,label)=>String(u).startsWith('https://github.com/'+R.repository+'/actions/runs/')?'<a rel="noreferrer" href="'+esc(u)+'">'+esc(label)+' ↗</a>':esc(label);
+const dump=(k,v)=>'<details><summary>'+esc(k)+'</summary><pre>'+esc(JSON.stringify(v,null,2))+'</pre></details>';
+const list=v=>'<ul>'+(v??[]).map(i=>'<li>'+esc(i)+'</li>').join('')+'</ul>';
+const kpi=(title,n,note)=>'<div class="kpi"><div class="eyebrow">'+esc(title)+'</div><b>'+esc(n)+'</b><small>'+esc(note)+'</small></div>';
+const opts=(id,first,vals)=>html(id,'<option value="">'+esc(first)+'</option>'+uniq(vals).map(v=>'<option>'+esc(v)+'</option>').join(''));
+const file=s=>s.split('/').map(encodeURIComponent).join('/');
+html('hero','<div class="banner"><div><div class="eyebrow">'+esc(C.target)+' / '+esc(C.mode)+' · '+esc(C.start.substring(0,16).replace('T',' '))+' UTC</div><h1>Quality review <span style="color:#657389">'+esc(S.version)+'</span></h1><p class="muted">'+esc(S.branch)+' · <code title="'+esc(S.sha)+'">'+esc(S.sha.slice(0,12))+'</code> '+(S.dirty?badge('Local edits','warn'):'')+'</p></div><div class="stamp '+(R.passed?'good':'bad')+'">'+(R.passed?'Selected checks passed':'Failed or incomplete')+'</div></div>'+
+'<div class="grid">'+kpi('Named cases',count(N.unique),count(N.executions)+' executions across all layers')+kpi('Passed',count(N.passed),count(N.failed)+' failed · '+count(N.skipped)+' skipped')+kpi('Simulators',count(R.lanes.filter(j=>j.runtime!=='—').length),count(R.lanes.length)+' Apple jobs recorded')+kpi('Captures',count(R.screens.length),count(R.clips.length)+' recordings · '+count(sum(R.clips,'decoded'))+' frames decoded')+'</div>'+(C.error?'<div class="call">'+esc(C.error)+'</div>':''));
+html('tests','<h2>Execution layers</h2><p>Each repeat counts once in its layer. A case can run in multiple environments.</p>'+table(['Layer','Distinct','Passed','Failed','Skipped'],Object.entries(R.totals).map(([k,v])=>[esc(k),count(v.unique),count(v.passed),count(v.failed),count(v.skipped)]))+
+'<details><summary>Local checks and timings</summary>'+table(['Stage','Status','Seconds'],Object.entries(R.windows.stages||{}).map(([n,s])=>[esc(n),pass(s.passed),esc(s.seconds)]))+'</details>'+dump('Build provenance',C));
+html('coverage','<h2>Line coverage</h2><p>Each tool uses its own instrumented source set.</p>'+table(['Measured scope','Covered lines'],Object.entries(R.coverage).map(([k,d])=>[esc(k),'<div class="score">'+(d.covered*100/d.lines).toFixed(2)+'% · '+count(d.covered)+' / '+count(d.lines)+'<meter min="0" max="'+Number(d.lines)+'" value="'+Number(d.covered)+'"></meter></div>']))+'<div class="call">'+esc(V.recommendation||'Device qualification pending. Automated checks do not establish sideload or physical performance.')+'</div>'+dump('Environment',R.windows.environment||{})+'<p><a href="QA-COVERAGE.md">Uncovered files and lines →</a></p>');
+html('devices','<div class="row between"><h2>Apple execution</h2>'+gh(W.html_url,W.id?'Actions run '+W.id:'')+'</div><p>'+esc(R.repository)+' · '+(sum(W.jobs||[],'seconds')/60).toFixed(1)+' job minutes recorded across all runners</p>'+table(['Job','Mode','macOS','Xcode','Device','iOS','Time','Status'],R.lanes.map(j=>[gh(j.url,j.name),esc(j.mode),esc(j.os),esc(j.xcode),esc(j.model),esc(j.runtime),esc(j.seconds)+' s',pass(j.status==='success')]))+R.lanes.map(j=>dump(j.name+' · phases, measurements and diagnostic limits',j)).join(''));
+let issues=V.bugs||[];
+html('review','<h2>Engineering review</h2><p>'+esc(V.recommendation||'Findings require review against the actual evidence.')+'</p>'+list(V.readiness)+list(V.findings)+list(V.limitations)+'<div class="tools"><select id="sev" aria-label="Defect severity"></select></div><div id="bugs"></div>');
+opts('sev','All severities',issues.map(r=>r.severity));
+function bugs(){const b=issues.filter(r=>!$('sev').value||r.severity===$('sev').value);html('bugs',b.length?b.map(r=>dump(r.id+' · '+r.severity+' · '+r.title+' · '+r.status,r)).join(''):'<p class="muted">No adjudicated entries for this filter.</p>')}
+$('sev').onchange=bugs;bugs();
+opts('env','All layers',R.cases.map(r=>r.layer));opts('state','All outcomes',R.cases.map(r=>r.result));
+function cases(){const q=$('q').value.toLowerCase(),rows=R.cases.filter(r=>(!$('env').value||$('env').value===r.layer)&&(!$('state').value||$('state').value===r.result)&&[r.feature,r.suite,r.case].join(' ').toLowerCase().includes(q));$('found').textContent=count(rows.length)+' entries';html('records',table(['Layer','Suite','Feature','Test','Result'],rows.map(r=>[esc(r.layer),esc(r.suite),esc(r.feature),esc(r.case.split('::').pop()),badge(r.result,r.result==='passed'?'good':'bad')])))}
+['q','env','state'].forEach(id=>$(id).oninput=cases);cases();
+html('media','<h2>Media, recovery and performance</h2><p>Independent reader totals and measured events stay separate from test counts.</p>'+Object.entries(R.checks).map(([k,d])=>dump(k+' · '+Object.keys(d).slice(0,5).join(', '),d)).join('')+dump('Local metrics and fixture controls',{controls:R.windows.stages?.corpus,...R.measurements})+dump('Recorded journey markers',R.journeys));
+function fig(path,title){return '<figure><a href="'+file(path)+'"><img loading="lazy" src="'+file(path)+'" alt="'+esc(title)+'"></a><figcaption>'+esc(title)+'</figcaption></figure>'}
+$('reviewed').textContent=(V.visual||[]).length+' review entries. '+count(sum(R.clips,'selected'))+' selected frames. Capture totals below are independent of personal review.';
+html('compare',(V.comparisons||[]).map(r=>'<h3>'+esc(r.name)+'</h3><div class="gallery">'+fig(r.before,'Before')+fig(r.after,'After')+'</div>').join('')+(V.visual||[]).map(r=>dump(r.name+' · '+r.outcome,r)).join(''));
+opts('lane','All devices',R.screens.map(s=>s.where));opts('screen','All groups',R.screens.map(s=>s.suite));
+function gallery(){const show=s=>(!$('lane').value||$('lane').value===s.where)&&(!$('screen').value||$('screen').value===s.suite)&&s.name.includes($('filter').value.toLowerCase());
+const choices=R.screens.filter(show).sort((a,b)=>a.name.localeCompare(b.name));
+html('images',choices.map(s=>fig(s.path,s.where+' · '+s.name)).join(''));html('movies',R.clips.filter(s=>s.path&&show({...s,suite:s.name})).map(s=>'<figure><video controls preload="none" muted playsinline aria-label="'+esc(s.name)+'" src="'+file(s.path)+'"></video><figcaption>'+esc(s.where+' · '+s.name+' · '+s.seconds+'s · '+s.decoded+' frames')+(s.inspection?' · <a href="'+file(s.inspection)+'">timing</a>':'')+'</figcaption></figure>').join(''))}
+['filter','lane','screen'].forEach(id=>$(id).oninput=gallery);gallery();
+html('history','<h2>Previous comparable checks</h2>'+table(['UTC','Commit','Executions','Passed','Dart','Outcome'],R.history.map(r=>[esc(r.date),esc(r.sha.slice(0,10)),count(r.tests.executions),count(r.tests.passed),esc(r.dart),pass(r.passed)]),'No earlier run with the same mode and scope here.'));
+html('phone','<h2>Physical iPhone checks</h2><p>Deferred until an authorized hardware session.</p>'+list(R.phone));
+</script></body></html>

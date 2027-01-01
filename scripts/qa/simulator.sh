@@ -18,6 +18,7 @@ if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
   phase independent-tools brew install --quiet ffmpeg
+  phase python-tools python3 -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r scripts/qa/readers.txt
 else
   readers
 fi
@@ -105,6 +106,16 @@ if [[ "$QA_MODE" == Visual ]]; then
   phase appearance xcrun simctl ui "$device" appearance "$style"
   phase text-scale xcrun simctl ui "$device" content_size "$level"
   ui_run layout LayoutTests testRotationAndAccessibility
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
+if [[ "$QA_MODE" == Keychain ]]; then
+  ui_run startup LaunchTests testActivationAfterColdRelaunchAndResume
+  ui_run admission JourneyTests testAdmissionAndAppearance
+  ui_run renewal PickerTests testInterruptedActivationAndRevocation
+  bundle="$QA_PRIVATE/license.xcresult"
+  phase license "${target[@]}" -only-testing:RunnerTests/ZlarpLicenseTests -resultBundlePath "$bundle" test-without-building || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/license.log" 24 testKeychainRoundTripAndColdIdentityWithoutNetwork testMalformedKeychainRecordNeverAllowsAccess || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

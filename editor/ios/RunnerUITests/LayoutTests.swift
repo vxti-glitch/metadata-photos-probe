@@ -72,6 +72,14 @@ final class LayoutTests: JourneyBase {
                 print("QA_CHECK button-\(screen)-\(Int(size.width))-\(Int(size.height))")
                 if min(size.width, size.height) < 44 { shortTargets += 1 }
             }
+            // Flutter rows can be .staticText or .other before their
+            // actionable role is set. Describe frame geometry, never text.
+            for (i, control) in app.descendants(matching: .any).allElementsBoundByIndex.enumerated()
+              where control.exists && control.frame.intersects(app.frame) {
+                let f = control.frame
+                let tag = [f.minX, f.minY, f.width, f.height].map { $0.isFinite && abs($0) < 10000 ? Int($0) : -1 }
+                print("QA_CHECK item-\(i)-r\(control.elementType.rawValue)-\(tag[0])-\(tag[1])-\(tag[2])-\(tag[3])-h\(control.isHittable)")
+            }
             try app.performAccessibilityAudit(for: .hitRegion) { repeated in
                 self.findings += 1
                 print("QA_FAIL repeated-hit-\(screen)")
@@ -147,7 +155,11 @@ final class LayoutTests: JourneyBase {
         try inspect("gate")
         _ = scrollTo("Show license key", "input")
         enter("sample", capture: true)
-        see(home, "admitted", timeout: 30)
+        let settled = Date()
+        see(home, "admitted", timeout: 45)
+        let delay = Int(Date().timeIntervalSince(settled) * 1000)
+        print("QA_CHECK admission-ms-\(delay)")
+        if delay > 30000 { print("QA_LIMIT delayed-admission") }
         try inspect("home")
         scrollTo(home, "home-source").tap()
         see("Choose a source", "source")

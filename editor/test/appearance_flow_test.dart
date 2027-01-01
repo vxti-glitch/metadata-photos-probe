@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/editor_app.dart';
@@ -41,6 +42,48 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   if (capture) setUpAll(loadAssets);
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+  for (final dark in [false, true]) {
+    testWidgets(
+      'Activation restores status bar contrast after the launch cover (dark=$dark)',
+      (t) async {
+        configure(
+          t,
+          displays[3],
+          dark: dark,
+          scale: 1.3,
+          reduce: false,
+          bold: false,
+          index: 3,
+        );
+        final bridge = FakeLicenseBridge()
+          ..pending = Completer<LicenseAccess>();
+        final c = EditorController(FakeMediaBridge());
+        addTearDown(c.dispose);
+        await t.pumpWidget(
+          MetadataEditorApp(
+            controller: c,
+            applicationBuilder: (_, child) =>
+                ZlarpLicenseGate(bridge: bridge, child: child!),
+          ),
+        );
+        await t.pump(const Duration(milliseconds: 32));
+        Brightness? top() => t.binding.renderViews.single.debugLayer
+            ?.find<SystemUiOverlayStyle>(
+              Offset(t.view.physicalSize.width / 2, 4),
+            )
+            ?.statusBarBrightness;
+        expect(top(), Brightness.dark);
+        bridge.pending!.complete(bridge.access);
+        await t.pumpAndSettle();
+        expect(find.text('Activate Metadata Editor'), findsOneWidget);
+        expect(top(), dark ? Brightness.dark : Brightness.light);
+        await t.tap(find.byType(TextField).first);
+        await t.pumpAndSettle();
+        expect(top(), dark ? Brightness.dark : Brightness.light);
+      },
+      variant: ios,
+    );
+  }
   for (final (index, scale) in [(0, 2.0), (1, 1.0), (3, 1.7), (8, 2.0)]) {
     testWidgets(
       'Diagnostics protects the error label and copy action at ${displays[index].$1} x $scale',

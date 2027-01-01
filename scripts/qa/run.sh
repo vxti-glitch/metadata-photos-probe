@@ -37,8 +37,8 @@ verify_exports() {
 }
 case "$QA_LANE" in
  native)
-   phase policy python3 scripts/test-build-scripts.py
-   phase packaging python3 scripts/editor-package-tests.py
+   phase policy python3 scripts/test-build-scripts.py -v
+   phase packaging python3 scripts/editor-package-tests.py -v
    swift_controls
    if [[ "$QA_MODE" != Native && "$QA_MODE" != Quick ]]; then
      readers

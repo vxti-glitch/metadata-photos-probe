@@ -83,6 +83,8 @@ def retrieve(run, folder):
         name = item["name"]
         if not re.fullmatch(rf"qa-{key}-macos-(15|26)-[a-z-]+", name):
             continue
+        if any(old["name"] == name for old in result):
+            raise ValueError("Duplicate lane receipt")
         if item["expired"] or item["size_in_bytes"] > 350 * 1024**2:
             raise ValueError("Expired or oversized QA receipt")
         data = api(f'artifacts/{item["id"]}/zip')
@@ -93,6 +95,7 @@ def retrieve(run, folder):
             if (
                 not all(map(allowed, filenames))
                 or len(filenames) != len(set(filenames))
+                or len({n.casefold() for n in filenames}) != len(filenames)
                 or sum(p.file_size for p in z.infolist()) > 500 * 1024**2
             ):
                 raise ValueError("Unexpected archive content")
@@ -122,8 +125,7 @@ def retrieve(run, folder):
     return result
 
 
-def main():
-    sha, run_id, base = sys.argv[1:]
+def collect(sha, run_id, base):
     if not re.fullmatch("[a-f0-9]{40}", sha):
         raise ValueError("Provide full revision")
     if run_id == "find":
@@ -207,8 +209,10 @@ def main():
         run["html_url"], run["conclusion"], len(items), "verified artifacts in", folder
     )
     if run["conclusion"] != "success" or not items or len(items) != len(jobs) - 1:
-        raise SystemExit(1)
+        return folder, False
+    return folder, True
 
 
 if __name__ == "__main__":
-    main()
+    _, ok = collect(*sys.argv[1:])
+    raise SystemExit(0 if ok else 1)

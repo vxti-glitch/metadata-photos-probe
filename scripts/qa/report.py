@@ -1,0 +1,530 @@
+"""Python 3.12 · report.py · Offline QA receipts, evidence browser and reviewed findings."""
+
+import argparse
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+from local import TOOLS, load, save
+from remote import REPO
+
+PHONE = [
+    "Use the authorized sideload signer. Check the team, bundle ID and entitlements, install on a clean physical phone, reopen after a reboot and confirm a signed in-place upgrade retains accessible prior work.",
+    "After an approved activation, relaunch offline and after lock or restart. Confirm Keychain identity survives the actual signer and device protection settings. No customer key belongs in QA evidence.",
+    "Capture fresh front and rear camera media. Check automatic lens selection, a real HEIC, variable frame rate and HDR recording on device. Keep all originals.",
+    "With Optimize Storage enabled, import a cloud-only item from Photos. Interrupt the network, recover, export via Files, sync with iCloud and inspect the new copy in Photos on the intended device.",
+    "Compare Info for model, lens, date, time zone, GPS presence or removal, resolution and app attribution. Play the beginning, middle and end on HDR hardware and check audio sync, color and rotation.",
+    "Complete a mixed batch on a lower-memory device. Interrupt, lock, resume and retry once. Confirm every successful copy appears once, watch thermal pressure and check free space recovers after cleanup.",
+    "Check VoiceOver rotor, system haptics, motion comfort, real keyboard and hardware safe areas at large text on the phone.",
+]
+
+
+def read(path):
+    return load(path) if path.exists() else {}
+
+
+def out(folder, name, content):
+    (folder / name).write_text(content.strip() + "\n", encoding="utf8", newline="\n")
+
+
+def ratio(c):
+    return (
+        f'{c["covered"]:,} / {c["lines"]:,} ({100*c["covered"]/c["lines"]:.2f}%)'
+        if c.get("lines")
+        else "Not measured"
+    )
+
+
+def relative(folder, file):
+    return file.resolve().relative_to(folder.resolve()).as_posix()
+
+
+def text(s):
+    return str(s).replace("\n", " ").replace("|", "\\|")
+
+
+def mdtable(keys, rows):
+    lines = [" | ".join(keys), " | ".join(["---"] * len(keys))]
+    for row in rows:
+        lines.append(" | ".join(text(v) for v in row))
+    return "\n".join(lines) if len(lines) > 2 else "No evidence recorded."
+
+
+def nameOf(environment, test):
+    if "::" not in test:
+        return environment
+    name = (
+        test.split("::")[0]
+        .rsplit("/", 1)[-1]
+        .replace("_test.dart", "")
+        .removesuffix(".dart")
+        .replace("_", " ")
+    )
+    if "." in name and not name.endswith(".py"):
+        name = re.sub(
+            r"(?<!^)(?=[A-Z])", " ", name.rsplit(".", 1)[-1].removesuffix("Tests")
+        ).strip()
+    return name or environment
+
+
+def compile_results(folder):
+    campaign = load(folder / "campaign.json")
+    src = campaign["source"]
+    runroot = folder / campaign.get("run", "not-collected")
+    run = read(runroot / "run.json")
+    w = folder / "windows"
+    local = read(w / "local.json")
+    reviewed = read(folder / "review.json")
+    if reviewed and reviewed.get("sha") != src["sha"]:
+        raise ValueError("Notes belong to another revision")
+    items = []
+    lanes = []
+    screens = []
+    clips = []
+    coverage = {}
+    highlights = {}
+    checks = {}
+    events = []
+
+    def add(plane, stage, identifier, status, duration=None):
+        items.append(
+            dict(
+                layer=plane,
+                suite=stage,
+                case=identifier,
+                result=status,
+                seconds=duration,
+                feature=nameOf(plane, identifier),
+            )
+        )
+
+    for key, stage in local.get("stages", {}).items():
+        path = w / (key + ".cases.json")
+        if path.is_file():
+            for identity, verdict in load(path):
+                layer = (
+                    "Infrastructure"
+                    if key == "self-check"
+                    else ("Windows" if identity.startswith("scripts/") else "Flutter")
+                )
+                add(layer, key, identity, verdict)
+        if stage.get("metrics"):
+            highlights[key] = stage["metrics"]
+    if "coverage" in local:
+        coverage["Dart · Flutter"] = local["coverage"]
+    for f in sorted(w.glob("*/*.png")):
+        if f.parent.name not in {
+            "fixtures",
+            "inputs",
+            "generated",
+            "controls",
+            "corpus",
+            "tmp",
+        }:
+            screens.append(
+                dict(
+                    name=f.stem,
+                    suite=f.parent.name,
+                    where="Windows",
+                    path=relative(folder, f),
+                )
+            )
+    for d in sorted(runroot.glob("qa-*")):
+        if not d.is_dir():
+            continue
+        info = read(d / "inventory.json")
+        lane = info.get("QA_LANE", "unknown")
+        summary = read(d / "summary.json")
+        tests = read(d / "tests.json")
+        metrics = read(d / "metrics.json")
+        job = next(
+            (j for j in run.get("jobs", []) if j["name"].split(" / ")[0] == lane), {}
+        )
+        path = relative(folder, d)
+        lanes.append(
+            dict(
+                name=lane,
+                host=info.get("QA_HOST"),
+                mode=info.get("QA_MODE"),
+                os=info.get("os"),
+                xcode=info.get("xcodeSelected", "").split("\n")[0],
+                swift=info.get("swift", "").split(" (")[0],
+                model=metrics.get("model", "—"),
+                runtime=metrics.get("runtime", "—"),
+                status=job.get("result", "missing"),
+                seconds=job.get("seconds", 0),
+                url=job.get("url", ""),
+                path=path,
+                phases=summary.get("phases", {}),
+                limits=[
+                    v
+                    for data in tests.values()
+                    for k, v in data.get("markers", [])
+                    if k == "LIMIT"
+                ],
+                diagnostics={
+                    k: v.get("diagnostics")
+                    for k, v in tests.items()
+                    if v.get("diagnostics")
+                },
+                details=metrics,
+            )
+        )
+        cov = read(d / "coverage.json")
+        if "swift" in cov:
+            coverage["Swift · macOS ProbeCore · " + lane] = cov["swift"]
+        for name, row in cov.get("ios", {}).items():
+            if row["lines"]:
+                coverage["Swift · Simulator " + name + " · " + lane] = row
+        for label in ("checks", "media", "release"):
+            document = read(d / (label + ".json"))
+            if document:
+                checks[lane + "/" + label] = document
+        for suite, data in tests.items():
+            for t in data.get("tests", []):
+                layer = (
+                    "XCUITest"
+                    if "UITests" in t["class"]
+                    else "iOS XCTest"
+                    if t["class"].startswith("RunnerTests")
+                    else "macOS XCTest"
+                )
+                add(
+                    layer,
+                    lane + "/" + suite,
+                    t["class"] + "::" + t["test"],
+                    t["status"],
+                    t["seconds"],
+                )
+            for k in data.get("pythonCases", []):
+                add(
+                    "macOS Python",
+                    lane + "/" + suite,
+                    (
+                        "scripts/test-build-scripts.py"
+                        if suite == "policy"
+                        else "scripts/editor-package-tests.py"
+                    )
+                    + "::"
+                    + k["case"],
+                    k["status"],
+                )
+            if data.get("pythonPassed") and not data.get("pythonCases"):
+                highlights[lane + "/" + suite + " · unlisted Python"] = data[
+                    "pythonPassed"
+                ]
+            for j in data.get("journeys", []):
+                events.append(dict(name=j, lane=lane, case=suite))
+        for f in sorted(d.glob("screens/*.png")):
+            screens.append(
+                dict(
+                    name=f.stem,
+                    suite=f.stem.split("-")[0],
+                    where=lane,
+                    path=relative(folder, f),
+                )
+            )
+        for name, row in read(d / "visual.json").items():
+            idx = d / "motion" / name / "index.json"
+            motion = read(idx)
+            mp4 = d / "clips" / (name + ".mp4")
+            clip = dict(
+                name=name,
+                where=lane,
+                path=relative(folder, mp4) if mp4.exists() else "",
+                captured=int(row.get("capturedFrames", 0)),
+                decoded=motion.get("decoded", 0),
+                selected=len(motion.get("selected", [])),
+                seconds=round(motion.get("lastMs", 0) / 1000, 2),
+                gaps=motion.get("gapsOver380"),
+                issues=row.get("errors", []),
+                inspection=relative(folder, idx) if idx.exists() else "",
+            )
+            clips.append(clip)
+    totals = {}
+    for layer in sorted(set(r["layer"] for r in items)):
+        rows = [r for r in items if r["layer"] == layer]
+        totals[layer] = dict(
+            Counter(r["result"] for r in rows),
+            executions=len(rows),
+            unique=len({r["case"] for r in rows}),
+        )
+    overall = Counter(r["result"] for r in items)
+    combined = dict(
+        overall, executions=len(items), unique=len({r["case"] for r in items})
+    )
+    prior = []
+    for p in sorted(folder.parent.glob("*/QA-STATUS.json"), reverse=True):
+        if p.parent == folder:
+            continue
+        other = load(p)
+        if (
+            other.get("campaign", {}).get("start", "") >= campaign["start"]
+            or other.get("campaign", {}).get("target") != campaign["target"]
+            or other.get("campaign", {}).get("mode") != campaign["mode"]
+        ):
+            continue
+        prior.append(
+            dict(
+                date=other["campaign"]["start"],
+                sha=other["campaign"]["source"]["sha"],
+                tests=other["total"],
+                passed=other["passed"],
+                dart=ratio(other["coverage"].get("Dart · Flutter", {})),
+                directory=p.parent.name,
+            )
+        )
+        if len(prior) == 12:
+            break
+    unique_screens = {s["path"] for s in screens}
+    unique_clips = {s["path"] for s in clips if s["path"]}
+    for entry in reviewed.get("visual", []):
+        if (
+            not set(entry.get("screens", [])) <= unique_screens
+            or not set(entry.get("clips", [])) <= unique_clips
+        ):
+            raise ValueError("Visual review names absent evidence")
+    for obj in reviewed.get("comparisons", []):
+        for lab in ("before", "after"):
+            p = folder / obj[lab]
+            if not p.is_file() or relative(folder, p) != obj[lab] or p.suffix != ".png":
+                raise ValueError("Unknown comparison image")
+    ok = (
+        campaign["passed"]
+        and campaign["complete"]
+        and not any(overall[s] for s in ("failed", "skipped"))
+    )
+    if campaign["target"] in ("everything", "local"):
+        ok = (
+            ok
+            and bool(local.get("passed"))
+            and local.get("source") == src
+            and set(local["planned"]) == set(local["stages"])
+        )
+    if campaign["target"] in ("everything", "remote"):
+        ok = (
+            ok
+            and run.get("head_sha") == src["sha"]
+            and run.get("conclusion") == "success"
+            and bool(lanes)
+        )
+    return dict(
+        campaign=campaign,
+        repository=REPO,
+        windows=local,
+        passed=bool(ok),
+        workflow=run,
+        lanes=lanes,
+        totals=totals,
+        total=combined,
+        cases=items,
+        coverage=coverage,
+        screens=screens,
+        clips=clips,
+        checks=checks,
+        journeys=events,
+        measurements=highlights,
+        history=prior,
+        review=reviewed,
+        phone=PHONE,
+    )
+
+
+def markdown(folder, r):
+    c = r["campaign"]
+    src = c["source"]
+    a = "PASS" if r["passed"] else "FAILED OR INCOMPLETE"
+    review = r["review"]
+    header = f'{src["version"]} · {src["branch"]} · {src["sha"]}' + (
+        " · locally modified " + src["content"] if src["dirty"] else ""
+    )
+    title = f'# Metadata Editor QA\n\n{header}\n\n**{a}** · {c["target"]} {c["mode"]} · {c["start"]}\n\n'
+    roll = mdtable(
+        ["Execution layer", "Distinct", "Executions", "Passed", "Failed", "Skipped"],
+        [
+            [layer]
+            + [
+                row.get(k, 0)
+                for k in ("unique", "executions", "passed", "failed", "skipped")
+            ]
+            for layer, row in r["totals"].items()
+        ],
+    )
+    links = "\n".join(
+        "- [" + n.title().replace("-", " ") + "](QA-" + n + ".md)"
+        for n in [
+            "COVERAGE",
+            "BUG-REGISTER",
+            "VISUAL-REVIEW",
+            "DEVICE-MATRIX",
+            "PHYSICAL-IPHONE-CHECKLIST",
+        ]
+    )
+    report = (
+        title
+        + roll
+        + "\n\nCounts cover named, completed cases. A repeated case counts once per execution. Anonymous checks, assertions, fixture loops and media fields are separate. Test completion alone does not qualify a device release.\n\n"
+        + links
+        + "\n\n"
+    )
+    report += mdtable(
+        ["Windows step", "Result", "Seconds"],
+        [
+            [k, "PASS" if v.get("passed") else "FAILED", v.get("seconds", "—")]
+            for k, v in r["windows"].get("stages", {}).items()
+        ],
+    )
+    if r["workflow"]:
+        report += (
+            "\n\n[GitHub Actions]("
+            + r["workflow"]["html_url"]
+            + ") · "
+            + str(round(sum(j["seconds"] for j in r["workflow"]["jobs"]) / 60, 2))
+            + " elapsed job minutes."
+        )
+    if c.get("error"):
+        report += "\n\n" + text(c["error"])
+    if review.get("recommendation"):
+        report += "\n\n" + review["recommendation"]
+    for section in ["readiness", "limitations", "findings"]:
+        if review.get(section):
+            report += (
+                "\n\n## "
+                + section.title()
+                + "\n\n"
+                + "\n".join("- " + text(k) for k in review[section])
+            )
+    out(
+        folder,
+        "QA-REPORT.md",
+        report
+        + "\n\n[Full results](QA-STATUS.json) · [Local dashboard](QA-DASHBOARD.html)",
+    )
+    cov = [
+        "# Production line coverage",
+        header,
+        "Lines use separate denominators for Flutter LCOV, SwiftPM and Xcode. Instrumented scopes and platforms overlap. Generated Dart files are excluded from the displayed ratio.",
+    ]
+    for name, v in r["coverage"].items():
+        cov.append("## " + name + " · " + ratio(v))
+        data = []
+        for file, d in v.get("perFile", {}).items():
+            if isinstance(d, list):
+                data.append([file, str(d[0]) + " / " + str(d[1]), "—"])
+            elif not d.get("generated"):
+                data.append(
+                    [file, ratio(d), ", ".join(map(str, d.get("missing", []))) or "—"]
+                )
+        if data:
+            cov.append(mdtable(["File", "Lines", "Uncovered Dart lines"], data))
+        if v.get("absent"):
+            cov.append("Absent from trace · " + ", ".join(v["absent"]))
+    cov += review.get("coverageNotes", [])
+    out(folder, "QA-COVERAGE.md", "\n\n".join(cov))
+    out(
+        folder,
+        "QA-DEVICE-MATRIX.md",
+        "# Recorded environments\n\n"
+        + header
+        + "\n\n"
+        + mdtable(
+            ["Lane", "macOS", "Xcode", "Device", "Runtime", "Job", "Seconds"],
+            [
+                [
+                    j[k]
+                    for k in (
+                        "name",
+                        "os",
+                        "xcode",
+                        "model",
+                        "runtime",
+                        "status",
+                        "seconds",
+                    )
+                ]
+                for j in r["lanes"]
+            ],
+        )
+        + "\n\nWindows · "
+        + json.dumps(r["windows"].get("environment", {})),
+    )
+    issues = ["# Defect register", header]
+    for defect in review.get("bugs", []):
+        issues += [
+            "## " + defect["id"] + " · " + defect["title"],
+            "\n".join(
+                "- **" + k + "** " + text(v)
+                for k, v in defect.items()
+                if k not in {"title", "id"}
+            ),
+        ]
+    if len(issues) == 2:
+        issues.append(
+            "No adjudicated entries in this run. Failed tests still require investigation."
+        )
+    out(folder, "QA-BUG-REGISTER.md", "\n\n".join(issues))
+    visual = [
+        "# Visual inspection",
+        header,
+        "Capture, decode and inspection are different steps. Blank space between recorded timestamps cannot demonstrate smoothness.",
+        mdtable(
+            [
+                "Lane",
+                "Clip",
+                "Decoded",
+                "Extracted",
+                "End in seconds",
+                "Gaps over 380 ms",
+            ],
+            [
+                [
+                    s[k]
+                    for k in ("where", "name", "decoded", "selected", "seconds", "gaps")
+                ]
+                for s in r["clips"]
+            ],
+        ),
+    ]
+    for v in review.get("visual", []):
+        visual += [
+            "## " + v["name"],
+            "\n".join(
+                "- **" + k + "** " + text(value)
+                for k, value in v.items()
+                if k != "name"
+            ),
+        ]
+    if not review.get("visual"):
+        visual.append("Visual judgment pending. No personal review credited.")
+    out(folder, "QA-VISUAL-REVIEW.md", "\n\n".join(visual))
+    out(
+        folder,
+        "QA-PHYSICAL-IPHONE-CHECKLIST.md",
+        "# Physical iPhone checks still required\n\n"
+        + header
+        + "\n\nFor a later supervised test, after signing. No result is assumed.\n\n"
+        + "\n".join("- [ ] " + item for item in PHONE),
+    )
+
+
+def build(folder):
+    results = compile_results(folder)
+    save(folder / "QA-STATUS.json", results)
+    markdown(folder, results)
+    template = (TOOLS / "dashboard.html").read_text(encoding="utf8")
+    payload = (
+        json.dumps(results, ensure_ascii=True, separators=(",", ":"))
+        .replace("<", r"\u003c")
+        .replace(">", r"\u003e")
+        .replace("&", r"\u0026")
+    )
+    out(folder, "QA-DASHBOARD.html", template.replace("__DATA__", payload))
+    return results["passed"]
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("folder", type=Path)
+    args = p.parse_args()
+    raise SystemExit(0 if build(args.folder.resolve()) else 1)

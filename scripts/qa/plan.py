@@ -5,6 +5,42 @@ from pathlib import Path
 
 
 def matrix(mode):
+    # Shared modes expand to the same isolated, bounded jobs as targeted runs.
+    if mode in {"Full", "All", "Regression", "Video", "Keychain", "Core"}:
+
+        def job(lane, task, minutes=40, host="macos-15"):
+            return dict(host=host, lane=lane, mode=task, timeout=minutes)
+
+        if mode == "Keychain":
+            return {"include": [job("simulator", "Keychain")]}
+        if mode == "Video":
+            return {
+                "include": [
+                    job("native", "Controls"),
+                    job("series", "Workflows"),
+                    job("corpus", "Media"),
+                ]
+            }
+        suite = [job("native", "Controls"), job("simulator", "Simulator", 75)]
+        if mode == "Core":
+            return {"include": suite}
+        suite.extend(
+            [
+                job("corpus", "Media"),
+                job("interruption", "Driven", 50),
+                job("series", "Workflows", 50),
+            ]
+        )
+        if mode != "Regression":
+            suite.extend(
+                [
+                    job("release", "Release"),
+                    job("sanitizers", "Diagnostics", 45, "macos-26"),
+                    job("profile", "Performance", 50),
+                ]
+            )
+        suite.extend(matrix("Visual" if mode == "All" else "Layout")["include"])
+        return {"include": suite}
     if mode in {"Visual", "Layout"}:
         return {
             "include": [

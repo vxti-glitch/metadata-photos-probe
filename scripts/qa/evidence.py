@@ -54,6 +54,17 @@ def read(path):
     return path.read_text(errors="replace") if path.is_file() else ""
 
 
+def python_cases(data):
+    # unittest can interleave stdout from child processes before the
+    # verdict. Bind only a verdict in the matching test's output block.
+    headers = list(re.finditer(r"^(test\w+) \([^\n]+?\) \.\.\. ", data, re.M))
+    for i, h in enumerate(headers):
+        end = headers[i + 1].start() if i + 1 < len(headers) else len(data)
+        hit = re.search(r"^(ok|ERROR|FAIL|skipped.*)$", data[h.end() : end], re.M)
+        if hit:
+            yield h[1], hit[1]
+
+
 def parse(data):
     tests = [
         {"class": cls, "test": name, "status": verdict, "seconds": float(secs)}
@@ -110,8 +121,15 @@ def parse(data):
         for k, ms in re.findall(r"EDITOR_LAUNCH (start|resume|relaunch) (\d+)ms", data)
     }
     unittest = re.search(r"Ran (\d+) tests? in [\d.]+s\s+OK", data)
-    if unittest:
+    if unittest and " ... " in data:
         summary["pythonPassed"] = int(unittest[1])
+        summary["pythonCases"] = [
+            dict(case=t, status="passed")
+            for t, status in python_cases(data)
+            if status == "ok"
+        ]
+        if len(summary["pythonCases"]) != summary["pythonPassed"]:
+            raise ValueError("Incomplete Python receipt")
     return summary
 
 
@@ -129,6 +147,14 @@ def swift_coverage():
         covered=sum(i["covered"] for i in measured),
         lines=sum(i["count"] for i in measured),
         files=len(measured),
+        perFile={
+            Path(f["filename"]).name: [
+                f["summary"]["lines"]["covered"],
+                f["summary"]["lines"]["count"],
+            ]
+            for f in files
+            if "/Sources/ProbeCore/" in f["filename"]
+        },
     )
 
 
@@ -147,6 +173,8 @@ def emit():
         stage, result, seconds = entry.split()
         if not re.fullmatch("[a-z0-9-]+", stage):
             raise ValueError("stage")
+        if stage in report["phases"]:
+            raise ValueError("Duplicate stage")
         report["phases"][stage] = {"code": int(result), "seconds": int(seconds)}
     results = {}
     failures = []
@@ -163,8 +191,10 @@ def emit():
                 print(
                     log.stem, details, parsed["diagnostics"], parsed["locations"][-6:]
                 )
-            if parsed["counts"].get("failed") or parsed.get("flutter", {}).get(
-                "failed"
+            if (
+                parsed["counts"].get("failed")
+                or parsed["counts"].get("skipped")
+                or parsed.get("flutter", {}).get("failed")
             ):
                 failures.append(log.stem)
             if set(parsed["diagnostics"]) & {

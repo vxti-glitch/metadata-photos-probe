@@ -230,6 +230,29 @@ void main() {
         await t.pumpAndSettle();
         await press(t, 'openSettings');
         await inspect('settings');
+        var checked = 0;
+        for (final id in [
+          'licenseRow',
+          'appearanceRow',
+          'savedPresetsRow',
+          'errorGuideRow',
+        ]) {
+          final row = find.byKey(Key(id));
+          if (row.evaluate().isEmpty || row.hitTestable().evaluate().isEmpty) {
+            continue;
+          }
+          checked++;
+          final semantics = t.getSemantics(row).getSemanticsData();
+          if (!semantics.flagsCollection.isButton ||
+              !semantics.hasAction(SemanticsAction.tap)) {
+            failures.add('$id missing button semantics');
+          }
+          if (t.getSize(row).shortestSide < 44) {
+            failures.add('$id below target size');
+          }
+        }
+        if (scale == 1.0) expect(checked, 4);
+        await expectLater(t, meetsGuideline(iOSTapTargetGuideline));
         checkTitle('Metadata Editor');
         final pref = find.text('Editing & saving');
         if (pref.evaluate().isEmpty) {

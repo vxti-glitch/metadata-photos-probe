@@ -309,7 +309,11 @@ class SettingsItem extends StatelessWidget {
         ),
       ),
     );
-    return toggle == null ? row : MergeSemantics(child: row);
+    if (toggle != null) return MergeSemantics(child: row);
+    if (onTap == null) return row;
+    // Expose the whole navigation row as one button. Controls that carry
+    // their own actions (such as a trailing menu) keep a separate node.
+    return Semantics(container: true, button: true, enabled: true, child: row);
   }
 }
 

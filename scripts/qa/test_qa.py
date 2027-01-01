@@ -1,0 +1,386 @@
+"""Python 3.12 · test_qa.py · Offline controls for the QA runner. All data is disposable."""
+
+import io
+import json
+import shutil
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import av
+import controller
+import evidence
+import frames
+import local
+import numpy as np
+import receipts
+import remote
+from plan import matrix
+
+SHA = "a" * 40
+CHECK = dict(
+    GITHUB_RUN_ID="123",
+    GITHUB_RUN_ATTEMPT="1",
+    GITHUB_SHA=SHA,
+    QA_HOST="macos-15",
+    QA_MODE="Visual",
+    QA_LANE="small",
+)
+
+
+class Scratch(unittest.TestCase):
+    def setUp(self):
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.d = Path(scratch.name)
+
+
+class Isolation(Scratch):
+    def test_all_command_plans_have_checks(self):
+        for m in local.MODES:
+            self.assertGreaterEqual(len(local.local_plan(m)), 3)
+        for m in controller.REMOTE_MODES:
+            jobs = matrix(m)["include"]
+            self.assertTrue(jobs)
+            self.assertEqual(len(set(j["lane"] for j in jobs)), len(jobs))
+            for j in jobs:
+                self.assertIn(j["host"], ("macos-15", "macos-26"))
+                self.assertLessEqual(j["timeout"], 90)
+                self.assertTrue(receipts.required(j)[0])
+        self.assertEqual(
+            {"small", "standard", "pro", "max"},
+            set(j["lane"] for j in matrix("Visual")["include"]),
+        )
+        self.assertEqual(matrix("All")["include"][-4:], matrix("Visual")["include"])
+        for m in ("release live", "", "publish"):
+            self.assertRaises(ValueError, matrix, m)
+            self.assertRaises(ValueError, local.local_plan, m)
+
+    def test_workflow_boundary(self):
+        controller.check_workflows(local.ROOT)
+        dest = self.d / ".github/workflows"
+        shutil.copytree(local.ROOT / ".github/workflows", dest)
+        f = dest / "remote-qa.yml"
+        original = f.read_text(encoding="utf8")
+        for before, after in (
+            ("contents: read", "contents: write"),
+            ("ubuntu-latest", "self-hosted"),
+            ("actions/checkout", "other/task"),
+            ("persist-credentials: false", "persist-credentials: true"),
+            ("bash scripts/qa/run.sh", "gh release create"),
+            ("branches: [", "branches: [main,"),
+        ):
+            self.assertIn(before, original)
+            f.write_text(original.replace(before, after), encoding="utf8")
+            with self.assertRaises(ValueError):
+                controller.check_workflows(self.d)
+        f.write_text(original, encoding="utf8")
+        (dest / "extra.yaml").write_text("on: push")
+        self.assertRaises(ValueError, controller.check_workflows, self.d)
+
+    def test_local_branch_cannot_push(self):
+        for dirty, branch, rev in [
+            (True, remote.BRANCH, SHA),
+            (False, "main", SHA),
+            (False, remote.BRANCH, SHA[:7]),
+        ]:
+            with patch.object(controller, "git") as git:
+                self.assertRaises(
+                    ValueError,
+                    controller.guard,
+                    dict(dirty=dirty, branch=branch, sha=rev),
+                )
+                git.assert_not_called()
+
+    def test_only_reviewed_commit_pushed(self):
+        receipt = dict(dirty=False, branch=remote.BRANCH, sha=SHA)
+        with (
+            patch.object(controller.local, "source", return_value=receipt),
+            patch.object(controller, "guard", return_value="b" * 40),
+            patch.object(
+                controller,
+                "git",
+                side_effect=["Quick", "", "a" * 40 + "\t" + controller.REF],
+            ) as git,
+        ):
+            with patch("builtins.print"):
+                controller.send(receipt, "Quick")
+            self.assertEqual(
+                git.call_args_list[1].args,
+                (
+                    "-c",
+                    "push.followTags=false",
+                    "push",
+                    "--no-follow-tags",
+                    "--recurse-submodules=no",
+                    "github",
+                    SHA + ":" + controller.REF,
+                ),
+            )
+
+    def test_run_identity_matters(self):
+        run = dict(
+            repository={"full_name": remote.REPO},
+            head_sha=SHA,
+            path=remote.PATH,
+            head_branch=remote.BRANCH,
+            event="push",
+        )
+        self.assertTrue(remote.match(run, SHA))
+        for key in run:
+            alt = run | {key: {"full_name": "x"} if key == "repository" else "other"}
+            self.assertFalse(remote.match(alt, SHA))
+
+    def test_no_private_artifacts(self):
+        for name in (
+            "sample.png",
+            "../summary.json",
+            "clips/input.mov",
+            "raw.log",
+            "build.ipa",
+            "clips/A/name.mp4",
+            "qa.zip",
+            "repo.plist",
+            "screens/0.jpg",
+            "metrics.json.bak",
+            "screens/a.png/../t.png",
+        ):
+            self.assertFalse(remote.allowed(name))
+        for name in ("clips/layout.mp4", "screens/layout-gate.png", "release.json"):
+            self.assertTrue(remote.allowed(name))
+
+    def receipt(self, data, broken=False):
+        stream = io.BytesIO()
+        with ZipFile(stream, "w") as z:
+            for name, content in data.items():
+                z.writestr(name, json.dumps(content))
+        body = stream.getvalue()
+        entry = dict(
+            name="qa-123-1-macos-15-small",
+            id=7,
+            expired=False,
+            size_in_bytes=len(body),
+            digest="sha256:" + ("0" * 64 if broken else sha256(body).hexdigest()),
+        )
+        with (
+            patch.object(remote, "query", return_value={"artifacts": [entry]}),
+            patch.object(remote, "api", return_value=body),
+        ):
+            return remote.retrieve(dict(id=123, run_attempt=1, head_sha=SHA), self.d)
+
+    def test_unbound_or_bad_receipts_rejected(self):
+        for invalid in (
+            {"metrics.json": {}},
+            {"summary.json": CHECK, "raw.log": {}},
+            {"summary.json": CHECK | {"QA_LANE": "max"}},
+            {"inventory.json": CHECK | {"GITHUB_SHA": "b" * 40}},
+        ):
+            self.assertRaises(ValueError, self.receipt, invalid)
+        item = {"summary.json": CHECK}
+        self.assertRaises(ValueError, self.receipt, item, True)
+        self.assertEqual(list(self.d.iterdir()), [])
+        self.assertEqual(len(self.receipt(item)), 1)
+        self.assertEqual(len(self.receipt(item)), 1)
+        self.assertRaises(
+            ValueError, self.receipt, {"summary.json": CHECK | {"modified": True}}
+        )
+
+
+class Events(Scratch):
+    def parse(self, rows):
+        path = self.d / "events"
+        path.write_text("\n".join(map(json.dumps, rows)), encoding="utf8")
+        return local.flutter_cases(path)
+
+    def sample(self):
+        return [
+            dict(
+                type="suite", suite=dict(path=r"D:\root\editor\test\qa\file.dart", id=5)
+            ),
+            dict(type="testStart", test=dict(id=1, name="fixture", suiteID=5)),
+            dict(type="testDone", testID=1, result="success", hidden=True),
+            dict(type="testStart", test=dict(id=2, name="real", suiteID=5)),
+            dict(type="testDone", testID=2, result="success", skipped=False),
+            dict(type="done", success=True),
+        ]
+
+    def test_duplicate_or_truncated_flutter_events(self):
+        items = self.sample()
+        self.assertEqual(self.parse(items), ([["qa/file.dart::real", "passed"]], True))
+        self.assertFalse(self.parse(items[:-1])[1])
+        self.assertFalse(self.parse(items[:-2] + items[-1:])[1])
+        self.assertFalse(self.parse(items[:3] + items[-1:])[1])
+        for row in [items[-2], items[-3]]:
+            self.assertRaises(ValueError, self.parse, items[:-1] + [row] + items[-1:])
+        self.assertRaises(ValueError, self.parse, items + [items[0]])
+
+    def test_failure_and_skip_preserved(self):
+        items = self.sample()
+        for change, outcome in [
+            ({"skipped": True}, "skipped"),
+            ({"result": "failure"}, "failed"),
+        ]:
+            items[-2] = self.sample()[-2] | change
+            self.assertEqual(self.parse(items)[0][-1][1], outcome)
+
+    def test_lcov_union(self):
+        folder = self.d / "lib"
+        folder.mkdir()
+        files = []
+        for k in (0, 1):
+            f = self.d / str(k)
+            f.write_text(
+                f"SF:lib/foo.dart\nDA:1,{k}\nDA:2,{1-k}\nDA:3,0\nSF:lib/gen.g.dart\nDA:1,0\n"
+            )
+            files.append(f)
+        for name in ("gen.g.dart", "foo.dart", "missing.dart"):
+            (folder / name).write_text("// code")
+        with patch.object(local, "EDITOR", self.d):
+            data = local.coverage(files)
+            self.assertEqual(
+                (data["covered"], data["lines"], data["absent"]),
+                (2, 3, ["lib/missing.dart"]),
+            )
+
+    def test_duplicate_or_missing_native_cases_fail(self):
+        case = "Test Case '-[RunnerTests.Store testResume]' passed (1.12 seconds)\n"
+        data = evidence.parse(case)
+        receipts.test_counts({"engine": data}, {"engine": 1})
+        for variant in (
+            case + case,
+            case.replace("passed", "failed"),
+            case.replace("passed", "skipped"),
+            "",
+        ):
+            self.assertRaises(
+                ValueError,
+                receipts.test_counts,
+                {"engine": evidence.parse(variant)},
+                {"engine": 1},
+            )
+        data["counts"]["passed"] = 2
+        self.assertRaises(
+            ValueError, receipts.test_counts, {"engine": data}, {"engine": 1}
+        )
+
+    def test_mixed_python_output(self):
+        body = "test_a (App.a) ... printed\nmore\nok\ntest_b (App.b) ... ok\nRan 2 tests in 0.1s\n\nOK\n"
+        self.assertEqual(
+            [k["case"] for k in evidence.parse(body)["pythonCases"]],
+            ["test_a", "test_b"],
+        )
+        self.assertRaises(ValueError, evidence.parse, body.replace("more\nok", "more"))
+        self.assertRaises(
+            ValueError, evidence.parse, body.replace("more\nok", "more\nFAIL")
+        )
+
+    def test_runtime_diagnostics(self):
+        sample = "QA_ACT swipe\nQA_JOURNEY finished\nQA_LIMIT observation\nA RenderFlex overflowed by 10 pixels\nFatal error: test"
+        row = evidence.parse(sample)
+        self.assertEqual(
+            (row["actions"], row["journeys"], row["diagnostics"]),
+            (1, ["finished"], dict(overflow=1, crash=1)),
+        )
+
+    def test_misleading_run_status(self):
+        folder = self.d / "123-1"
+        folder.mkdir()
+        result = dict(
+            id=123,
+            run_attempt=1,
+            head_sha=SHA,
+            conclusion="success",
+            artifacts=[],
+            jobs=[dict(name="plan", result="success")],
+        )
+        for here in (result, result | {"head_sha": "b" * 40}):
+            local.save(folder / "run.json", here)
+            self.assertRaises(ValueError, controller.validate, folder, SHA, "All")
+
+    def test_release_without_inspection_rejected(self):
+        job = matrix("Release")["include"][0]
+        local.save(self.d / "tests.json", {})
+        stage = dict(phases=dict.fromkeys(receipts.required(job)[0], {}))
+        record = dict(
+            checks={str(i): True for i in range(18)},
+            published=False,
+            signedForInstall=False,
+            packageBytes=123,
+        )
+        local.save(self.d / "release.json", record)
+        receipts.verify(self.d, job, stage)
+        for change in ({"checks": {}}, {"published": True}, {"packageBytes": 0}):
+            local.save(self.d / "release.json", record | change)
+            self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
+
+    def test_visual_missing_or_empty_result(self):
+        job = matrix("Visual")["include"][0]
+        stage = dict(phases=dict.fromkeys(receipts.required(job)[0], {}))
+        local.save(
+            self.d / "tests.json",
+            {
+                "layout": evidence.parse(
+                    "Test Case '-[RunnerUITests.Layout testNavigation]' passed (1.2 seconds)"
+                )
+            },
+        )
+        local.save(
+            self.d / "metrics.json",
+            dict(codeSign={"identity": True}, runtime="26.2", model="iPhone SE"),
+        )
+        for sub in ["screens", "clips"]:
+            (self.d / sub).mkdir()
+        (self.d / "screens/layout-home.png").write_bytes(b"presence")
+        (self.d / "clips/layout.mp4").write_bytes(b"presence")
+        recording = dict(
+            screens=["layout-home"],
+            errors=[],
+            capturedFrames=100,
+            nb_read_frames="100",
+            maxDriftMicroseconds=0,
+            codec_name="h264",
+        )
+        local.save(self.d / "visual.json", {"layout": recording})
+        receipts.verify(self.d, job, stage)
+        for change in (
+            {"errors": ["movie"]},
+            {"nb_read_frames": "99"},
+            {"screens": []},
+            {"maxDriftMicroseconds": 1001},
+        ):
+            local.save(self.d / "visual.json", {"layout": recording | change})
+            self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
+        self.assertRaises(
+            (ValueError, av.FFmpegError), frames.decode, self.d / "clips/layout.mp4"
+        )
+
+    def test_real_motion_and_truncated_clip(self):
+        file = self.d / "gate.mp4"
+        with av.open(str(file), "w") as m:
+            video = m.add_stream("libx264", rate=20)
+            video.width, video.height = 72, 112
+            video.pix_fmt = "yuv420p"
+            for i in range(26):
+                f = av.VideoFrame.from_ndarray(
+                    np.full((112, 72, 3), 255 if i == 10 else 32, dtype=np.uint8),
+                    format="rgb24",
+                )
+                for p in video.encode(f):
+                    m.mux(p)
+            for p in video.encode():
+                m.mux(p)
+        timeline = frames.decode(file)
+        self.assertEqual(len(timeline), 26)
+        picked, bursts = frames.selection(timeline, 1000, [])
+        self.assertTrue({0, 9, 10, 11, 25}.issubset(r["index"] for r in picked))
+        self.assertIn("flash-check", {b[-1] for b in bursts})
+        damaged = self.d / "incomplete.mp4"
+        damaged.write_bytes(file.read_bytes()[:36])
+        self.assertRaises((ValueError, av.FFmpegError), frames.decode, damaged)
+
+
+if __name__ == "__main__":
+    unittest.main()

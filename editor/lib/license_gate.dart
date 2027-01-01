@@ -658,7 +658,12 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                     ? const LaunchCover()
                     : _busy
                     ? const LaunchCover(message: 'Checking your license…')
-                    : SafeArea(child: _activation(context)),
+                    : AnnotatedRegion<SystemUiOverlayStyle>(
+                        value: Theme.of(context).brightness == Brightness.dark
+                            ? SystemUiOverlayStyle.light
+                            : SystemUiOverlayStyle.dark,
+                        child: SafeArea(child: _activation(context)),
+                      ),
               ),
             ),
         ],
