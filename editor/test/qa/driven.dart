@@ -467,6 +467,20 @@ class _Drive {
     await driver.pump(const Duration(milliseconds: 370));
     await tap('remove-software');
     await shot('select-software');
+    if (key('removalOnly').evaluate().isEmpty) {
+      await driver.scrollUntilVisible(
+        key('removalOnly'),
+        160,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+        maxScrolls: 12,
+        duration: const Duration(milliseconds: 160),
+      );
+    }
     await tap('removalOnly');
     await shot('removal-only');
     await tap('applyPrivacyScrub');

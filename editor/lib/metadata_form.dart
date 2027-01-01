@@ -319,6 +319,8 @@ class _MetadataFormState extends State<MetadataForm>
       children: [
         Expanded(
           child: SingleChildScrollView(
+            // A scrolled editor must not open the proposal or receipt mid-page.
+            key: ValueKey(_stage),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
             child: content,
           ),
