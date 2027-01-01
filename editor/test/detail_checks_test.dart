@@ -130,18 +130,20 @@ void main() {
       final hud = find.byKey(const Key('mediaInspectorHUD'));
       expect(hud, findsOneWidget);
       if (Platform.isWindows &&
-          Platform.environment.containsKey('EDITOR_QA_OUTPUT'))
+          Platform.environment.containsKey('EDITOR_QA_OUTPUT')) {
         await frame(t, root, 'source-$name', folder: 'observed');
+      }
       expect(t.takeException(), isNull);
       expect(
         find.descendant(of: hud, matching: find.text(label)),
         findsOneWidget,
       );
-      if (kind.isImage)
+      if (kind.isImage) {
         expect(
           find.descendant(of: hud, matching: find.text('1125×2436')),
           findsOneWidget,
         );
+      }
       expect(
         t.getSize(find.byKey(const Key('quickPrivacyScrubButton'))).height,
         greaterThanOrEqualTo(44),

@@ -50,7 +50,7 @@ extension _InspectorSummary on _MetadataFormState {
     final dimensions =
         source.details['Dimensions'] ??
         data.structure['resolution'] ??
-        (width > 0 && height > 0 ? '${width}×$height' : null);
+        (width > 0 && height > 0 ? '$width×$height' : null);
 
     return Container(
       key: const Key('mediaInspectorHUD'),
