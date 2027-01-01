@@ -2,6 +2,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/widgets.dart' show StringCharacters;
+
 import '../media_models.dart';
 
 abstract interface class NamedCopies {
@@ -29,6 +31,29 @@ final _reserved = RegExp(
   r'^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
   caseSensitive: false,
 );
+
+// The native ledger permits 144 bytes after a final collision with an
+// existing export. Keep room for that suffix when previewing this batch.
+const reservationStemBytes = 136;
+
+String _numberedStem(String stem, int number) {
+  final suffix = '-$number';
+  final budget = reservationStemBytes - suffix.length; // ASCII suffix
+  if (utf8.encode(stem).length <= budget) return '$stem$suffix';
+  final prefix = StringBuffer();
+  var used = 0;
+  for (final character in stem.characters) {
+    used += utf8.encode(character).length;
+    if (used > budget) break;
+    prefix.write(character);
+  }
+  if (prefix.isEmpty) {
+    throw const FormatException(
+      'Use a shorter name to leave room for numbered copies.',
+    );
+  }
+  return '$prefix$suffix';
+}
 
 bool validStem(String stem, {int maxBytes = 144}) =>
     stem.length <= maxBytes &&
@@ -170,6 +195,7 @@ class NameOptions {
     final day = '$y$m$d',
         time = '${pad(date.hour)}${pad(date.minute)}${pad(date.second)}';
     final used = <String>{};
+    final nextNumber = <String, int>{};
     final result = <String, String>{};
     for (final (index, source) in sources.indexed) {
       final split = source.displayName.lastIndexOf('.');
@@ -212,23 +238,26 @@ class NameOptions {
       final proposed = style == NamingStyle.custom
           ? core
           : '$prefix$core$suffix';
-      if (!validStem(proposed, maxBytes: 136)) {
+      if (!validStem(proposed, maxBytes: reservationStemBytes)) {
         throw const FormatException(
           'Use a shorter name without paths, trailing spaces, double dots or reserved names. Try IMG_#### for unusual originals.',
         );
       }
       var candidate = proposed;
-      var collision = 1;
+      // Constant templates otherwise rescan every previous suffix for each file.
+      final group = '$proposed.$ext';
+      var collision = nextNumber[group] ?? 2;
       while (!used.add('${candidate.toUpperCase()}.$ext')) {
-        collision++;
         if (style == NamingStyle.camera) {
           final value =
               1000 + ((int.parse(number) - 1000 + collision - 1) % 9000);
           candidate = '${prefix}IMG_$value$suffix';
         } else {
-          candidate = '$proposed-$collision';
+          candidate = _numberedStem(proposed, collision);
         }
+        collision++;
       }
+      nextNumber[group] = collision;
       result[source.id] = candidate;
     }
     return result;

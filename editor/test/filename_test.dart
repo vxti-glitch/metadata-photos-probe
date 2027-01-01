@@ -1,9 +1,12 @@
 // Dart · filename_test.dart · Flutter · copy name planning and native transaction contract
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_controller.dart';
+import 'package:metadata_editor/media_bridge.dart';
 import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/workspace/filenames.dart';
 import 'package:metadata_editor/workspace/naming_screen.dart';
@@ -23,6 +26,7 @@ class _Copies extends FakeMediaBridge implements NamedCopies {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime(2025, 1, 9, 8, 7, 6);
   final items = List.generate(100, (i) => fixture(id: newPlanId()));
   for (final size in [1, 5, 10, 25, 50, 100]) {
@@ -49,6 +53,74 @@ void main() {
       }
     });
   }
+  test(
+    'long duplicate previews fit the reservation channel in UTF-8',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('filename.limit.test');
+      final bridge = NativeMediaBridge(channel: channel);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      for (final base in [
+        'x' * 136,
+        'ñ' * 68,
+        '春' * 45 + 'a',
+        'e\u0301' * 45 + 'a',
+        'q' * 132 + '東a',
+      ]) {
+        final options = NameOptions(style: NamingStyle.custom, template: base);
+        final stems = options.plan(items, Random(4), now);
+        expect(stems.values.first, base);
+        expect(stems.values.toSet(), hasLength(100));
+        for (final (index, stem) in stems.values.indexed) {
+          expect(utf8.encode(stem).length, lessThanOrEqualTo(136));
+          if (index == 0) continue;
+          final suffix = '-${index + 1}';
+          expect(stem, endsWith(suffix));
+          final prefix = stem.substring(0, stem.length - suffix.length);
+          expect(base, startsWith(prefix));
+          expect(
+            prefix.characters.last,
+            base.characters.elementAt(prefix.characters.length - 1),
+          );
+        }
+        final wanted = {
+          for (final entry in stems.entries) entry.key: '${entry.value}.HEIC',
+        };
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'workspace.reserveFilenames');
+          expect(call.arguments, {
+            'version': 2,
+            'selection': {
+              'files': [
+                for (final entry in stems.entries)
+                  {'id': entry.key, 'stem': entry.value},
+              ],
+            },
+          });
+          return {
+            'version': 2,
+            'result': {'names': wanted},
+          };
+        });
+        expect(await bridge.reserveFilenames(stems), wanted);
+      }
+    },
+  );
+
+  test('a name with a single oversized text cluster fails in preview', () {
+    final cluster = 'a${'\u0301' * 67}';
+    final options = NameOptions(style: NamingStyle.custom, template: cluster);
+    expect(
+      options.plan(items.take(1).toList(), Random(1), now).values.single,
+      cluster,
+    );
+    expect(
+      () => options.plan(items.take(2).toList(), Random(1), now),
+      throwsFormatException,
+    );
+  });
+
   test('template controls date, starting number, extension and prefix', () {
     const o = NameOptions(
       style: NamingStyle.custom,

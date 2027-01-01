@@ -333,7 +333,9 @@ class NativeMediaBridge
   ) async {
     if (stems.isEmpty ||
         stems.length > 100 ||
-        stems.values.any((v) => !validStem(v, maxBytes: 136))) {
+        stems.values.any(
+          (v) => !validStem(v, maxBytes: reservationStemBytes),
+        )) {
       throw const FormatException('Check your filename preview.');
     }
     final result = await _workspace.reserveFilenames(

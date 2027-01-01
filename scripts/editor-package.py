@@ -302,7 +302,7 @@ def make_manifest(output):
         "workflow_run": os.environ.get("CM_BUILD_ID") or os.environ.get("GITHUB_RUN_ID"),
         "artifact_mode": "unsigned; requires independent signing",
         "signed_ipa_exported": False, "installation_verified": False, "physical_device_tested": False,
-        "simulator_scope": "Local simulator tests and activation screen only. Device licensing and Photos require separate observation.",
+        "simulator_scope": "Simulator launch and editor tests. Hosted builds also exercise a disposable Photos library. Signed-device activation, Photos display and iCloud remain unverified.",
         "export_workflow": "Files, Photos, Share, ZIP and optional manual iCloud Photos steps",
         "flutter": flutter, "archive": archive,
         "resolved_inputs": {str(path.relative_to(ROOT)): sha256(path) for path in inputs},
