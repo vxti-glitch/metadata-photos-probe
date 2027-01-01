@@ -37,6 +37,22 @@ CHECK = dict(
 )
 
 
+class DriverEvents(unittest.TestCase):
+    def test_live_driver_and_invalid_widget_keys(self):
+        controller.check_driver_events(
+            (local.EDITOR / "test/qa/driven.dart").read_text(encoding="utf-8")
+        )
+        controller.check_driver_events("await tap('default', finder:key('choice_1'));")
+        for command in [
+            "await tap('choice_1');",
+            "await tap('setting_removeLocation');",
+            'shot("view.1");',
+            "event('user-$name!');",
+        ]:
+            with self.assertRaises(ValueError):
+                controller.check_driver_events(command)
+
+
 class JournalReadback(unittest.TestCase):
     def test_both_request_groups_complete_and_distinct(self):
         from uuid import UUID

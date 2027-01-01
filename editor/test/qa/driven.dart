@@ -544,11 +544,11 @@ class _Drive {
     await tap('openSettings');
     await tap('editingDefaults');
     await tap('defaultPreset');
-    await tap('choice_1');
+    await tap('choose-byline', finder: key('choice_1'));
     await waitFor(() => !c.busy && c.defaultPreset?.name == 'Byline');
     await driver.pump(const Duration(milliseconds: 450));
-    await tap('setting_removeLocation');
-    await tap('choice_1');
+    await tap('location-preference', finder: key('setting_removeLocation'));
+    await tap('remove-default', finder: key('choice_1'));
     await waitFor(() => !c.busy && c.preferences.removeLocation);
     await shot('reopen-default');
     await tap('settingsDestinationBack');

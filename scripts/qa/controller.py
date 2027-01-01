@@ -85,6 +85,20 @@ def check_workflows(root):
             raise ValueError("Production workflow is not isolated")
 
 
+def check_driver_events(script):
+    # The evidence channel accepts alphabetic stage names. Widget keys may
+    # contain other characters, so use a separate literal label in that case.
+    names = re.findall(r"""\b(?:tap|shot|stage|event)\(\s*['"]([^'"]+)['"]""", script)
+    if not names:
+        raise ValueError("Missing simulator event labels")
+    for name in names:
+        label = re.sub(r"\$(?:[A-Za-z]+|\{[A-Za-z.]+\})", "dynamic", name)
+        if not re.fullmatch("[a-zA-Z-]{1,64}", label):
+            raise ValueError(
+                "Use an alphabetic event label and pass the widget key separately"
+            )
+
+
 def guard(s):
     if (
         s["dirty"]
@@ -98,6 +112,9 @@ def guard(s):
         if git("remote", "get-url", *side, "--all", "github") != URL:
             raise ValueError("Unexpected repository destination")
     check_workflows(ROOT)
+    check_driver_events(
+        (ROOT / "editor/test/qa/driven.dart").read_text(encoding="utf-8")
+    )
     public = json.loads(
         remote.checked(
             "gh",
