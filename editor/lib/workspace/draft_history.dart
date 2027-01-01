@@ -141,7 +141,6 @@ extension _History on _MetadataFormState {
           ? movieDatePeers(key).intersection(supported)
           : {key};
       if (linkedDateFields.contains(key)) {
-        _relativeShift = null;
         _quickDateSelected = false;
       }
       for (final k in keys) {

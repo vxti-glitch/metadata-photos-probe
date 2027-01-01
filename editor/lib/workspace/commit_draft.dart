@@ -130,10 +130,13 @@ extension _CommitDraft on _MetadataFormState {
         removals: item.removals.where(fields.contains),
       );
       if (_relativeShift != null) {
+        // The correction predates any subsequent field-specific choice.
+        // A removal (or a return to Keep) must not resurrect that timestamp.
+        final shiftable = fields.difference(explicitOverrides);
         resolved = overridePatch(
           resolved,
-          shiftOriginals(source, _relativeShift!, fields),
-          keep: linkedDateFields,
+          shiftOriginals(source, _relativeShift!, shiftable),
+          keep: linkedDateFields.intersection(shiftable),
         );
       }
       patches[source.id] = source.inspection.kind.isImage

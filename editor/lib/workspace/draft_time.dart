@@ -175,8 +175,7 @@ extension _DraftTime on _MetadataFormState {
             'Choose a capture time; supported date fields update together.',
           'randomize' =>
             'Create a randomized capture time within your date settings.',
-          'custom' when _relativeShift != null =>
-            'Each file uses its own original times. Missing dates stay empty.',
+          'custom' when _relativeShift != null => 'Shift existing times except fields you edit separately. Missing dates stay empty.',
           'custom' =>
             'Custom date edits or removals are staged in Advanced metadata.',
           _ => 'Preserve each original date and time.',

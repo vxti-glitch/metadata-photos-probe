@@ -6,10 +6,7 @@ extension _GenerationActions on _MetadataFormState {
     final catalogItems = widget.controller.cameras.all(await catalog);
     if (!mounted || widget.controller.busy) return;
     try {
-      final manual = {
-        ...explicitOverrides,
-        if (_relativeShift != null) ...linkedDateFields,
-      };
+      final manual = Set.of(explicitOverrides);
       final model = profile, lens = camera;
       final draft = GeneratedEdit(
         model == null || lens == null ? null : (model: model, lens: lens),
@@ -24,7 +21,7 @@ extension _GenerationActions on _MetadataFormState {
         present: _sources.expand((e) => e.inspection.metadata.keys).toSet(),
         canRemove: !_hasCompetingMetadata,
         hasTrack: _hasTimedMetadata,
-        manual: manual,
+        manual: {...manual, if (_relativeShift != null) ...linkedDateFields},
       );
       final result = await Navigator.push<GeneratedEdit>(
         context,
@@ -213,10 +210,12 @@ extension _GenerationActions on _MetadataFormState {
         _apply(MetadataPatch(removals: keys), notify: false);
       } else {
         if (keys.any(linkedDateFields.contains)) {
-          _relativeShift = null;
           _quickDateSelected = false;
-          _batchStaggerSeconds = 0;
+          _calendarFields.removeAll(keys);
+          // Partial removals leave unrelated timestamps in the plan.
           if (keys.containsAll(linkedDateFields.intersection(supported))) {
+            _relativeShift = null;
+            _batchStaggerSeconds = 0;
             _generatedDateFamily = null;
             settings = settings.withAutomaticDates(false);
           }

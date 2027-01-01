@@ -344,7 +344,7 @@ extension _EditStage on _MetadataFormState {
 
   Widget _batchTimestampControl() => ListTile(
     title: const Text('Timestamp spacing'),
-    subtitle: const Text('Off keeps the same timestamps across the batch'),
+    subtitle: const Text('Add time to each successive file’s edited dates.'),
     trailing: DropdownButton<int>(
       key: const Key('batchTimestampStagger'),
       value: _batchStaggerSeconds,

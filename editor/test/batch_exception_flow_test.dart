@@ -173,6 +173,226 @@ void main() {
   MetadataPatch output(String id) =>
       c.sessions.singleWhere((s) => s.id == id).processing!.metadataPatch!;
 
+  Future<void> space(WidgetTester t) async {
+    await key(t, 'batchTimestampStagger');
+    await touch(t, find.text('+10s').last);
+  }
+
+  Future<void> removeDate(
+    WidgetTester t,
+    String field, {
+    bool only = false,
+  }) async {
+    await key(t, 'privacyScrubFromManual');
+    await touch(t, find.text('Dates and time zones'));
+    await key(t, 'remove-$field');
+    if (only) {
+      await touch(t, find.text('Dates and time zones'));
+      await t.scrollUntilVisible(
+        by('removalOnly'),
+        240,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await t.pumpAndSettle();
+      await key(t, 'removalOnly');
+    }
+    await key(t, 'applyPrivacyScrub');
+  }
+
+  Future<void> saveBoth(WidgetTester t) async {
+    await key(t, 'primaryeditAction');
+    await key(t, 'primaryreviewAction');
+    expect(bridge.processes, 2, reason: c.error);
+  }
+
+  for (final action in ['Remove', 'Restore', 'Set']) {
+    testWidgets(
+      'Spacing preserves the other timestamps after $action in Advanced',
+      (t) async {
+        await mount(t, [
+          for (final id in [sourceId, second])
+            fixture(
+              id: id,
+              kind: MediaKind.jpeg,
+              additionalMetadata: {
+                'dateTimeOriginal': '2025:01:02 00:30:00',
+                'createDate': '2025:01:02 00:30:01',
+                'modifyDate': '2025:01:02 00:30:02',
+              },
+            ),
+        ]);
+        await key(t, 'manualEditing');
+        await key(t, 'shiftTime');
+        await touch(t, find.text('Apply shift'));
+        await space(t);
+        await key(t, 'advancedMetadata');
+        await touch(t, find.text('Dates'));
+        await show(t, by('createDateMode'));
+        await snap(t, 'advanced-$action-before');
+        expect(
+          t.widget<DropdownButton<String>>(by('createDateMode')).value,
+          'shift',
+        );
+        if (action == 'Restore') {
+          await key(t, 'restore-createDate');
+        } else {
+          await key(t, 'createDateMode');
+          await touch(t, find.text(action).last);
+          if (action == 'Set') {
+            await t.enterText(by('createDate'), '2024:04:01 01:01:01');
+            await t.pumpAndSettle();
+          }
+        }
+        await snap(t, 'advanced-$action-after');
+        expect(
+          t.widget<DropdownButton<String>>(by('dateTimeOriginalMode')).value,
+          'shift',
+        );
+        expect(
+          t.widget<DropdownButton<String>>(by('createDateMode')).value,
+          action == 'Restore' ? 'keep' : action.toLowerCase(),
+        );
+        await key(t, 'undoEdit');
+        await key(t, 'redoEdit');
+        await saveBoth(t);
+        expect(
+          output(second).values['dateTimeOriginal'],
+          '2025:01:02 01:30:10',
+        );
+        expect(output(sourceId).values['modifyDate'], '2025:01:02 01:30:02');
+        if (action == 'Set') {
+          expect(output(second).values['createDate'], '2024:04:01 01:01:11');
+        } else {
+          expect(output(second).values, isNot(contains('createDate')));
+          expect(
+            output(second).removals.contains('createDate'),
+            action == 'Remove',
+          );
+        }
+      },
+    );
+  }
+
+  for (final width in [320, 390]) {
+    testWidgets(
+      'Spacing still applies when removing a single field at width $width',
+      (t) async {
+        await mount(t, [input(sourceId), input(second)], width: width);
+        await key(t, 'manualEditing');
+        await space(t);
+        await removeDate(t, 'modifyDate');
+        await show(t, by('batchTimestampStagger'));
+        await snap(t, '$width-spacing');
+        await saveBoth(t);
+        for (final id in [sourceId, second]) {
+          expect(output(id).removals, contains('modifyDate'));
+          expect(output(id).values, isNot(contains('modifyDate')));
+        }
+        final first = output(sourceId).values['dateTimeOriginal']! as String;
+        expect(
+          output(second).values['dateTimeOriginal'],
+          offsetDateStamp(first, const Duration(seconds: 10)),
+        );
+      },
+    );
+    for (final field in [
+      'createDate',
+      'offsetTimeOriginal',
+      'dateTimeOriginal',
+    ]) {
+      testWidgets(
+        'Spacing and per-source corrections survive removing $field at width $width',
+        (t) async {
+          await mount(t, [
+            fixture(
+              id: sourceId,
+              kind: MediaKind.png,
+              additionalMetadata: {
+                'dateTimeOriginal': '2024:02:29 23:00:11',
+                'createDate': '2024:02:29 23:00:19',
+                'offsetTimeOriginal': '+05:45',
+                'modifyDate': '2024:02:29 23:01:16',
+              },
+            ),
+            fixture(
+              id: second,
+              kind: MediaKind.mov,
+              additionalMetadata: {
+                'dateTimeOriginal': '2025-01-01T23:00:22.095-03:30',
+                'createDate': '2025-01-01T23:00:07Z',
+                'movieCreateDate': '2025-01-01T23:00:07Z',
+                'trackModifyDate': '2025-01-01T23:00:15Z',
+              },
+            ),
+          ], width: width);
+          await key(t, 'manualEditing');
+          await key(t, 'shiftTime');
+          await touch(t, find.text('Apply shift'));
+          await space(t);
+          await removeDate(t, field);
+          await show(t, by('shiftTime'));
+          await snap(t, '$width-shift-$field');
+          await saveBoth(t);
+          final photo = output(sourceId);
+          final movie = output(second);
+          expect(photo.removals, contains(field));
+          expect(photo.values, isNot(contains(field)));
+          expect(photo.values['modifyDate'], '2024:03:01 00:01:16');
+          expect(movie.values['trackModifyDate'], '2025-01-02T00:00:25Z');
+          expect(movie.values, isNot(contains('modifyDate')));
+          if (field == 'createDate') {
+            expect(
+              movie.removals,
+              containsAll(['createDate', 'movieCreateDate']),
+            );
+            expect(movie.values, isNot(contains('movieCreateDate')));
+          } else {
+            expect(movie.values['movieCreateDate'], '2025-01-02T00:00:17Z');
+          }
+          if (field == 'dateTimeOriginal') {
+            expect(movie.removals, contains(field));
+            expect(movie.values, isNot(contains(field)));
+          } else {
+            expect(
+              movie.values['dateTimeOriginal'],
+              '2025-01-02T00:00:32.095-03:30',
+            );
+          }
+        },
+      );
+    }
+    testWidgets(
+      'Spacing and correction are reset for Remove only at width $width',
+      (t) async {
+        await mount(t, [
+          for (final id in [sourceId, second])
+            fixture(
+              id: id,
+              additionalMetadata: {
+                'dateTimeOriginal': '2025:01:02 00:30:00',
+                'createDate': '2025:01:02 00:30:01',
+              },
+            ),
+        ], width: width);
+        await key(t, 'manualEditing');
+        await key(t, 'shiftTime');
+        await touch(t, find.text('Apply shift'));
+        await space(t);
+        await removeDate(t, 'createDate', only: true);
+        await saveBoth(t);
+        for (final id in [sourceId, second]) {
+          expect(output(id).removals, {'createDate'});
+          expect(output(id).values, isEmpty);
+        }
+      },
+    );
+  }
+
   for (final width in [320, 390]) {
     testWidgets(
       'Individual generated photo preset retains the capture instant at width $width',

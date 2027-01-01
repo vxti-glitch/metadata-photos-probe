@@ -283,7 +283,6 @@ extension _PresetDraft on _MetadataFormState {
     input.dispose();
     if (!mounted || value == null || widget.controller.busy) return;
     _updateDraft(() {
-      if (zone) _relativeShift = null;
       for (final field in fields) {
         inputs[field]!.text = value;
         modes[field] = 'set';

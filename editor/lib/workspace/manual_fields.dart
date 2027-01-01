@@ -12,7 +12,6 @@ extension _ManualFields on _MetadataFormState {
     if (_MetadataFormState._dateFieldKeys.contains(key)) {
       _quickDateSelected = false;
     }
-    if (linkedDateFields.contains(key)) _relativeShift = null;
     if (mode != null) modes[key] = mode;
     explicitOverrides.add(key);
     if (_sources.every((s) => !s.inspection.kind.isImage)) {
@@ -95,11 +94,23 @@ extension _ManualFields on _MetadataFormState {
               final original = originals.length > 1
                   ? 'Varies by file'
                   : originals.firstOrNull ?? 'Not present';
+              final shifting =
+                  _relativeShift != null &&
+                  (sharedDateOffsets.containsKey(k) ||
+                      movieDateKeys.contains(k)) &&
+                  !explicitOverrides.contains(k) &&
+                  originals.any((value) => value != null);
               final mode = DropdownButton<String>(
                 key: Key('${k}Mode'),
-                value: modes[k],
+                value: shifting ? 'shift' : modes[k],
                 isExpanded: true,
                 items: [
+                  if (shifting)
+                    const DropdownMenuItem(
+                      value: 'shift',
+                      enabled: false,
+                      child: Text('Shift'),
+                    ),
                   const DropdownMenuItem(value: 'keep', child: Text('Keep')),
                   const DropdownMenuItem(value: 'set', child: Text('Set')),
                   DropdownMenuItem(
