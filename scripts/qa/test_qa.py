@@ -172,6 +172,15 @@ class Isolation(Scratch):
         ):
             return remote.retrieve(dict(id=123, run_attempt=1, head_sha=SHA), self.d)
 
+    def test_recheck_downloaded_receipts(self):
+        artifact = self.receipt({"summary.json": CHECK})[0]
+        receipt = self.d / artifact["name"] / "summary.json"
+        remote.recheck(self.d, artifact)
+        receipt.write_text("{}", encoding="ascii")
+        self.assertRaises(ValueError, remote.recheck, self.d, artifact)
+        receipt.unlink()
+        self.assertRaises(ValueError, remote.recheck, self.d, artifact)
+
     def test_unbound_or_bad_receipts_rejected(self):
         for invalid in (
             {"metrics.json": {}},
@@ -301,6 +310,55 @@ class Events(Scratch):
             local.save(folder / "run.json", here)
             self.assertRaises(ValueError, controller.validate, folder, SHA, "All")
 
+    def test_report_does_not_inherit_stale_success(self):
+        import report
+
+        source = dict(sha=SHA, version="2.0.0+28", branch=remote.BRANCH, dirty=False)
+        w = self.d / "windows"
+        w.mkdir()
+        ids = local.local_plan("Media")
+        stages = {s: dict(code=0, passed=True) for s in ids}
+        stages["self-check"]["counts"] = dict(passed=1)
+        stages["corpus"].update(fixtures=34, controls=7, rejections=6)
+        for k in ids:
+            (w / (k + ".log")).write_text("valid", encoding="ascii")
+        local.save(w / "self-check.cases.json", [["scripts/a::test", "passed"]])
+        local.save(
+            w / "corpus.json",
+            dict(verifiedDigests=34, controls=[1] * 7, rejections=[1] * 6),
+        )
+        receipt = dict(
+            passed=True,
+            unchanged=True,
+            source=source,
+            planned=ids,
+            stages=stages,
+            mode="Media",
+        )
+        local.save(w / "local.json", receipt)
+        campaign = dict(
+            start="0000",
+            source=source,
+            passed=True,
+            complete=True,
+            target="local",
+            mode="Media",
+        )
+        local.save(self.d / "campaign.json", campaign)
+        self.assertFalse(report.compile_results(self.d)["passed"])
+        campaign["seal"] = receipts.seal(self.d, campaign)
+        local.save(self.d / "campaign.json", campaign)
+        self.assertTrue(report.compile_results(self.d)["passed"])
+        for action in [
+            lambda: (w / "fixtures.log").write_bytes(b"changed"),
+            lambda: (w / "self-check.cases.json").unlink(),
+        ]:
+            action()
+            self.assertFalse(report.compile_results(self.d)["passed"])
+            campaign["seal"] = receipts.seal(self.d, campaign)
+            local.save(self.d / "campaign.json", campaign)
+        self.assertFalse(report.compile_results(self.d)["passed"])
+
     def test_release_without_inspection_rejected(self):
         job = matrix("Release")["include"][0]
         local.save(self.d / "tests.json", {})
@@ -312,8 +370,25 @@ class Events(Scratch):
             packageBytes=123,
         )
         local.save(self.d / "release.json", record)
+        self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
+        record["checks"] = dict.fromkeys(receipts.RELEASE_CHECKS, True)
+        record.update(
+            minimum_os="17.0",
+            bundle_identifier="com.vxtiglitch.metadataeditor",
+            binaries=dict.fromkeys(
+                ["app", "Flutter.framework", "App.framework"],
+                dict(bytes=90, architectures=["arm64"]),
+            ),
+        )
+        local.save(self.d / "release.json", record)
         receipts.verify(self.d, job, stage)
-        for change in ({"checks": {}}, {"published": True}, {"packageBytes": 0}):
+        for change in (
+            {"checks": {}},
+            {"minimum_os": "16.0"},
+            {"binaries": {}},
+            {"published": True},
+            {"packageBytes": 0},
+        ):
             local.save(self.d / "release.json", record | change)
             self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
 

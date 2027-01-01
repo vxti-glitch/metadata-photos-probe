@@ -1,10 +1,14 @@
 """Python 3.12 · receipts.py · Define the evidence expected for each isolated QA job."""
 
+import hashlib
+import json
+import re
 from collections import Counter
 
 from capture_clock import verify_clock
-from local import load
-from remote import allowed
+from local import flutter_cases, load, local_plan
+from plan import matrix
+from remote import allowed, recheck
 
 UI = {
     "Simulator": "documents denied limited library startup admission photos renewal",
@@ -22,6 +26,216 @@ NATIVE = "generate engine screenshot-control"
 def expect(condition, message):
     if not condition:
         raise ValueError("QA evidence incomplete: " + message)
+
+
+RELEASE_CHECKS = frozenset(
+    (
+        "requiredBundleAndArm64 usageExplanations privacyManifestPresent privacyMatches "
+        "frameworkPrivacy icons flutterAssets releaseManifest testHooksAbsent noRunnerOnlyFiles "
+        "productionEndpoint providerMaterial frameworkLinkage releaseEntrypoint packageTree "
+        "packageMatchesRunner packageMatchesApp packageMatchesFlutter"
+    ).split()
+)
+
+
+# This digest detects missing, added or changed local evidence. It is not a
+# signature. Downloads are separately matched against GitHub's artifact digest.
+def seal(folder, campaign):
+    entries = []
+
+    def add(path):
+        rel = path.resolve().relative_to(folder.resolve()).as_posix()
+        if rel != path.relative_to(folder).as_posix() or path.is_symlink():
+            raise ValueError("Unexpected evidence path")
+        with path.open("rb") as f:
+            entries.append((rel, hashlib.file_digest(f, "sha256").hexdigest()))
+
+    w = folder / "windows"
+    if w.exists():
+        for child in w.iterdir():
+            if child.is_file() and child.suffix in {
+                ".events",
+                ".log",
+                ".lcov",
+                ".json",
+            }:
+                add(child)
+        for image in w.glob("*/*.png"):
+            if image.parent.name not in {
+                "fixtures",
+                "inputs",
+                "generated",
+                "controls",
+                "corpus",
+                "tmp",
+                "review",
+            }:
+                add(image)
+    if campaign.get("run"):
+        name = campaign["run"]
+        expect(re.fullmatch(r"[0-9]+-[0-9]+", name), "run directory")
+        root = folder / name
+        add(root / "run.json")
+        for index in root.glob("qa-*/motion/*/index.json"):
+            add(index)
+            video = load(index)
+            expect(index.parent.name + ".mp4" == video["clip"], "clip index")
+            expected = set()
+            for item in video["selected"]:
+                file = f'{item["ms"]:07d}ms-f{item["index"]:06d}.png'
+                expect(
+                    item["file"] == file and file not in expected,
+                    "selected frame identity",
+                )
+                expected.add(file)
+            expect(
+                expected and expected == {p.name for p in index.parent.glob("*.png")},
+                "missing extracted frame",
+            )
+            for file in expected:
+                add(index.parent / file)
+    data = {
+        k: campaign.get(k)
+        for k in ("mode", "target", "source", "run", "selectedFrames")
+    }
+    encoded = json.dumps([data, sorted(entries)], sort_keys=True, separators=(",", ":"))
+    return dict(
+        sha256=hashlib.sha256(encoded.encode("utf8")).hexdigest(), entries=len(entries)
+    )
+
+
+def verify_windows(w, local, campaign):
+    stages = local["stages"]
+    jobs = local_plan(campaign["mode"])
+    expect(
+        local["planned"] == jobs and set(stages) == set(jobs) and local["unchanged"],
+        "Windows plan",
+    )
+    expect(
+        local["mode"] == campaign["mode"] and local["source"] == campaign["source"],
+        "Windows version",
+    )
+    python_stages = {"self-check", "signing", "packaging"}
+    flutter_stages = {"ordinary", "quick", "stress", "visual", "matrix", "detail"}
+    expected = (python_stages | flutter_stages) & set(jobs)
+    expect(
+        {p.name for p in w.glob("*.cases.json")}
+        == {k + ".cases.json" for k in expected},
+        "case list",
+    )
+    for key, stage in stages.items():
+        expect(
+            stage["passed"] is True and not stage.get("error"),
+            "failed Windows stage " + key,
+        )
+        if key != "coverage":
+            expect(
+                stage["code"] == 0 and (w / (key + ".log")).is_file(),
+                "missing stage log " + key,
+            )
+        if key in expected:
+            cases = load(w / (key + ".cases.json"))
+            expect(
+                cases
+                and stage["counts"] == {"passed": len(cases)}
+                and all(result == "passed" for _, result in cases)
+                and len({case for case, _ in cases}) == len(cases),
+                "inconsistent " + key + " totals",
+            )
+            if key in flutter_stages:
+                events, complete = flutter_cases(w / (key + ".events"))
+                expect(
+                    complete
+                    and cases == events
+                    and not stage.get("absentSuites")
+                    and (w / (key + ".lcov")).stat().st_size > 0,
+                    "missing Flutter events " + key,
+                )
+    if "corpus" in stages:
+        r = load(w / "corpus.json")
+        c = stages["corpus"]
+        expect(
+            c["fixtures"] == r["verifiedDigests"] >= 34
+            and c["controls"] == len(r["controls"]) >= 7
+            and c["rejections"] == len(r["rejections"]) >= 6,
+            "fixture coverage",
+        )
+    if "visual" in stages:
+        expect(
+            len(list((w / "render").glob("*.png"))) >= 88
+            and len(list((w / "matrix").glob("*.png"))) >= 182,
+            "missing layout captures",
+        )
+    if "coverage" in stages:
+        cov = local["coverage"]
+        for k in ("lines", "covered"):
+            expect(
+                cov[k]
+                == sum(
+                    row[k] for row in cov["perFile"].values() if not row["generated"]
+                )
+                > 0,
+                "Dart coverage",
+            )
+        expect(cov["covered"] <= cov["lines"], "covered more lines than measured")
+
+
+def validate(folder, sha, mode, version=None):
+    run = load(folder / "run.json")
+    if run["head_sha"] != sha:
+        raise ValueError("Run SHA mismatch")
+    plan = matrix(mode)["include"]
+    prefix = f'qa-{run["id"]}-{run["run_attempt"]}-'
+    lanes = {prefix + j["host"] + "-" + j["lane"]: j for j in plan}
+    jobs = {j["name"]: j["result"] for j in run["jobs"]}
+    required = {"plan"} | {j["lane"] + " / " + j["host"] for j in plan}
+    if (
+        set(jobs) != required
+        or len(jobs) != len(run["jobs"])
+        or any(s != "success" for s in jobs.values())
+    ):
+        raise ValueError("Failed, duplicated or missing workflow job")
+    if set(lanes) != {a["name"] for a in run["artifacts"]} or len(lanes) != len(
+        run["artifacts"]
+    ):
+        raise ValueError("Wrong set of lane receipts")
+    expect(
+        folder.name == str(run["id"]) + "-" + str(run["run_attempt"]),
+        "folder/run mismatch",
+    )
+    expect(
+        {p.name for p in folder.glob("qa-*") if p.is_dir()} == set(lanes),
+        "unexpected or missing job evidence",
+    )
+    for artifact in run["artifacts"]:
+        recheck(folder, artifact)
+    for label, job in lanes.items():
+        directory = folder / label
+        for filename in ("inventory", "summary"):
+            data = load(directory / (filename + ".json"))
+            if (
+                data["GITHUB_SHA"] != sha
+                or data["GITHUB_RUN_ID"] != str(run["id"])
+                or data["GITHUB_RUN_ATTEMPT"] != str(run["run_attempt"])
+                or data["QA_HOST"] != job["host"]
+                or data["QA_LANE"] != job["lane"]
+                or data["QA_MODE"] != job["mode"]
+            ):
+                raise ValueError("Wrong plan or unbound evidence")
+        if (
+            data["failedSignals"]
+            or not data["phases"]
+            or any(r["code"] for r in data["phases"].values())
+        ):
+            raise ValueError("A required check failed")
+        verify(directory, job, data)
+        if version and job["lane"] == "release":
+            r = load(directory / "release.json")
+            expect(
+                str(r["version"]) + "+" + str(r["build_number"]) == version,
+                "release version",
+            )
+    return run["conclusion"] == "success"
 
 
 def required(job):
@@ -105,7 +319,13 @@ def verify(directory, job, summary):
     test_counts(tests, counts)
     if lane == "native":
         for key, n in [("packaging", 47), ("policy", 11)]:
-            expect(tests[key].get("pythonPassed", 0) >= n, key)
+            cases = tests[key].get("pythonCases", [])
+            expect(
+                tests[key].get("pythonPassed", 0) == len(cases) >= n
+                and all(c["status"] == "passed" for c in cases)
+                and len({c["case"] for c in cases}) == len(cases),
+                key,
+            )
     if lane == "release":
         release = read("release")
         expect(
@@ -115,7 +335,15 @@ def verify(directory, job, summary):
             "unexpected release",
         )
         expect(
-            len(release["checks"]) >= 18
+            RELEASE_CHECKS <= release["checks"].keys()
+            and release.get("bundle_identifier") == "com.vxtiglitch.metadataeditor"
+            and release.get("minimum_os") == "17.0"
+            and set(release.get("binaries", {}))
+            == {"app", "Flutter.framework", "App.framework"}
+            and all(
+                obj["bytes"] > 0 and obj["architectures"] == ["arm64"]
+                for obj in release["binaries"].values()
+            )
             and all(x is True for x in release["checks"].values()),
             "release inspection",
         )
@@ -123,6 +351,12 @@ def verify(directory, job, summary):
         checks = read("checks")
         for name in ("address", "thread"):
             expect(checks[name]["instrumented"] and checks[name]["runtimeLinked"], name)
+        expect(
+            checks["clangUndefinedControl"]
+            and checks["trackedCSourceUnits"] == 0
+            and checks["swiftUndefinedAvailable"] is False,
+            "undefined-behavior probe needs review",
+        )
     if lane == "corpus":
         c = read("checks")
         expect(

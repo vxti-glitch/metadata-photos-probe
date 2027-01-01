@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -76,6 +76,32 @@ def allowed(name):
     )
 
 
+def recheck(folder, artifact):
+    root = folder / artifact["name"]
+    members = artifact.get("members", {})
+    if not members or len(members) != artifact["files"]:
+        raise ValueError("Missing per-file evidence hashes")
+    actual = {
+        f.relative_to(root).as_posix()
+        for pattern in ("*.json", "screens/*", "clips/*")
+        for f in root.glob(pattern)
+        if f.is_file()
+    }
+    if set(members) != actual or not all(allowed(s) for s in members):
+        raise ValueError("Unexpected or missing archived evidence")
+    for name, expected in members.items():
+        path = root / name
+        if (
+            path.is_symlink()
+            or path.resolve().relative_to(folder.resolve()).as_posix()
+            != artifact["name"] + "/" + name
+        ):
+            raise ValueError("Relocated archive entry")
+        with path.open("rb") as f:
+            if file_digest(f, "sha256").hexdigest() != expected:
+                raise ValueError("Changed archived evidence " + name)
+
+
 def retrieve(run, folder):
     key = f'{run["id"]}-{run["run_attempt"]}'
     result = []
@@ -112,14 +138,18 @@ def retrieve(run, folder):
                     raise ValueError("Mismatched receipt")
             if not ({"inventory.json", "summary.json"} & set(filenames)):
                 raise ValueError("Missing identity")
+            members = {}
             for f in filenames:
-                write(folder / name / f, z.read(f))
+                content = z.read(f)
+                write(folder / name / f, content)
+                members[f] = sha256(content).hexdigest()
             result.append(
                 dict(
                     name=name,
                     id=item["id"],
                     digest=item["digest"],
                     files=len(filenames),
+                    members=members,
                 )
             )
     return result

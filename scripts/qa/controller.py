@@ -192,45 +192,7 @@ def send(s, mode):
 
 
 def validate(folder, sha, mode):
-    run = load(folder / "run.json")
-    if run["head_sha"] != sha:
-        raise ValueError("Run SHA mismatch")
-    plan = matrix(mode)["include"]
-    prefix = f'qa-{run["id"]}-{run["run_attempt"]}-'
-    lanes = {prefix + j["host"] + "-" + j["lane"]: j for j in plan}
-    jobs = {j["name"]: j["result"] for j in run["jobs"]}
-    required = {"plan"} | {j["lane"] + " / " + j["host"] for j in plan}
-    if (
-        set(jobs) != required
-        or len(jobs) != len(run["jobs"])
-        or any(s != "success" for s in jobs.values())
-    ):
-        raise ValueError("Failed, duplicated or missing workflow job")
-    if set(lanes) != {a["name"] for a in run["artifacts"]} or len(lanes) != len(
-        run["artifacts"]
-    ):
-        raise ValueError("Wrong set of lane receipts")
-    for label, job in lanes.items():
-        directory = folder / label
-        for filename in ("inventory", "summary"):
-            data = load(directory / (filename + ".json"))
-            if (
-                data["GITHUB_SHA"] != sha
-                or data["GITHUB_RUN_ID"] != str(run["id"])
-                or data["GITHUB_RUN_ATTEMPT"] != str(run["run_attempt"])
-                or data["QA_HOST"] != job["host"]
-                or data["QA_LANE"] != job["lane"]
-                or data["QA_MODE"] != job["mode"]
-            ):
-                raise ValueError("Wrong plan or unbound evidence")
-        if (
-            data["failedSignals"]
-            or not data["phases"]
-            or any(r["code"] for r in data["phases"].values())
-        ):
-            raise ValueError("A required check failed")
-        receipts.verify(directory, job, data)
-    return run["conclusion"] == "success"
+    return receipts.validate(folder, sha, mode)
 
 
 def extract(folder):
@@ -350,6 +312,12 @@ def cli():
             ok = False
     elif doRemote:
         error = "Local verification failed before remote submission"
+    try:
+        receipt["seal"] = receipts.seal(folder, receipt)
+    except (ValueError, OSError, TypeError, KeyError) as err:
+        ok = False
+        error = error or type(err).__name__ + " " + str(err)[:230]
+        traceback.print_exc()
     receipt.update(finish=now(), passed=ok, complete=True, error=error)
     save(folder / "campaign.json", receipt)
     from report import build

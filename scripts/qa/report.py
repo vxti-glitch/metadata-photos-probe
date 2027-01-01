@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import receipts
 from local import TOOLS, load, save
 from remote import REPO
 
@@ -238,6 +239,7 @@ def compile_results(folder):
                 selected=len(motion.get("selected", [])),
                 seconds=round(motion.get("lastMs", 0) / 1000, 2),
                 gaps=motion.get("gapsOver380"),
+                blankChecks=motion.get("blankChecks", []),
                 issues=row.get("errors", []),
                 inspection=relative(folder, idx) if idx.exists() else "",
             )
@@ -291,29 +293,46 @@ def compile_results(folder):
             if not p.is_file() or relative(folder, p) != obj[lab] or p.suffix != ".png":
                 raise ValueError("Unknown comparison image")
     ok = (
-        campaign["passed"]
-        and campaign["complete"]
-        and not any(overall[s] for s in ("failed", "skipped"))
+        campaign["passed"] is True
+        and campaign["complete"] is True
+        and not campaign.get("error")
+        and not (set(overall) - {"passed"})
+        and campaign["target"] in ("everything", "remote", "local")
     )
-    if campaign["target"] in ("everything", "local"):
-        ok = (
-            ok
-            and bool(local.get("passed"))
-            and local.get("source") == src
-            and set(local["planned"]) == set(local["stages"])
-        )
-    if campaign["target"] in ("everything", "remote"):
-        ok = (
-            ok
-            and run.get("head_sha") == src["sha"]
-            and run.get("conclusion") == "success"
-            and bool(lanes)
-        )
+    verification = None
+    if ok:
+        try:
+            receipts.expect(
+                campaign.get("seal") == receipts.seal(folder, campaign),
+                "missing or changed local evidence",
+            )
+            if campaign["target"] in ("everything", "local"):
+                receipts.expect(local.get("passed") is True, "local result")
+                receipts.verify_windows(w, local, campaign)
+            if campaign["target"] in ("everything", "remote"):
+                receipts.expect(
+                    receipts.validate(
+                        runroot, src["sha"], campaign["mode"], src["version"]
+                    ),
+                    "hosted result",
+                )
+                receipts.expect(
+                    sum(c["selected"] for c in clips) == campaign["selectedFrames"]
+                    and all(
+                        c["decoded"] == c["captured"] > 0 and c["selected"] > 0
+                        for c in clips
+                    ),
+                    "capture indexes",
+                )
+        except (KeyError, TypeError, ValueError, OSError) as err:
+            ok = False
+            verification = type(err).__name__ + " " + str(err)[:230]
     return dict(
         campaign=campaign,
         repository=REPO,
         windows=local,
         passed=bool(ok),
+        verificationError=verification,
         workflow=run,
         lanes=lanes,
         totals=totals,
@@ -383,6 +402,8 @@ def markdown(folder, r):
             + str(round(sum(j["seconds"] for j in r["workflow"]["jobs"]) / 60, 2))
             + " elapsed job minutes."
         )
+    if r.get("verificationError"):
+        report += "\n\n" + text(r["verificationError"])
     if c.get("error"):
         report += "\n\n" + text(c["error"])
     if review.get("recommendation"):
