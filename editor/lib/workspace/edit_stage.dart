@@ -30,9 +30,26 @@ extension _EditStage on _MetadataFormState {
             : _reviewedNames.values.first.replaceFirst(RegExp(r'\.[^.]+$'), ''),
       if (modes['iso'] == 'set' && inputs['iso']!.text.isNotEmpty)
         'ISO ${inputs['iso']!.text}',
-      if (t != null) t.format(context),
+      if (t != null) t.format(context).replaceAll(' ', '\u00a0'),
     ];
-    return parts.isEmpty ? 'Choose what changes' : parts.join(' · ');
+    if (parts.isEmpty) return 'Choose what changes';
+    final large = MediaQuery.textScalerOf(context).scale(14) > 21;
+    return parts.join(large ? '\n' : '\u00a0· ');
+  }
+
+  String? _batchDetail(List<MediaSession> sources) {
+    if (!widget.batch || sources.length < 2) return null;
+    final custom = sources
+        .where((item) => _exceptions.containsKey(item.id))
+        .length;
+    if (custom > 0) {
+      return custom == 1 ? '1 file customized' : '$custom files customized';
+    }
+    if (_batchStaggerSeconds != 0) {
+      return 'Time spacing · ${_batchStaggerSeconds}s';
+    }
+    if (_relativeShift != null) return 'Shift original dates';
+    return null;
   }
 
   Widget _minimalEditContent(BuildContext context) {
@@ -71,6 +88,7 @@ extension _EditStage on _MetadataFormState {
           SelectionCard(
             sources: sources,
             batch: widget.batch,
+            batchDetail: _batchDetail(sources),
             inspect: !enabled ? null : () => _inspectSources(sources),
             change: !enabled
                 ? null

@@ -942,6 +942,69 @@ void main() {
       });
     }
   }
+  for (final width in [320, 390, 430]) {
+    for (final kind in ['override', 'spacing']) {
+      testWidgets(
+        'Batch cover reports $kind after returning from review at $width',
+        (t) async {
+          t.platformDispatcher.textScaleFactorTestValue = width == 320 ? 2 : 1;
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          await mount(t, [input(sourceId), input(second)], width: width);
+          expect(find.text('One shared metadata plan'), findsOneWidget);
+          if (kind == 'spacing') {
+            await key(t, 'manualEditing');
+            await space(t);
+          }
+          await key(t, 'primaryeditAction');
+          if (kind == 'override') {
+            await edit(t, second);
+            await choose(t, 'Only ISO 102');
+            await key(t, 'useExceptions');
+          }
+          await key(t, 'returnToEdit');
+          await show(t, by('mediaInfo'));
+          await snap(t, 'plan-$width-$kind');
+          expect(find.text('One shared metadata plan'), findsNothing);
+          expect(
+            find.text(
+              kind == 'override' ? '1 file customized' : 'Time spacing · 10s',
+            ),
+            findsOneWidget,
+          );
+          expect(bridge.processes, 0);
+          if (kind == 'override') {
+            await key(t, 'primaryeditAction');
+            await show(t, by('resetFile-$second'));
+            await key(t, 'resetFile-$second');
+            await key(t, 'returnToEdit');
+            expect(find.text('One shared metadata plan'), findsOneWidget);
+          }
+        },
+      );
+    }
+    testWidgets('Keep the day period with the displayed clock at $width', (
+      t,
+    ) async {
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await mount(t, [input(sourceId), input(second)], width: width);
+      await show(t, by('randomizationSummary'));
+      await snap(t, 'clock-$width');
+      final label = t
+          .widgetList<Text>(
+            find.descendant(
+              of: by('randomizationSummary'),
+              matching: find.byType(Text),
+            ),
+          )
+          .map((v) => v.data)
+          .whereType<String>()
+          .firstWhere((s) => s.contains('filenames'));
+      expect(label, matches(RegExp(r'\d{1,2}:\d{2}[\u00a0\u202f](?:AM|PM)')));
+      expect(label.split('\n').last, isNot(contains('·')));
+    });
+  }
+
   for (final w in [320, 390, 430]) {
     for (final n in [2, 3]) {
       testWidgets('Batch preview symbols clear controls at $w and $n items', (

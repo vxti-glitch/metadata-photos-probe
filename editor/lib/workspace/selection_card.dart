@@ -12,11 +12,13 @@ class SelectionCard extends StatelessWidget {
     required this.inspect,
     required this.change,
     required this.batch,
+    this.batchDetail,
   });
   final List<MediaSession> sources;
   final VoidCallback? inspect;
   final VoidCallback? change;
   final bool batch;
+  final String? batchDetail;
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +45,7 @@ class SelectionCard extends StatelessWidget {
               ? '$edited from Photos edits'
               : 'Photos edit · ${first.inspection.kind.label}')
         : multiple
-        ? 'One shared metadata plan'
+        ? batchDetail ?? 'One shared metadata plan'
         : '${first.inspection.kind.label} · ${first.inspection.sizeLabel}';
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
