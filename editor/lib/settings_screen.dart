@@ -103,6 +103,7 @@ class SettingsScreen extends StatelessWidget {
                         const SizedBox(height: 14),
                         const Text(
                           AppBrand.name,
+                          textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 23,
                             fontWeight: FontWeight.w700,
@@ -112,11 +113,13 @@ class SettingsScreen extends StatelessWidget {
                         const SizedBox(height: 5),
                         Text(
                           'by ${AppBrand.developer}',
+                          textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 13, color: theme.muted),
                         ),
                         const SizedBox(height: 3),
                         Text(
                           'Version ${AppBrand.version}',
+                          textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: theme.subtle),
                         ),
                       ],

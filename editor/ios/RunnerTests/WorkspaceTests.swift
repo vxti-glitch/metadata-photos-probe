@@ -568,6 +568,24 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try WholeFileDigest.sha256(src), session.sourceSHA256)
     }
 
+    func testReceiptHoldsFollowTheCorrespondingProjectOnDeleteAndClear() async throws {
+        let store = workspace()
+        let first = try await store.importFile(image)
+        let second = try await store.importFile(image)
+        let firstID = first.id.uuidString, secondID = second.id.uuidString
+        let holds = [firstID: [UUID().uuidString], secondID: [UUID().uuidString]]
+        try await store.saveEditorState(["schemaVersion": 1, "heldReceipts": holds])
+        try await store.delete(first.id)
+        let restored = workspace()
+        let state = try await restored.loadEditorState()
+        let remaining = try XCTUnwrap(state["heldReceipts"] as? [String: [String]])
+        XCTAssertNil(remaining[firstID])
+        XCTAssertEqual(remaining[secondID], holds[secondID])
+        try await restored.clear()
+        let cleared = try await workspace().loadEditorState()
+        XCTAssertNil(cleared["heldReceipts"])
+    }
+
     func testFailedPlanCleanupIsAtomicAndCannotRemoveALiveSource() async throws {
         let source = image
         let failing = NativeSessionStore(authorize: {}, root: root, previousRoot: old,

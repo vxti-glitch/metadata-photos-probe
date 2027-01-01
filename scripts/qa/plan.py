@@ -14,6 +14,8 @@ def matrix(mode):
         }
     lanes = {
         "Quick": ["native"],
+        "Release": ["release"],
+        "Instrumented": ["release", "sanitizers"],
         "Native": ["native"],
         "Controls": ["native", "sanitizers"],
         "Diagnostics": ["sanitizers"],

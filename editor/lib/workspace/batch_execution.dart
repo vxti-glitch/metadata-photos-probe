@@ -98,6 +98,7 @@ extension _BatchExecution on EditorController {
                 reservedName: _reviewedNames[entry.key],
                 sourceDigest: sources[entry.key]!.sourceDigest,
                 planId: executor == null ? null : newPlanId(),
+                priorOutputId: sources[entry.key]!.processing?.id,
                 automaticSave: automaticSave,
                 catalogRevision: cameraCatalogRevision,
               ),
@@ -179,6 +180,7 @@ extension _BatchExecution on EditorController {
               );
             }
             _rememberInPlace(result);
+            _heldReceipts.remove(result.processing!.id);
             item.complete(result.processing!);
           } catch (failure) {
             if (!_current(generation)) {
@@ -199,6 +201,7 @@ extension _BatchExecution on EditorController {
               }
               _sessions = recovered;
               _normalizeBatchState();
+              _holdUnconfirmedOutputs();
               acknowledgedProcessingId = null;
               final current = recovered
                   .where((s) => s.id == item.sessionId)
@@ -218,6 +221,7 @@ extension _BatchExecution on EditorController {
                     item.matches(checked) &&
                     sameVerifiedCopy(current, checked)) {
                   _rememberInPlace(checked);
+                  _heldReceipts.remove(checked.processing!.id);
                   item.complete(checked.processing!);
                 }
               }

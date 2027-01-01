@@ -51,6 +51,7 @@ enum EditorOperation {
 }
 
 class EditorController extends ChangeNotifier {
+  static const copyReadyNotice = 'Processed copy ready.';
   EditorController(this.bridge);
   final MediaBridge bridge;
   ActivityLog activity = const ActivityLog();
@@ -87,6 +88,52 @@ class EditorController extends ChangeNotifier {
 
   final Set<String> batchSelection = {};
   List<QueueItem> queue = [];
+
+  // A rejected receipt must stay blocked when a job is skipped, another
+  // queue starts, or a saved version is reopened. Keep only IDs still
+  // present in the local workspace. Never mark the original as rejected.
+  final _heldReceipts = <String>{};
+  Map<String, List<String>> _receiptHolds() {
+    final held = <String, List<String>>{};
+    for (final s in _sessions) {
+      final ids = [
+        if (s.processing != null) s.processing!.id,
+        for (final older in s.previous) older.id,
+      ].where(_heldReceipts.contains).toList();
+      if (ids.isNotEmpty) held[s.id] = ids;
+    }
+    return held;
+  }
+
+  void _restoreHolds(Object? value) {
+    final holds = value is Map ? value : const {};
+    _heldReceipts.clear();
+    for (final s in _sessions) {
+      final ids = holds[s.id];
+      if (ids is! List) continue;
+      if (s.processing != null && ids.contains(s.processing!.id)) {
+        _heldReceipts.add(s.processing!.id);
+      }
+      for (final older in s.previous) {
+        if (ids.contains(older.id)) _heldReceipts.add(older.id);
+      }
+    }
+  }
+
+  void _holdUnconfirmedOutputs() {
+    final byId = {for (final s in _sessions) s.id: s.processing};
+    for (final job in queue) {
+      final output = byId[job.sessionId];
+      if (output == null ||
+          job.stage == WorkStage.completed ||
+          job.attempt == 0 && job.stage != WorkStage.review ||
+          output.id == job.priorOutputId && output.planId != job.planId) {
+        continue;
+      }
+      _heldReceipts.add(output.id);
+    }
+  }
+
   List<Object?> _isolatedPresets = [];
   List<Object?> _isolatedJobs = [];
   int get damagedPresets => _isolatedPresets.length;
@@ -170,6 +217,7 @@ class EditorController extends ChangeNotifier {
       'schemaVersion': 1,
       if (_stateRestored) 'rejectedPresets': List.of(_isolatedPresets),
       if (_stateRestored) 'rejectedJobs': List.of(_isolatedJobs),
+      if (_stateRestored) 'heldReceipts': _receiptHolds(),
       'presets': _stateRestored
           ? presets.map((p) => p.toMap()).toList()
           : _editorState['presets'] ?? [],
@@ -291,14 +339,18 @@ class EditorController extends ChangeNotifier {
       selected?.processing != null &&
       acknowledgedProcessingId == selected!.processing!.id;
   bool needsPlanReview(Processing? processing) =>
-      processing?.planId != null &&
-      queue.any((row) => row.planId == processing!.planId && !row.finished);
+      processing != null &&
+      (_heldReceipts.contains(processing.id) ||
+          processing.planId != null &&
+              queue.any(
+                (row) => row.planId == processing.planId && !row.finished,
+              ));
   bool get canExport {
     final processing = selected?.processing;
     return ready &&
         !busy &&
         processing != null &&
-        !processing.integrity.hasMismatch &&
+        readyToSave(selected!) &&
         !processing.needsRecheck &&
         !needsPlanReview(processing) &&
         (!processing.integrity.needsAcknowledgment || acknowledged);
@@ -624,6 +676,7 @@ class EditorController extends ChangeNotifier {
       final session = byId[item.sessionId];
       final output = session?.processing;
       if (session == null || output == null || !item.matches(session)) {
+        if (output != null) _heldReceipts.add(output.id);
         item.stage = item.planId == null
             ? WorkStage.interrupted
             : WorkStage.review;
@@ -639,6 +692,7 @@ class EditorController extends ChangeNotifier {
     Future<void> Function(int generation) action, {
     bool needsReady = true,
     bool reconcileOnFailure = false,
+    MediaSession? legacyEdit,
   }) async {
     if (busy || _disposed || (needsReady && !ready)) return;
     final generation = ++_generation;
@@ -666,6 +720,16 @@ class EditorController extends ChangeNotifier {
             final recovered = await bridge.listSessions();
             if (_current(generation)) {
               _sessions = recovered;
+              if (legacyEdit != null) {
+                for (final entry in recovered) {
+                  final output = entry.processing;
+                  if (output != null &&
+                      entry.id == legacyEdit.id &&
+                      output.id != legacyEdit.processing?.id) {
+                    _heldReceipts.add(output.id);
+                  }
+                }
+              }
               final matches = recovered.where((item) => item.id == selectedId);
               selected = matches.isEmpty ? null : matches.first;
               _normalizeBatchState();
@@ -707,7 +771,8 @@ class EditorController extends ChangeNotifier {
                     changed = true;
                   }
                 }
-                if (changed) {
+                _holdUnconfirmedOutputs();
+                if (changed || _heldReceipts.isNotEmpty) {
                   try {
                     await _persist();
                   } catch (_) {
@@ -946,6 +1011,8 @@ class EditorController extends ChangeNotifier {
     }
     capabilities = engine;
     _sessions = sessions;
+    _restoreHolds(state['heldReceipts']);
+    _holdUnconfirmedOutputs();
     selected = null;
     isBatchMode = false;
     _normalizeBatchState();
@@ -1091,7 +1158,7 @@ class EditorController extends ChangeNotifier {
           row.matches(current) &&
           row.processingId != source.processing?.id &&
           row.patch.equivalent(patch)) {
-        notice = 'Processed copy ready.';
+        notice = copyReadyNotice;
       } else if (row != null && row.message != null) {
         notice = null;
         error ??= row.message;
@@ -1100,15 +1167,20 @@ class EditorController extends ChangeNotifier {
       return;
     }
     _upsert(source.withoutOutput());
-    await _run(EditorOperation.processing, (generation) async {
-      final result = await bridge.processMetadata(source.id, patch);
-      if (!_current(generation)) return;
-      _validateProcessed(source, patch, result);
-      _upsert(result);
-      notice = result.processing!.integrity.hasMismatch
-          ? 'A preservation check failed. Export is blocked.'
-          : 'Processed copy ready.';
-    }, reconcileOnFailure: true);
+    await _run(
+      EditorOperation.processing,
+      (generation) async {
+        final result = await bridge.processMetadata(source.id, patch);
+        if (!_current(generation)) return;
+        _validateProcessed(source, patch, result);
+        _upsert(result);
+        notice = result.processing!.integrity.hasMismatch
+            ? 'A preservation check failed. Export is blocked.'
+            : copyReadyNotice;
+      },
+      reconcileOnFailure: true,
+      legacyEdit: source,
+    );
   }
 
   bool automaticSave = true;
@@ -1251,9 +1323,11 @@ class EditorController extends ChangeNotifier {
           throw const FormatException('The previous copy did not match.');
         }
         _rememberInPlace(result);
+        _heldReceipts.remove(result.processing!.id);
         row.complete(result.processing!);
       } catch (_) {
         if (!_current(generation)) return;
+        _heldReceipts.add(source.processing!.id);
         row.stage = WorkStage.review;
         row.message = 'This copy needs another check before saving.';
       }
@@ -1279,6 +1353,7 @@ class EditorController extends ChangeNotifier {
         throw const FormatException('The saved copy did not match.');
       }
       _rememberInPlace(result);
+      _heldReceipts.remove(result.processing!.id);
       row.complete(result.processing!);
       await _persist();
     });
@@ -1460,6 +1535,7 @@ class EditorController extends ChangeNotifier {
     _sessions = const [];
     selected = null;
     _isolatedJobs = [];
+    _heldReceipts.clear();
     _reviewedNames.clear();
     queueCompleted = 0;
     activity = activity.configure(clear: true);

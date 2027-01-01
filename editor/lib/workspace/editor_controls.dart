@@ -6,123 +6,131 @@ extension _EditorControls on _MetadataFormState {
     final c = widget.controller;
     final busy = c.busy || _startingCopy || _updatingReview || _preparingDraft;
     final colors = AppTheme.of(context);
+    final size = MediaQuery.sizeOf(context);
+    final landscape = size.width > size.height && size.width >= 510;
+    final showHint =
+        !landscape &&
+        size.height >= 580 &&
+        MediaQuery.textScalerOf(context).scale(12) <= 19;
+    final actions = switch (_stage) {
+      _FormStage.result => _resultFooterActions(),
+      _FormStage.edit => [
+        Row(
+          children: [
+            IconButton(
+              key: const Key('undoEdit'),
+              tooltip: 'Undo edit',
+              onPressed: !busy && _history.canUndo ? () => _step(false) : null,
+              icon: const Icon(CupertinoIcons.arrow_uturn_left, size: 20),
+            ),
+            Expanded(
+              child: FilledButton(
+                key: const Key('primaryeditAction'),
+                style: FilledButton.styleFrom(
+                  foregroundColor: colors.accent,
+                  backgroundColor: Colors.transparent,
+                  disabledBackgroundColor: Colors.transparent,
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
+                ),
+                onPressed: !busy && !_preparingDraft ? _reviewChanges : null,
+                child: Text(
+                  widget.batch
+                      ? 'Review ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
+                      : 'Review changes',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+            IconButton(
+              key: const Key('redoEdit'),
+              tooltip: 'Redo edit',
+              onPressed: !busy && _history.canRedo ? () => _step(true) : null,
+              icon: const Icon(CupertinoIcons.arrow_uturn_right, size: 20),
+            ),
+          ],
+        ),
+        MainAction(
+          key: const Key('processCopy'),
+          label: c.preferences.reviewFirst
+              ? 'Review & process'
+              : widget.batch
+              ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
+              : 'Process copy',
+          icon: CupertinoIcons.check_mark,
+          onPressed: busy || _preparingDraft ? null : _quickProcess,
+          busy: _startingCopy && c.busy,
+        ),
+        if (showHint) ...[
+          const SizedBox(height: 8),
+          Text(
+            widget.batch
+                ? 'Your originals stay unchanged.'
+                : 'Your original stays unchanged.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: colors.muted, fontSize: 12),
+          ),
+        ],
+      ],
+      _FormStage.review => [
+        FilledButton.icon(
+          key: const Key('primaryreviewAction'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 52),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            backgroundColor: colors.button,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: busy || _reviewedNames.isEmpty
+              ? null
+              : _createReviewedCopy,
+          icon: const Icon(CupertinoIcons.check_mark, size: 20),
+          label: Text(
+            widget.controller.hasWorkToResume
+                ? 'Review unfinished files'
+                : widget.batch
+                ? 'Create ${_reviewedNames.length} copies'
+                : 'Create edited copy',
+            textAlign: TextAlign.center,
+          ),
+        ),
+        TextButton(
+          key: const Key('returnToEdit'),
+          onPressed: busy ? null : _returnToEdit,
+          child: const Text('Back to edit'),
+        ),
+      ],
+    };
     return SafeArea(
       top: false,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .35,
+          maxHeight: size.height * (landscape ? .44 : .38),
         ),
         child: SingleChildScrollView(
           primary: false,
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: switch (_stage) {
-              _FormStage.result => _resultFooterActions(),
-              _FormStage.edit => [
-                Row(
+          padding: EdgeInsets.fromLTRB(18, landscape ? 4 : 8, 18, 6),
+          child: landscape
+              ? Row(
                   children: [
-                    IconButton(
-                      key: const Key('undoEdit'),
-                      tooltip: 'Undo edit',
-                      onPressed: !busy && _history.canUndo
-                          ? () => _step(false)
-                          : null,
-                      icon: const Icon(
-                        CupertinoIcons.arrow_uturn_left,
-                        size: 20,
-                      ),
-                    ),
                     Expanded(
-                      child: FilledButton(
-                        key: const Key('primaryeditAction'),
-                        style: FilledButton.styleFrom(
-                          foregroundColor: colors.accent,
-                          backgroundColor: Colors.transparent,
-                          disabledBackgroundColor: Colors.transparent,
-                          minimumSize: const Size(0, 44),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
-                        ),
-                        onPressed: !busy && !_preparingDraft
-                            ? _reviewChanges
-                            : null,
-                        child: Text(
-                          widget.batch
-                              ? 'Review ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
-                              : 'Review changes',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
+                      flex: _stage == _FormStage.review ? 3 : 2,
+                      child: actions.first,
                     ),
-                    IconButton(
-                      key: const Key('redoEdit'),
-                      tooltip: 'Redo edit',
-                      onPressed: !busy && _history.canRedo
-                          ? () => _step(true)
-                          : null,
-                      icon: const Icon(
-                        CupertinoIcons.arrow_uturn_right,
-                        size: 20,
-                      ),
-                    ),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 2, child: actions.last),
                   ],
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: actions,
                 ),
-                MainAction(
-                  key: const Key('processCopy'),
-                  label: c.preferences.reviewFirst
-                      ? 'Review & process'
-                      : widget.batch
-                      ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
-                      : 'Process copy',
-                  icon: CupertinoIcons.check_mark,
-                  onPressed: busy || _preparingDraft ? null : _quickProcess,
-                  busy: _startingCopy && c.busy,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  widget.batch
-                      ? 'Your originals stay unchanged.'
-                      : 'Your original stays unchanged.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: colors.muted, fontSize: 12),
-                ),
-              ],
-              _FormStage.review => [
-                FilledButton.icon(
-                  key: const Key('primaryreviewAction'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 52),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    backgroundColor: colors.button,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: busy || _reviewedNames.isEmpty
-                      ? null
-                      : _createReviewedCopy,
-                  icon: const Icon(CupertinoIcons.check_mark, size: 20),
-                  label: Text(
-                    widget.controller.hasWorkToResume
-                        ? 'Review unfinished files'
-                        : widget.batch
-                        ? 'Create ${_reviewedNames.length} copies'
-                        : 'Create edited copy',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-                TextButton(
-                  key: const Key('returnToEdit'),
-                  onPressed: busy ? null : _returnToEdit,
-                  child: const Text('Back to edit'),
-                ),
-              ],
-            },
-          ),
         ),
       ),
     );

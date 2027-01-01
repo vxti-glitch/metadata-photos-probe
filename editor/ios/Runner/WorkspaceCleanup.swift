@@ -87,9 +87,16 @@ extension WorkspaceLedger {
         if all {
             settings.removeValue(forKey: "selection")
             settings.removeValue(forKey: "rejectedJobs")
+            settings.removeValue(forKey: "heldReceipts")
         } else if let selection = settings["selection"] as? [String] {
             settings["selection"] = selection.filter { raw in
                 guard let id = UUID(uuidString: raw) else { return true }
+                return !ids.contains(id)
+            }
+        }
+        if let held = settings["heldReceipts"] as? [String: Any] {
+            settings["heldReceipts"] = held.filter { key, _ in
+                guard let id = UUID(uuidString: key) else { return true }
                 return !ids.contains(id)
             }
         }

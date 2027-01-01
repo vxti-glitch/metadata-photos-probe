@@ -3,6 +3,20 @@ import Foundation
 @testable import ProbeCore
 
 final class FullMetadataTests: XCTestCase {
+    func testTrackReadbackRejectsInvalidNumbersAndUnrelatedPrefixes() {
+        for raw in ["NaN", "FNaN", "inf", "-inf", "", "1e9999", "F", "F-1.78", "1.79"] {
+            XCTAssertFalse(MediaIntegrity.matchesVideoNumber(raw, for: "fNumber", expected: 1.78), raw)
+        }
+        for raw in ["1.78", "F1.78", "F1.7800001"] {
+            XCTAssertTrue(MediaIntegrity.matchesVideoNumber(raw, for: "fNumber", expected: 1.78), raw)
+        }
+        XCTAssertFalse(MediaIntegrity.matchesVideoNumber("F400", for: "iso", expected: 400))
+        XCTAssertTrue(MediaIntegrity.matchesVideoNumber("400", for: "iso", expected: 400))
+        XCTAssertFalse(MediaIntegrity.matchesVideoNumber("0.000126", for: "exposureTime", expected: 0.000125))
+        XCTAssertTrue(MediaIntegrity.matchesVideoNumber("0.000125", for: "exposureTime", expected: 0.000125))
+        XCTAssertFalse(MediaIntegrity.matchesVideoNumber("400", for: "iso", expected: .infinity))
+    }
+
     private func scriptPatch() -> MetadataPatch {
         MetadataPatch(values: ["make": .string("Apple"), "model": .string("iPhone 15 Pro Max"), "hostComputer": .string("iPhone"), "software": .string("17.5.1"), "lensMake": .string("Apple"), "lensModel": .string("iPhone 15 Pro Max back triple camera 6.765mm f/1.78"), "fNumber": .number(1.78), "exposureCompensation": .number(-0.5), "focalLength": .number(6.765), "focalLength35mm": .number(24), "meteringMode": .number(5), "flash": .number(16), "exposureTime": .number(1.0 / 120), "iso": .number(800), "dateTimeOriginal": .string("2026:01:02 03:04:05"), "createDate": .string("2026:01:02 03:04:05"), "modifyDate": .string("2026:01:02 03:04:05"), "offsetTime": .string("-04:00"), "offsetTimeOriginal": .string("-04:00"), "offsetTimeDigitized": .string("-04:00"), "latitude": .number(-12.5), "longitude": .number(44.25), "altitude": .number(-10.2), "imageDirection": .number(120.55), "title": .string("Résumé"), "keywords": .string("travel;portrait"), "description": .string("Synthetic description"), "artist": .string("Synthetic artist"), "copyright": .string("Synthetic copyright")])
     }

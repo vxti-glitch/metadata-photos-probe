@@ -407,7 +407,10 @@ class _EntryItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller, s = session;
     final current =
-        s != null && readyToSave(s) && file.output == s.processing!.id;
+        s != null &&
+        readyToSave(s) &&
+        !c.needsPlanReview(s.processing) &&
+        file.output == s.processing!.id;
     final older = s?.previous.any((v) => v.id == file.output) == true;
     final status = switch (file.stage) {
       WorkStage.completed =>

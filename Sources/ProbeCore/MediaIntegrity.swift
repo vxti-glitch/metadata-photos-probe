@@ -300,6 +300,12 @@ public enum MediaIntegrity {
         }
         return [VideoMetadataFields.locationKey, "©xyz", "loci", "location"].contains(rawKey)
     }
+    static func matchesVideoNumber(_ text: String, for key: String, expected: Double) -> Bool {
+        guard let normalized = VideoMetadataFields.canonicalValue(text, for: key),
+              let number = Double(normalized), number.isFinite, expected.isFinite else { return false }
+        return abs(number - expected) <= MetadataPatch.numericTolerance(for: key, value: expected)
+    }
+
     private static func videoTargetReadback(_ url: URL, patch: MetadataPatch) async throws -> [IntegrityCheck] {
         let asset = MetadataEngine.stagedMovie(url)
         var checks = [IntegrityCheck]()
@@ -343,8 +349,7 @@ public enum MediaIntegrity {
                         let containerVal = binaryMetadata?[atom] ?? binaryMetadata?[key]
                         if let containerVal {
                             if let n = target.number {
-                                let scalar = Double(containerVal.hasPrefix("F") ? String(containerVal.dropFirst()) : containerVal)
-                                statuses.append(scalar.map { abs($0 - n) <= MetadataPatch.numericTolerance(for: key, value: n) } == true ? .passed : .failed)
+                                statuses.append(matchesVideoNumber(containerVal, for: key, expected: n) ? .passed : .failed)
                             } else {
                                 let trimmed = containerVal.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
                                 let matches = containerVal == target.text || trimmed == target.text
@@ -356,11 +361,9 @@ public enum MediaIntegrity {
                     } else {
                         var allItemsMatch = true
                         for item in found {
-                            let asyncVal: String? = try? await item.load(.stringValue)
-                            guard let value = item.stringValue ?? asyncVal else { allItemsMatch = false; break }
+                            guard let value = try? await item.load(.stringValue) else { allItemsMatch = false; break }
                             if let n = target.number {
-                                let scalar = Double(value.hasPrefix("F") ? String(value.dropFirst()) : value)
-                                if scalar == nil || abs(scalar! - n) > MetadataPatch.numericTolerance(for: key, value: n) { allItemsMatch = false; break }
+                                if !matchesVideoNumber(value, for: key, expected: n) { allItemsMatch = false; break }
                             } else if key.lowercased().contains("date") {
                                 let actualDate = try? MetadataPatch.date(value)
                                 let targetDate = try? MetadataPatch.date(target.text)

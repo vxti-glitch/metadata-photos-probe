@@ -55,7 +55,7 @@ jobs:
           cache: pip
           cache-dependency-path: scripts/qa/readers.txt
       - name: Cache pinned Flutter checkout and engine artifacts
-        if: matrix.lane == 'simulator'
+        if: matrix.lane == 'simulator' || matrix.lane == 'release'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .tools/flutter-3.47.6

@@ -53,7 +53,12 @@ extension ActivityActions on EditorController {
           f.session: f.output,
     };
     return sessions
-        .where((s) => readyToSave(s) && wanted[s.id] == s.processing?.id)
+        .where(
+          (s) =>
+              readyToSave(s) &&
+              !needsPlanReview(s.processing) &&
+              wanted[s.id] == s.processing?.id,
+        )
         .toList();
   }
 
@@ -82,6 +87,7 @@ extension ActivityActions on EditorController {
         final existing = _sessions.where((s) => s.id == session).firstOrNull;
         if (api is! VersionStore ||
             existing == null ||
+            _heldReceipts.contains(output) ||
             hasPendingDestination ||
             hasWorkToResume) {
           throw const FormatException(

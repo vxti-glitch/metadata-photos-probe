@@ -39,7 +39,11 @@ class SaveOptions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (controller.bridge is! DeliveryService) return const SizedBox.shrink();
-    final choices = items.where(readyToSave).toList();
+    final choices = items
+        .where(
+          (s) => readyToSave(s) && !controller.needsPlanReview(s.processing),
+        )
+        .toList();
     if (choices.isEmpty) return const SizedBox.shrink();
     final selected = choices.map((e) => e.processing!.id).toSet();
     final recent = controller.receipts.where(
@@ -427,8 +431,12 @@ class _SaveScreenState extends State<SaveScreen> {
             s.processing!.integrity.needsAcknowledgment &&
             !accepted.contains(s.processing!.id),
       );
+      final held = selected.any(
+        (s) => c.needsPlanReview(s.processing) && !s.processing!.needsRecheck,
+      );
       final deliver =
           !busy &&
+          !held &&
           count > 0 &&
           (recheck || (!incomplete && !pending && !large && !c.receiptIssue));
       final retry = receipts.any(
@@ -443,7 +451,9 @@ class _SaveScreenState extends State<SaveScreen> {
                     r.outcome == SaveOutcome.missing),
           )
           .toList();
-      final status = recheck
+      final status = held
+          ? 'Return to the editor to review the unfinished edit.'
+          : recheck
           ? (submitted
                 ? null
                 : 'Check the selected copies again after reopening the app.')

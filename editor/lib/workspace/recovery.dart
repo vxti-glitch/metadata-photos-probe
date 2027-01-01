@@ -47,6 +47,7 @@ class QueueItem {
     this.reservedName,
     this.sourceDigest,
     this.processingId,
+    this.priorOutputId,
     this.attempt = 0,
     this.automaticSave = true,
     this.catalogRevision,
@@ -61,6 +62,7 @@ class QueueItem {
   String? reservedName;
   String? sourceDigest;
   String? processingId;
+  final String? priorOutputId;
   int attempt;
   WorkStage stage;
   String? message;
@@ -153,6 +155,7 @@ class QueueItem {
     if (reservedName != null) 'reservedName': reservedName,
     if (sourceDigest != null) 'sourceDigest': sourceDigest,
     if (processingId != null) 'processingId': processingId,
+    if (priorOutputId != null) 'priorOutputId': priorOutputId,
     if (attempt > 0) 'attempt': attempt,
     if (!automaticSave) 'automaticSave': false,
     if (catalogRevision != null) 'catalogRevision': catalogRevision,
@@ -194,6 +197,9 @@ class QueueItem {
       processingId: m['processingId'] == null
           ? null
           : identifier(m, 'processingId'),
+      priorOutputId: m['priorOutputId'] == null
+          ? null
+          : identifier(m, 'priorOutputId'),
       reservedName: reserved as String?,
       sourceDigest: optionalDigest(m, 'sourceDigest'),
       attempt: attempt,

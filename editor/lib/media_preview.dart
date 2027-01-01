@@ -12,6 +12,7 @@ class MediaPreview extends StatelessWidget {
     required this.session,
     this.height = 220,
     this.width,
+    this.fallbackTop,
     this.fit = BoxFit.contain,
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
   });
@@ -19,6 +20,7 @@ class MediaPreview extends StatelessWidget {
   final MediaSession session;
   final double height;
   final double? width;
+  final double? fallbackTop;
   final BoxFit fit;
   final BorderRadius borderRadius;
 
@@ -32,13 +34,19 @@ class MediaPreview extends StatelessWidget {
         : 512;
     Widget fallback() => ColoredBox(
       color: colors.raised,
-      child: Center(
-        child: Icon(
-          !session.inspection.kind.isImage
-              ? Icons.videocam_outlined
-              : Icons.photo_outlined,
-          size: height < 100 ? 24 : 44,
-          color: colors.muted,
+      child: Padding(
+        padding: EdgeInsets.only(top: fallbackTop ?? 0),
+        child: Align(
+          alignment: fallbackTop == null
+              ? Alignment.center
+              : Alignment.topCenter,
+          child: Icon(
+            !session.inspection.kind.isImage
+                ? Icons.videocam_outlined
+                : Icons.photo_outlined,
+            size: height < 100 ? 24 : 44,
+            color: colors.muted,
+          ),
         ),
       ),
     );

@@ -22,11 +22,12 @@ class HomeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppTheme.of(context);
+    final narrow = MediaQuery.sizeOf(context).width < 360;
     return Row(
       key: const Key('homeBrandHeader'),
       children: [
-        const MetadataMark(size: 52),
-        const SizedBox(width: 12),
+        MetadataMark(size: narrow ? 44 : 52),
+        SizedBox(width: narrow ? 9 : 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -63,14 +64,36 @@ class SemanticsTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     header: true,
-    child: Text(
-      name,
-      style: const TextStyle(
-        fontWeight: FontWeight.w700,
-        fontSize: 22,
-        height: 1.19,
-        letterSpacing: -.65,
-      ),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        const title = TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: 22,
+          height: 1.19,
+          letterSpacing: -.65,
+        );
+        final scale = MediaQuery.textScalerOf(context);
+        // Let the title wrap at spaces. Fit only when a single word would split.
+        final measure = TextPainter(
+          text: TextSpan(
+            text: name,
+            style: DefaultTextStyle.of(context).style.merge(title),
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: scale,
+        )..layout();
+        final widest = measure.minIntrinsicWidth.ceilToDouble();
+        measure.dispose();
+        return Text(
+          name,
+          style: title,
+          textScaler: widest > box.maxWidth
+              ? TextScaler.linear(
+                  scale.scale(22) / 22 * box.maxWidth / widest * .99,
+                )
+              : scale,
+        );
+      },
     ),
   );
 }

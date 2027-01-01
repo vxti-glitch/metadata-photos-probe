@@ -15,6 +15,19 @@ extension _ProcessingReport on _MetadataFormState {
     final isMismatch = output.integrity.hasMismatch;
     final needsAck = output.integrity.needsAcknowledgment && !isMismatch;
     final hasWarning = output.integrity.hasAdditionalDetailsWarning;
+    final title = isMismatch
+        ? 'Integrity Check Failed'
+        : (output.outputDisplayName ?? 'Processing Succeeded');
+    final label = Text(
+      title,
+      style: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+        color: isMismatch
+            ? AppTheme.of(context).error
+            : AppTheme.of(context).text,
+      ),
+    );
     return Container(
       margin: const EdgeInsets.only(top: 20),
       padding: const EdgeInsets.all(16),
@@ -49,18 +62,13 @@ extension _ProcessingReport on _MetadataFormState {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  isMismatch
-                      ? 'Integrity Check Failed'
-                      : (output.outputDisplayName ?? 'Processing Succeeded'),
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: isMismatch
-                        ? AppTheme.of(context).error
-                        : AppTheme.of(context).text,
-                  ),
-                ),
+                child: RegExp(r'^IMG_\d{4}\.[a-zA-Z]{3,4}$').hasMatch(title)
+                    ? FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: label,
+                      )
+                    : label,
               ),
             ],
           ),
@@ -74,38 +82,15 @@ extension _ProcessingReport on _MetadataFormState {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Output File',
-                        style: TextStyle(
-                          color: AppTheme.of(context).muted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    Flexible(
-                      child: Text(
-                        '${output.inspection.kind.label} · ${output.inspection.sizeLabel}',
-                        textAlign: TextAlign.end,
-                        style: TextStyle(
-                          color: AppTheme.of(context).muted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
                 Text(
-                  output.outputDisplayName ?? 'Processed copy',
+                  '${output.inspection.kind.label} · ${output.inspection.sizeLabel}',
                   style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                    color: AppTheme.of(context).text,
+                    color: AppTheme.of(context).muted,
+                    fontSize: 12,
                   ),
                 ),
+                if (isMismatch && output.outputDisplayName != null)
+                  Text(output.outputDisplayName!),
                 const SizedBox(height: 8),
                 Divider(height: 1, color: AppTheme.of(context).border),
                 const SizedBox(height: 8),
@@ -372,14 +357,12 @@ extension _ProcessingReport on _MetadataFormState {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Metadata Diff (Before vs After)',
+                    'Metadata changes',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: AppTheme.of(context).text,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],

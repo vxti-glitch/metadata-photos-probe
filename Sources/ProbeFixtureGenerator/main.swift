@@ -21,7 +21,7 @@ private struct FixtureRecord: Codable {
     var processingError: String?
 }
 
-private struct Manifest: Codable {
+private struct Manifest: Encodable {
     let schemaVersion = 1
     let generatedAt: Date
     let generatorOS: String

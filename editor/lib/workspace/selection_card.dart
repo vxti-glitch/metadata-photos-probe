@@ -56,30 +56,13 @@ class SelectionCard extends StatelessWidget {
                         child: MediaPreview(
                           session: source,
                           height: double.infinity,
+                          fallbackTop: 12,
                           fit: BoxFit.cover,
                           borderRadius: BorderRadius.zero,
                         ),
                       ),
                     ),
                 ],
-              ),
-            ),
-            const Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0x00000000),
-                        Color(0x19000000),
-                        Color(0xdc000000),
-                      ],
-                      stops: [0, .48, 1],
-                    ),
-                  ),
-                ),
               ),
             ),
             ConstrainedBox(
@@ -131,51 +114,106 @@ class SelectionCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-                    child: DefaultTextStyle(
-                      style: TextStyle(
-                        fontFamily: Theme.of(context)
-                            .textTheme
-                            .bodyMedium
-                            ?.fontFamily,
-                        color: Colors.white,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        shadows: [Shadow(color: Colors.black, blurRadius: 5)],
-                      ),
-                      child: Flex(
-                        direction: compact ? Axis.vertical : Axis.horizontal,
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: compact
-                            ? CrossAxisAlignment.start
-                            : CrossAxisAlignment.center,
-                        children: [
-                          if (compact)
-                            Text(
-                              title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          else
-                            Expanded(
-                              child: Text(
-                                title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                  // Anchor the scrim to the actual caption, including wrapped
+                  // filenames. A fixed percentage of the image can leave the
+                  // first line white on white at larger accessibility sizes.
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Positioned(
+                        top: -22,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: IgnorePointer(
+                          child: Column(
+                            children: [
+                              SizedBox(
+                                height: 34,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Color(0x00000000),
+                                        Color(0xa8000000),
+                                      ],
+                                    ),
+                                  ),
+                                  child: SizedBox.expand(),
+                                ),
                               ),
-                            ),
-                          SizedBox(width: 8, height: compact ? 3 : null),
-                          Text(
-                            detail,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                            ),
+                              Expanded(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Color(0xa8000000),
+                                        Color(0xd8000000),
+                                      ],
+                                    ),
+                                  ),
+                                  child: SizedBox.expand(),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                        child: DefaultTextStyle(
+                          style: TextStyle(
+                            fontFamily: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.fontFamily,
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            shadows: [
+                              Shadow(color: Colors.black, blurRadius: 5),
+                            ],
+                          ),
+                          child: Flex(
+                            direction: compact
+                                ? Axis.vertical
+                                : Axis.horizontal,
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: compact
+                                ? CrossAxisAlignment.start
+                                : CrossAxisAlignment.center,
+                            children: [
+                              if (compact)
+                                Text(
+                                  title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                )
+                              else
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              SizedBox(width: 8, height: compact ? 3 : null),
+                              Text(
+                                detail,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

@@ -21,6 +21,7 @@ extension DeliveryActions on EditorController {
       final row = byId[s.id];
       return row != null &&
           readyToSave(s) &&
+          !needsPlanReview(s.processing) &&
           row.matches(s, requireIdentity: bridge is JobExecutor);
     }).toList();
   }
@@ -148,12 +149,14 @@ extension DeliveryActions on EditorController {
             _sessions = List.of(_sessions)..[index] = result;
             if (selected?.id == original.id) selected = result;
             if (matching && row.stage != WorkStage.skipped) {
+              _heldReceipts.remove(copy.id);
               row.complete(result.processing!);
             }
           } catch (_) {
             if (!_current(generation)) return;
             failed++;
             if (matching && row.stage != WorkStage.skipped) {
+              _heldReceipts.add(copy.id);
               row.stage = WorkStage.review;
               row.message =
                   'Could not verify this copy. Check the original or retry.';
@@ -221,12 +224,7 @@ extension DeliveryActions on EditorController {
     bool batch = false,
   }) async {
     if (!_current(generation)) return;
-    final heldPlans = queue
-        .where((r) => !r.finished)
-        .map((q) => q.planId)
-        .whereType<String>()
-        .toSet();
-    if (current.any((s) => heldPlans.contains(s.processing?.planId))) {
+    if (current.any((s) => needsPlanReview(s.processing))) {
       throw const FormatException(
         'Check the unfinished edit before saving this copy.',
       );

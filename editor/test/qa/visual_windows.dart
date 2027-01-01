@@ -214,6 +214,8 @@ Future<void> loadAssets() async {
         "${Platform.environment['WINDIR']!}/Fonts/seguisb.ttf",
         "${Platform.environment['WINDIR']!}/Fonts/segoeuib.ttf",
       ],
+    if (File("${Platform.environment['WINDIR']!}/Fonts/msyh.ttc").existsSync())
+      'Microsoft YaHei': ["${Platform.environment['WINDIR']!}/Fonts/msyh.ttc"],
     'monospace': ["${Platform.environment['WINDIR']!}/Fonts/consola.ttf"],
     'MaterialIcons': ['$base/materialicons-regular.otf'],
     'packages/cupertino_icons/CupertinoIcons': [
