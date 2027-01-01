@@ -35,6 +35,9 @@ class _GenerationScreenState extends State<GenerationScreen> {
   bool exposure = true, dates = true, software = true;
   CaptureWindow? window;
   String? problem;
+  late RandomizationSettings applied;
+  final _coordinates = GlobalKey();
+  final _softwareChoices = GlobalKey();
   @override
   void initState() {
     super.initState();
@@ -51,17 +54,13 @@ class _GenerationScreenState extends State<GenerationScreen> {
   }
 
   void load(RandomizationSettings s) {
+    applied = s;
     final values = <String, String>{
       'low': '${s.isoMin}',
       'high': '${s.isoMax}',
       'days': '${s.pastDays}',
       'shutter': s.shutters
-          .map((n) {
-            final inv = 1 / n;
-            return inv <= 1000000 && inv.roundToDouble() == inv
-                ? '1/${inv.toInt()}'
-                : n.toString();
-          })
+          .map((n) => MetadataField.readable('exposureTime', n.toString()))
           .join(', '),
       'software': s.sampling.software.join(', '),
       'lat': s.latitude?.toString() ?? '',
@@ -87,17 +86,52 @@ class _GenerationScreenState extends State<GenerationScreen> {
   });
   RandomizationSettings read() {
     String text(String s) => fields[s]!.text.trim();
-    double? coordinate(String s) =>
-        text(s).isEmpty ? null : double.parse(text(s).replaceAll(',', '.'));
+    double? coordinate(String s) {
+      if (text(s).isEmpty) return null;
+      final value = double.tryParse(text(s).replaceAll(',', '.'));
+      if (value == null || !value.isFinite) {
+        _reveal(_coordinates);
+        throw const FormatException(
+          'Enter valid numbers for the location area.',
+        );
+      }
+      return value;
+    }
+
     final shutter = metadataFields.firstWhere((f) => f.key == 'exposureTime');
+    // Do not parse a discarded partial edit after its controls disappear.
+    // Keep the last valid ranges for a later session that turns them back on.
+    final activeExposure = exposure && widget.engine.writable.contains('iso');
+    final activeShutter =
+        exposure && widget.engine.writable.contains('exposureTime');
+    final activeDays =
+        dates &&
+        window == null &&
+        widget.engine.writable.any(linkedDateFields.contains);
+    final updateSoftware =
+        software &&
+        widget.engine.writable.contains('software') &&
+        text('software') != applied.sampling.software.join(', ');
+    List<double> shutterValues() {
+      try {
+        return text('shutter')
+            .split(',')
+            .map(
+              (e) => (MetadataPatch.parseField(shutter, e) as num).toDouble(),
+            )
+            .toList();
+      } on FormatException {
+        throw const FormatException(
+          'Use positive shutter speeds, such as 1/120.',
+        );
+      }
+    }
+
     final next = RandomizationSettings(
-      isoMin: int.parse(text('low')),
-      isoMax: int.parse(text('high')),
-      pastDays: int.parse(text('days')),
-      shutters: text('shutter')
-          .split(',')
-          .map((e) => (MetadataPatch.parseField(shutter, e) as num).toDouble())
-          .toList(),
+      isoMin: activeExposure ? int.parse(text('low')) : applied.isoMin,
+      isoMax: activeExposure ? int.parse(text('high')) : applied.isoMax,
+      pastDays: activeDays ? int.parse(text('days')) : applied.pastDays,
+      shutters: activeShutter ? shutterValues() : applied.shutters,
       randomizeExposure: exposure,
       randomizeDates: dates,
       randomizeSoftware: software,
@@ -106,19 +140,43 @@ class _GenerationScreenState extends State<GenerationScreen> {
       altitude: coordinate('alt'),
       locationRadiusMeters: coordinate('radius') ?? 0,
       sampling: SamplingOptions(
-        window: window,
+        window: dates && widget.engine.writable.any(linkedDateFields.contains)
+            ? window
+            : applied.sampling.window,
         direction: coordinate('bearing'),
         lenses: pool.toList(),
-        software: text('software')
-            .split(',')
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty)
-            .toList(),
+        software: !updateSoftware
+            ? applied.sampling.software
+            : text('software')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .where((s) => s.isNotEmpty)
+                  .toList(),
       ),
     );
     final issue = next.validate();
-    if (issue != null) throw FormatException(issue);
+    if (issue != null) {
+      if (next.sampling.softwareProblem != null) {
+        _reveal(_softwareChoices);
+      } else if (next.locationProblem != null ||
+          next.sampling.directionProblem != null) {
+        _reveal(_coordinates);
+      }
+      throw FormatException(issue);
+    }
     return next;
+  }
+
+  // Simple hides the editable area and software list. Keep the typed
+  // values and bring the affected section back into view for correction.
+  void _reveal(GlobalKey anchor) {
+    advanced = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = anchor.currentContext;
+      if (mounted && target != null) {
+        Scrollable.ensureVisible(target, alignment: 0.15);
+      }
+    });
   }
 
   bool roll([String? only]) {
@@ -133,11 +191,13 @@ class _GenerationScreenState extends State<GenerationScreen> {
       );
       setState(() {
         preview = next;
+        applied = next.settings;
         problem = null;
         dirty = false;
       });
       return true;
     } on FormatException catch (e) {
+      FocusManager.instance.primaryFocus?.unfocus();
       setState(
         () => problem = e.source != null
             ? 'Enter valid numbers or shutter fractions.'
@@ -161,9 +221,10 @@ class _GenerationScreenState extends State<GenerationScreen> {
   }
 
   String summary(String key) {
-    if (widget.engine.manual.contains(key) &&
-        preview.values.values[key] == null) {
-      return 'Manual';
+    if (widget.engine.manual.contains(key)) {
+      if (preview.values.removals.contains(key)) return 'Remove';
+      if (!preview.values.values.containsKey(key)) return 'Keep original';
+      if (key == 'model') return preview.values.values[key].toString();
     }
     if (key == 'model') {
       return preview.choice == null
@@ -191,15 +252,15 @@ class _GenerationScreenState extends State<GenerationScreen> {
       return '$date · $clock${zone == null ? '' : ' $zone'}';
     }
     if (key == 'exposureTime' && v is num) {
-      final inverse = 1 / v;
-      if (inverse.roundToDouble() == inverse) return '1/${inverse.toInt()} s';
-      return '$v s';
+      return '${MetadataField.readable(key, v.toString())} s';
     }
     return v.toString();
   }
 
   Widget row(String key, String title, {bool rollable = true}) {
-    final linked = relatedKeys(key);
+    final linked = linkedLocationFields.contains(key)
+        ? linkedLocationFields
+        : relatedKeys(key);
     final fixed = linked.any(widget.engine.manual.contains);
     final locked = linked.any(locks.contains);
     return Padding(
@@ -358,7 +419,11 @@ class _GenerationScreenState extends State<GenerationScreen> {
             tooltip: 'Configurations',
             icon: const Icon(CupertinoIcons.ellipsis_circle),
             onSelected: (s) => change(() {
-              load(s == 'reuse' ? widget.last! : const RandomizationSettings());
+              load(
+                s == 'reuse'
+                    ? widget.last!.withoutLocation()
+                    : const RandomizationSettings(),
+              );
               locks.clear();
             }),
             itemBuilder: (_) => [
@@ -386,7 +451,10 @@ class _GenerationScreenState extends State<GenerationScreen> {
               if (problem != null)
                 Semantics(
                   liveRegion: true,
-                  child: Text(problem!, style: TextStyle(color: c.error)),
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(problem!, style: TextStyle(color: c.error)),
+                  ),
                 ),
               MainAction(
                 key: const Key('useGenerator'),
@@ -550,7 +618,10 @@ class _GenerationScreenState extends State<GenerationScreen> {
                   ),
                 ],
                 if (fields.contains('software')) ...[
-                  const SectionLabel('Software'),
+                  KeyedSubtree(
+                    key: _softwareChoices,
+                    child: const SectionLabel('Software'),
+                  ),
                   InsetGroup(
                     children: [
                       toggle(
@@ -571,7 +642,10 @@ class _GenerationScreenState extends State<GenerationScreen> {
                   ),
                 ],
                 if (locationSupported) ...[
-                  const SectionLabel('Optional location area'),
+                  KeyedSubtree(
+                    key: _coordinates,
+                    child: const SectionLabel('Optional location area'),
+                  ),
                   InsetGroup(
                     children: [
                       field('lat', 'Latitude'),
@@ -607,6 +681,13 @@ class _Pool extends StatefulWidget {
 class _PoolState extends State<_Pool> {
   late final selected = {...widget.initial};
   String query = '';
+  final results = ScrollController();
+  @override
+  void dispose() {
+    results.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final items = widget.options.entries
@@ -645,7 +726,10 @@ class _PoolState extends State<_Pool> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
               child: TextField(
-                onChanged: (s) => setState(() => query = s),
+                onChanged: (s) {
+                  if (results.hasClients) results.jumpTo(0);
+                  setState(() => query = s.trim());
+                },
                 decoration: const InputDecoration(
                   hintText: 'Search cameras',
                   prefixIcon: Icon(CupertinoIcons.search),
@@ -653,27 +737,43 @@ class _PoolState extends State<_Pool> {
               ),
             ),
             Expanded(
-              child: ListView.builder(
-                itemCount: items.length,
-                itemBuilder: (_, i) {
-                  final e = items[i], pair = e.value;
-                  return CheckboxListTile(
-                    value: selected.contains(e.key),
-                    onChanged:
-                        selected.length >= 100 && !selected.contains(e.key)
-                        ? null
-                        : (b) => setState(() {
-                            if (b == true) {
-                              selected.add(e.key);
-                            } else {
-                              selected.remove(e.key);
-                            }
-                          }),
-                    title: Text('${pair.model.model} · ${pair.lens.name}'),
-                    subtitle: Text(lensSpecification(pair.lens)),
-                  );
-                },
-              ),
+              child: items.isEmpty
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.all(20),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: const Text(
+                          'No matching lenses. Try a different camera name.',
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: results,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      itemCount: items.length,
+                      itemBuilder: (_, i) {
+                        final e = items[i], pair = e.value;
+                        return CheckboxListTile(
+                          value: selected.contains(e.key),
+                          onChanged:
+                              selected.length >= 100 &&
+                                  !selected.contains(e.key)
+                              ? null
+                              : (b) => setState(() {
+                                  if (b == true) {
+                                    selected.add(e.key);
+                                  } else {
+                                    selected.remove(e.key);
+                                  }
+                                }),
+                          title: Text(
+                            '${pair.model.model} · ${pair.lens.name}',
+                          ),
+                          subtitle: Text(lensSpecification(pair.lens)),
+                        );
+                      },
+                    ),
             ),
           ],
         ),

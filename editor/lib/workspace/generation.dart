@@ -151,6 +151,10 @@ class SamplingOptions {
         )) {
       return 'Choose up to 100 different cameras.';
     }
+    return softwareProblem ?? directionProblem ?? window?.validate();
+  }
+
+  String? get softwareProblem {
     if (software.length > 40 ||
         software.any(
           (s) =>
@@ -160,11 +164,15 @@ class SamplingOptions {
         )) {
       return 'Enter up to 40 software choices with up to 70 characters each.';
     }
+    return null;
+  }
+
+  String? get directionProblem {
     if (direction != null &&
         (!direction!.isFinite || direction! < 0 || direction! > 359.999999)) {
       return 'Direction must be 0 to 359.999999 degrees.';
     }
-    return window?.validate();
+    return null;
   }
 }
 

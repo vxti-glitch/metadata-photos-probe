@@ -25,7 +25,7 @@ def api(route):
     for attempt in range(4):
         try:
             return checked("gh", "api", "repos/" + REPO + "/actions/" + route)
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             if attempt == 3:
                 raise
             time.sleep(4 * (attempt + 1))

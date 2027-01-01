@@ -138,6 +138,10 @@ class RandomizationSettings {
         shutters.any((s) => !s.isFinite || s < 1e-9 || s > 86400)) {
       return 'Check the ISO, shutter and date ranges.';
     }
+    return locationProblem ?? sampling.validate();
+  }
+
+  String? get locationProblem {
     if ((latitude == null) != (longitude == null) ||
         (latitude != null &&
             (!latitude!.isFinite ||
@@ -154,7 +158,7 @@ class RandomizationSettings {
     if (latitude == null && (altitude != null || sampling.direction != null)) {
       return 'Choose a location before adding altitude or direction.';
     }
-    return sampling.validate();
+    return null;
   }
 
   RandomizationSettings withoutLocation() => RandomizationSettings.decode({

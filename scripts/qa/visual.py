@@ -41,6 +41,23 @@ def main(lane):
     # Enrollment uses only masked dummy input and a local ephemeral test service.
     # Picker scenarios have no signed-in user, private media, location or supplied credentials.
     video = clips / (lane + ".mp4")
+    original = json.loads(
+        execute(
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames,time_base",
+            "-of",
+            "json",
+            incoming,
+        )
+    )["streams"][0]
+    # A long pause can give simctl a very low average FPS. Keep the input
+    # clock so a fast navigation burst is not quantized to that average.
     execute(
         "ffmpeg",
         "-nostdin",
@@ -59,7 +76,9 @@ def main(lane):
         "-vf",
         "scale=540:-2:flags=lanczos",
         "-fps_mode",
-        "vfr",
+        "passthrough",
+        "-enc_time_base:v",
+        "demux",
         "-c:v",
         "libx264",
         "-pix_fmt",
@@ -90,9 +109,15 @@ def main(lane):
         len(streams) != 1
         or streams[0]["codec_name"] != "h264"
         or int(streams[0]["nb_read_frames"]) < 5
+        or streams[0]["nb_read_frames"] != original["nb_read_frames"]
     ):
         raise ValueError("Capture incomplete")
-    item = dict(streams[0], screens=[])
+    item = dict(
+        streams[0],
+        screens=[],
+        capturedFrames=int(original["nb_read_frames"]),
+        sourceTimeBase=original["time_base"],
+    )
     if lane in {"checkpoint", "restart", "workflows", "profile"}:
         manifest = [
             {
