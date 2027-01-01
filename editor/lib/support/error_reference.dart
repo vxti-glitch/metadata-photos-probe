@@ -1,6 +1,53 @@
 // Dart · error_reference.dart · Flutter · lookup by symptom, code or recent issue
 part of '../settings_screen.dart';
 
+// License and diagnostic codes are shown only when specifically requested.
+// The default categories stay focused on editing media.
+final _supportNotes = <String, String>{
+  for (final reason in const [
+    'invalid',
+    'not_entitled',
+    'device_limit',
+    'unavailable',
+    'expired',
+    'revoked',
+    'clock_changed',
+    'bad_token',
+    'verification_failed',
+    'incompatible',
+    'bad_request',
+    'verification_in_progress',
+    'not_configured',
+    'rate_limited',
+    'offline',
+    'temporarily_unavailable',
+    'timeout',
+    'protected_data',
+    'installation_identity',
+    'storage',
+    'unknown',
+  ])
+    accessHelp(reason).code: accessHelp(reason).detail,
+  'APP-04': 'Unlock your iPhone. Finish any task in progress and tap Retry startup. Keep your local projects if the problem continues.',
+  'APP-05': 'Finish other work, then run Diagnostics again.',
+  'NET-05': 'The reply was unexpected. Check for an update and contact support if this happens again.',
+  'NET-06': 'Check for an official update before trying again. Contact support if verification still fails.',
+  'STO-04': 'The project database check failed. Keep the app installed and contact support before clearing anything.',
+  'STO-05': 'The temporary file check failed. Unlock your phone and check available storage before retrying.',
+  'MET-05': 'The JPEG test failed. Keep your originals and contact support with the reviewed diagnostic report.',
+  'BAT-01': 'Open the batch and review each failed file. Retry the affected files when ready.',
+  'REC-01': 'Review unfinished files or pending saves before trying again. Use Locate original if a source is missing.',
+};
+
+String _lookupQuery(String raw) {
+  final text = raw.trim().toLowerCase();
+  // A copied error and the corresponding compact code should resolve to
+  // the same item. Preserve spaces and punctuation in symptom searches.
+  final first = text.split('·').first.trim();
+  if (RegExp(r'^[a-z]{3}-[0-9]{2}$').hasMatch(first)) return first;
+  return text;
+}
+
 void openErrorGuidePage(
   BuildContext context, {
   String? highlightedCode,
@@ -160,8 +207,7 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
     if (mounted) setState(_updateHighlight);
   }
 
-  List<ErrorGuideItem> get _filteredItems {
-    final query = _searchController.text.trim().toLowerCase();
+  List<ErrorGuideItem> _filteredItems(String query) {
     return kErrorGuideCatalog.where((item) {
       if (_selectedCategory != 'All' && item.category != _selectedCategory) {
         return false;
@@ -169,7 +215,9 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
       if (query.isEmpty) return true;
       return [
         item.code,
+        shortCode(item.code),
         item.title,
+        ?item.previousTitle,
         item.category,
         item.cause,
         item.proTip,
@@ -282,7 +330,7 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
           if (code != null) ...[
             const SizedBox(height: 8),
             Text(
-              'Code: $code',
+              item == null ? 'Code: $code' : '${shortCode(code)} · $code',
               style: TextStyle(
                 fontSize: 11,
                 fontFamily: 'monospace',
@@ -390,7 +438,7 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
     );
   }
 
-  Widget _catalogControls(List<ErrorGuideItem> items) => Column(
+  Widget _catalogControls(int count) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Container(
@@ -407,7 +455,9 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
           textInputAction: TextInputAction.search,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
-            hintText: 'Search code or symptom',
+            hintText: MediaQuery.textScalerOf(context).scale(14) > 19
+                ? 'Search'
+                : 'Search code or symptom',
             hintStyle: TextStyle(
               fontSize: 13,
               color: AppTheme.of(context).muted,
@@ -503,8 +553,8 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
           ),
           Text(
             _hasFilters
-                ? '${items.length} ${items.length == 1 ? 'match' : 'matches'}'
-                : '${items.length} error codes',
+                ? '$count ${count == 1 ? 'match' : 'matches'}'
+                : '$count error codes',
             style: TextStyle(fontSize: 12, color: AppTheme.of(context).muted),
           ),
           if (_hasFilters)
@@ -520,7 +570,10 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final items = _filteredItems;
+    final query = _lookupQuery(_searchController.text);
+    final items = _filteredItems(query);
+    final code = query.toUpperCase();
+    final note = _selectedCategory == 'All' ? _supportNotes[code] : null;
     final sheetContent = Material(
       color: AppTheme.of(context).background,
       borderRadius: widget.isModal
@@ -580,9 +633,29 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
               ),
               if (_catalogOpen) ...[
                 const SizedBox(height: 8),
-                _catalogControls(items),
+                _catalogControls(items.length + (note == null ? 0 : 1)),
                 const SizedBox(height: 8),
-                if (items.isEmpty)
+                if (note != null)
+                  Material(
+                    key: Key('supportNote_$code'),
+                    color: AppTheme.of(context).surface,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            code,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(note),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (items.isEmpty)
                   Padding(
                     padding: EdgeInsets.symmetric(vertical: 24),
                     child: Column(
@@ -711,7 +784,7 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          '${item.code} · ${item.category}',
+                          '${shortCode(item.code)} · ${item.category}',
                           style: TextStyle(
                             fontSize: 11,
                             color: AppTheme.of(context).muted,
@@ -738,92 +811,104 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
           Divider(height: 1, color: AppTheme.of(context).border),
           Padding(
             padding: const EdgeInsets.all(14),
-            child: _buildGuidance(item),
+            child: _buildGuidance(item, includeId: true),
           ),
         ],
       ],
     ),
   );
 
-  Widget _buildGuidance(ErrorGuideItem item) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        'Why this happens',
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: AppTheme.of(context).muted,
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        item.cause,
-        style: TextStyle(
-          fontSize: 13,
-          color: AppTheme.of(context).text,
-          height: 1.45,
-        ),
-      ),
-      const SizedBox(height: 18),
-      Text(
-        'What to try',
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: AppTheme.of(context).accent,
-        ),
-      ),
-      const SizedBox(height: 10),
-      ...item.steps.asMap().entries.map(
-        (entry) => Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 26,
-                child: Text(
-                  '${entry.key + 1}.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.of(context).muted,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  entry.value,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.of(context).text,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            ],
+  Widget _buildGuidance(ErrorGuideItem item, {bool includeId = false}) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Why this happens',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.of(context).muted,
+            ),
           ),
-        ),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        'Keep in mind',
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: AppTheme.of(context).muted,
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        item.proTip,
-        style: TextStyle(
-          fontSize: 12,
-          color: AppTheme.of(context).muted,
-          height: 1.45,
-        ),
-      ),
-    ],
-  );
+          const SizedBox(height: 6),
+          Text(
+            item.cause,
+            style: TextStyle(
+              fontSize: 13,
+              color: AppTheme.of(context).text,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'What to try',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.of(context).accent,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ...item.steps.asMap().entries.map(
+            (entry) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: Text(
+                      '${entry.key + 1}.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.of(context).muted,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      entry.value,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.of(context).text,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (includeId)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                item.code,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.of(context).muted,
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text(
+            'Keep in mind',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.of(context).muted,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            item.proTip,
+            style: TextStyle(
+              fontSize: 12,
+              color: AppTheme.of(context).muted,
+              height: 1.45,
+            ),
+          ),
+        ],
+      );
 }

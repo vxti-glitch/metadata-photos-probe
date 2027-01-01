@@ -85,7 +85,12 @@ class _CheckPanelState extends State<CheckPanel> {
             : 'Sharing canceled.';
       }
     } catch (_) {
-      status = 'EXP-02 · Couldn’t finish. Retry or copy the report.';
+      status = switch (kind) {
+        'copy' =>
+          'Couldn’t copy the report. Try again or select the text above.',
+        'files' => 'Couldn’t export the report. Check the destination or copy the report.',
+        _ => 'Couldn’t share the report. Try again or copy the report.',
+      };
     } finally {
       if (mounted) {
         setState(() {

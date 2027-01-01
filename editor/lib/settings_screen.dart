@@ -12,6 +12,8 @@ import 'license_gate.dart';
 import 'media_bridge.dart';
 import 'settings_destinations.dart';
 import 'preferences_screen.dart';
+import 'support/access_help.dart' show accessHelp;
+import 'support/diagnostics.dart' show shortCode;
 import 'support/diagnostics_screen.dart';
 import 'workspace/preset_library.dart';
 import 'workspace/history_screen.dart';
