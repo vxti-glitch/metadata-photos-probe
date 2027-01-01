@@ -414,8 +414,10 @@ class EditorPackagingTests(unittest.TestCase):
         form_dart = editor_form()
         recovery = (package.ROOT / "editor/lib/workspace/batch_screen.dart").read_text(encoding="utf-8")
         self.assertIn("Retry failed files", form_dart)
-        self.assertIn("controller.retryFailures()", form_dart)
-        self.assertIn("controller.resumeWaiting()", form_dart)
+        self.assertRegex(form_dart, r"final scope = _attemptedBatchIds\s*\.intersection\(controller\.batchSelection\)\s*\.difference\(_excluded\)")
+        for action in ("retryFailures", "resumeWaiting"):
+            self.assertIn(f"controller.{action}(only: scope)", form_dart)
+            self.assertNotIn(f"controller.{action}()", form_dart)
         self.assertNotIn("controller.retryBatch()", form_dart)
         self.assertIn("controller.retryFile(item.sessionId)", recovery)
         self.assertIn("c.exportSelectedBatch(onlyReady: true)", recovery)

@@ -16,6 +16,7 @@ final class LayoutTests: JourneyBase {
             (.trait, "trait"), (.dynamicType, "type")
         ]
         let requested = types.reduce(XCUIAccessibilityAuditType()) { $0.union($1.0) }
+        var unattributedHit = false
         try app.performAccessibilityAudit(for: requested) { issue in
             let category = types.first { $0.0 == issue.auditType }?.1 ?? "other"
             // A screen location and type allow diagnosis without exporting UI text.
@@ -52,20 +53,49 @@ final class LayoutTests: JourneyBase {
                 }
             }
             print("QA_FAIL audit-\(screen)-\(category)-\(rect)-r\(role)-empty\(blank)-hit\(reachable)")
-            self.findings += 1
+            if category == "hit" && issue.element == nil {
+                unattributedHit = true
+            } else {
+                self.findings += 1
+            }
             // Aggregate all issues so a failure does not truncate the next screen.
             return true
         }
         RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        if unattributedHit {
+            // Re-run hit regions independently of Dynamic Type (which repeatedly
+            // resizes the view). A repeat, or any small stable button, fails.
+            moment(screen + "-hit")
+            var shortTargets = 0
+            for element in app.buttons.allElementsBoundByIndex where element.exists && element.isHittable {
+                let size = element.frame.size
+                print("QA_CHECK button-\(screen)-\(Int(size.width))-\(Int(size.height))")
+                if min(size.width, size.height) < 44 { shortTargets += 1 }
+            }
+            try app.performAccessibilityAudit(for: .hitRegion) { repeated in
+                self.findings += 1
+                print("QA_FAIL repeated-hit-\(screen)")
+                return true
+            }
+            print("QA_LIMIT transient-hit-\(screen)-short\(shortTargets)")
+            self.findings += shortTargets
+        }
         print("QA_CHECK audited-\(screen)")
     }
 
     private func scrollTo(_ label: String, _ name: String) -> XCUIElement {
         let target = item(label)
-        for _ in 0..<9 {
+        for step in 0..<13 {
             if target.exists, target.isHittable { return target }
-            app.swipeUp(velocity: .slow)
+            if step == 4 || step == 10 { moment("scroll-" + name + (step == 4 ? "-first" : "-later")) }
+            let view = app.windows.firstMatch
+            // Stay clear of the home indicator, the leading edge and switches.
+            let start = view.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.80))
+            let stop = view.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.29))
+            start.press(forDuration: 0.08, thenDragTo: stop, withVelocity: .slow, thenHoldForDuration: 0.12)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
+        if target.exists, target.isHittable { return target }
         moment("miss-" + name)
         XCTFail("Expected \(name)")
         return target
@@ -80,13 +110,18 @@ final class LayoutTests: JourneyBase {
                 XCUIDevice.shared.orientation = landscape ? .portrait : .landscapeRight
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
             }
-            XCUIDevice.shared.orientation = orientation
+            XCUIDevice.shared.orientation = attempt == 1 && landscape ?
+                (orientation == .landscapeRight ? .landscapeLeft : .landscapeRight) : orientation
             let deadline = ProcessInfo.processInfo.systemUptime + 18
             repeat {
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
-                let frame = app.windows.firstMatch.frame
+                let frame = app.frame
                 let image = XCUIScreen.main.screenshot().image.size
-                if (image.width > image.height) == landscape && (frame.width > frame.height) == landscape {
+                let window = app.windows.firstMatch.frame
+                let orientation = XCUIDevice.shared.orientation.rawValue
+                print("QA_CHECK orientation-\(name)-\(orientation)-a\(Int(frame.width))x\(Int(frame.height))-w\(Int(window.width))x\(Int(window.height))-i\(Int(image.width))x\(Int(image.height))")
+                if (image.width > image.height) == landscape && (frame.width > frame.height) == landscape
+                    && (window.width > window.height) == landscape {
                     moment(name)
                     print("QA_CHECK rotated-\(name)")
                     return true
