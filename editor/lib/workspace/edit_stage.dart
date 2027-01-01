@@ -61,6 +61,8 @@ extension _EditStage on _MetadataFormState {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_catalogUnavailable)
+          const Footnote(_MetadataFormState._catalogMessage),
         if (_locationReview) const Footnote(_MetadataFormState._keptLocation),
         if (_defaultIssue != null) Footnote(_defaultIssue!),
         if (_presetId != null && _presetId == controller.defaultPreset?.id)
@@ -232,7 +234,10 @@ extension _EditStage on _MetadataFormState {
           onPressed: _showSavingGuide,
           child: const Text('How saving works', style: TextStyle(fontSize: 13)),
         ),
-        if (profile == null && !_preparingDraft && _presetId == null)
+        if (profile == null &&
+            !_catalogUnavailable &&
+            !_preparingDraft &&
+            _presetId == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(

@@ -100,11 +100,13 @@ extension _DraftLoading on _MetadataFormState {
           preferredLens ??
           savedCamera ??
           profile?.cameras.firstOrNull;
-      _initializeValues();
+      _initializeValues(datesOnly: _catalogUnavailable && profile == null);
     });
     final c = widget.controller;
     final automatic = c.defaultPreset;
-    if (_stage == _FormStage.edit &&
+    // A retained result opens on its receipt first. Prepare its *new*
+    // draft using the same defaults without touching the saved copy.
+    if ((_stage == _FormStage.edit || _viewingExistingCopy) &&
         c.pendingPreset == null &&
         c.pendingWorkflow == null) {
       if (automatic != null) {
@@ -115,22 +117,25 @@ extension _DraftLoading on _MetadataFormState {
         }
       }
       if (!mounted) return;
-      if (c.preferences.removeLocation) {
-        if (_hasCompetingMetadata ||
-            _hasTimedMetadata ||
-            !supported.containsAll({'latitude', 'longitude'})) {
-          _locationReview = true;
-        } else {
-          for (final key in linkedLocationFields.where(supported.contains)) {
-            modes[key] = 'remove';
-            explicitOverrides.add(key);
-          }
-        }
-      }
+      _applyLocationDefault();
     }
     if (!mounted) return;
     if (_stage == _FormStage.edit) await _primeOutputNames();
     if (mounted) _updateDraft(() => _preparingDraft = false);
+  }
+
+  void _applyLocationDefault() {
+    if (!widget.controller.preferences.removeLocation) return;
+    if (_hasCompetingMetadata ||
+        _hasTimedMetadata ||
+        !supported.containsAll({'latitude', 'longitude'})) {
+      _locationReview = true;
+      return;
+    }
+    for (final key in linkedLocationFields.where(supported.contains)) {
+      modes[key] = 'remove';
+      explicitOverrides.add(key);
+    }
   }
 
   List<MediaSession> get _sources => widget.batch

@@ -272,6 +272,11 @@ extension _ReviewStage on _MetadataFormState {
           const Footnote(
             'Timed tracks stay in the original recording. Check location before sharing.',
           ),
+        if (_catalogUnavailable)
+          Text(
+            _MetadataFormState._catalogMessage,
+            style: TextStyle(color: c.warning),
+          ),
         if (_locationReview)
           Text(
             _MetadataFormState._keptLocation,

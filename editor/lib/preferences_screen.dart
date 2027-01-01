@@ -23,7 +23,7 @@ class EditorDefaults extends StatefulWidget {
 
 class _EditorDefaultsState extends State<EditorDefaults> {
   EditorController get c => widget.controller;
-  late final models = loadCameraProfiles();
+  late Future<List<CameraProfile>> models = loadCameraProfiles();
   bool busy = false;
   bool get disabled => busy || c.busy || !c.ready;
   String? problem;
@@ -33,6 +33,8 @@ class _EditorDefaultsState extends State<EditorDefaults> {
     setState(() {
       busy = true;
       problem = null;
+      // The shared loader reuses successful data and retries failed reads.
+      models = loadCameraProfiles();
     });
     try {
       final all = c.cameras.all(await models);
@@ -72,7 +74,8 @@ class _EditorDefaultsState extends State<EditorDefaults> {
         problem = 'Couldn’t save this camera. Try again.';
       }
     } catch (_) {
-      problem = 'Couldn’t open the camera catalog. Retry after startup.';
+      problem =
+          'Couldn’t open the camera catalog. Tap Default camera to retry.';
     } finally {
       if (mounted) setState(() => busy = false);
     }

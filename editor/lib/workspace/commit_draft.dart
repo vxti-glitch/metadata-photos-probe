@@ -194,6 +194,7 @@ extension _CommitDraft on _MetadataFormState {
       // Only proceed without a second tap if every input is eligible.
       if (widget.controller.hasWorkToResume ||
           widget.controller.preferences.reviewFirst ||
+          _catalogUnavailable ||
           _locationReview ||
           _defaultIssue != null ||
           _presetId != null ||

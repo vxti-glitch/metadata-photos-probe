@@ -129,6 +129,9 @@ class _MetadataFormState extends State<MetadataForm>
   DraftStatus? _lastStatus;
   bool get _named => _renameCount > 0;
   bool _locationReview = false;
+  bool _catalogUnavailable = false;
+  static const _catalogMessage =
+      'The camera catalog is unavailable. Check these edits or reopen the file to retry.';
   String? _defaultIssue;
   static const _keptLocation =
       'Location could not be removed automatically. These copies may still include a location. Check before sharing.';
@@ -259,7 +262,15 @@ class _MetadataFormState extends State<MetadataForm>
     }
 
     catalog = loadCameraProfiles()
-        .then(widget.controller.cameras.all)
+        .then(
+          widget.controller.cameras.all,
+          onError: (Object failure) {
+            // Camera data is optional. A failed bundle lookup must not bypass
+            // privacy defaults, independent presets or filename reservations.
+            if (mounted) _catalogUnavailable = true;
+            return widget.controller.cameras.all(const []);
+          },
+        )
         .then((profiles) async {
           if (mounted) {
             if (widget.fillAvailableSpace) {
@@ -274,10 +285,12 @@ class _MetadataFormState extends State<MetadataForm>
           if (mounted) {
             setState(() {
               _preparingDraft = false;
-              formError = 'The camera catalog is unavailable. Use Manual editing or try opening the file again.';
+              _defaultIssue = 'Some editing defaults could not be loaded. Review the proposed changes.';
+              formError = _defaultIssue;
               if (widget.fillAvailableSpace && profileBaseline == null) {
                 _initializeValues(datesOnly: true);
               }
+              if (widget.fillAvailableSpace) _applyLocationDefault();
             });
           }
           return <CameraProfile>[];

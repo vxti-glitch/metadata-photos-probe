@@ -185,9 +185,14 @@ void checkLens(WidgetTester tester, int width) {
 // Real bundles are asynchronous even when a widget test uses fake time.
 // Warm the catalog in setUpAll in both ordinary and visual test modes.
 Future<void> prepareEditorAssets() async {
+  await loadEditorFonts();
+  await loadCameraProfiles();
+}
+
+Future<void> loadEditorFonts() async {
   if (Platform.isWindows &&
       Platform.environment.containsKey('EDITOR_QA_OUTPUT')) {
-    await loadAssets();
+    await loadWindowsFonts();
   } else {
     // Ahem's fixed square glyphs split even short words at large type.
     // Load the same redistributable Flutter SDK weights on every test host.
@@ -214,11 +219,15 @@ Future<void> prepareEditorAssets() async {
       }
       await loader.load();
     }
-    await loadCameraProfiles();
   }
 }
 
 Future<void> loadAssets() async {
+  await loadWindowsFonts();
+  await loadCameraProfiles();
+}
+
+Future<void> loadWindowsFonts() async {
   final base =
       "${Platform.environment['FLUTTER_ROOT']!}/bin/cache/artifacts/material_fonts";
   final raw = jsonDecode(
@@ -266,7 +275,6 @@ Future<void> loadAssets() async {
     }
     await loader.load();
   }
-  await loadCameraProfiles();
 }
 
 final root = Directory(Platform.environment['EDITOR_QA_OUTPUT']!);

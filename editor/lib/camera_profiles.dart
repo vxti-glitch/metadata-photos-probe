@@ -80,10 +80,15 @@ const cameraCatalogRevision = '2026-12-31';
 List<CameraProfile>? _loadedCatalog;
 Future<List<CameraProfile>> loadCameraProfiles() => _loadedCatalog != null
     ? SynchronousFuture(_loadedCatalog!)
-    : (_cachedCatalog ??= _readCameraProfiles());
+    : (_cachedCatalog ??= _readCameraProfiles().whenComplete(() {
+        // Share only the in-flight read. A failed asset request must be retryable.
+        _cachedCatalog = null;
+      }));
 Future<List<CameraProfile>> _readCameraProfiles() async {
   final m = objectMap(
-    jsonDecode(await rootBundle.loadString('assets/camera_profiles.json')),
+    jsonDecode(
+      await rootBundle.loadString('assets/camera_profiles.json', cache: false),
+    ),
   );
   if (m['schemaVersion'] != 1 ||
       m['revision'] != cameraCatalogRevision ||
