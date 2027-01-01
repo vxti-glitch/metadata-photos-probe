@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'app_theme.dart';
 import 'components/metadata_mark.dart';
 import 'components/controls.dart';
+import 'components/word_title.dart';
 import 'media_bridge.dart';
 import 'support/access_help.dart';
 import 'support/diagnostics.dart';
@@ -422,9 +423,9 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                 Semantics(
                   header: true,
                   liveRegion: true,
-                  child: Text(
+                  child: WordTitle(
                     info.title,
-                    textAlign: TextAlign.center,
+                    align: TextAlign.center,
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 26,

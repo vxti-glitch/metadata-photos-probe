@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/material.dart';
@@ -46,31 +47,110 @@ class SettingsDestination extends StatelessWidget {
               explicitChildNodes: true,
               role: SemanticsRole.region,
               label: '$title options',
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-                children: [
-                  if (controller.statePersistenceError != null)
-                    SettingsMessage(
-                      message: 'This preference could not be saved. Try again before closing the app.',
-                      isError: true,
-                      key: const Key('settingsPersistenceWarning'),
-                    ),
-                  if (controller.error != null)
-                    SettingsMessage(message: controller.error!, isError: true),
-                  if (controller.operation == EditorOperation.importing)
-                    TransferProgress(controller: controller)
-                  else if (controller.busy)
-                    SettingsMessage(message: controller.progressLabel)
-                  else if (controller.notice != null)
-                    SettingsMessage(message: controller.notice!),
-                  ...builder(context),
-                ],
+              child: PreferenceProgress(
+                controller: controller,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                  children: [
+                    if (controller.statePersistenceError != null)
+                      SettingsMessage(
+                        message: 'This preference could not be saved. Try again before closing the app.',
+                        isError: true,
+                        key: const Key('settingsPersistenceWarning'),
+                      ),
+                    if (controller.error != null)
+                      SettingsMessage(
+                        message: controller.error!,
+                        isError: true,
+                      ),
+                    if (controller.operation == EditorOperation.importing)
+                      TransferProgress(controller: controller)
+                    else if (controller.busy &&
+                        controller.operation != EditorOperation.preferences)
+                      SettingsMessage(message: controller.progressLabel)
+                    else if (controller.notice != null)
+                      SettingsMessage(message: controller.notice!),
+                    ...builder(context),
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
     ),
+  );
+}
+
+/// Keep controls under the same fingertip while settings are persisted.
+/// Avoid a transient banner for writes that finish inside one interaction.
+class PreferenceProgress extends StatefulWidget {
+  const PreferenceProgress({
+    super.key,
+    required this.controller,
+    required this.child,
+  });
+  final EditorController controller;
+  final Widget child;
+  @override
+  State<PreferenceProgress> createState() => _PreferenceProgressState();
+}
+
+class _PreferenceProgressState extends State<PreferenceProgress> {
+  Timer? wait;
+  bool show = false;
+  bool get saving => widget.controller.operation == EditorOperation.preferences;
+  @override
+  void initState() {
+    super.initState();
+    update();
+  }
+
+  @override
+  void didUpdateWidget(PreferenceProgress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    update();
+  }
+
+  void update() {
+    if (!saving) {
+      wait?.cancel();
+      wait = null;
+      show = false;
+    } else {
+      wait ??= Timer(const Duration(milliseconds: 180), () {
+        if (mounted && saving) setState(() => show = true);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    wait?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      widget.child,
+      if (show && saving)
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Semantics(
+              liveRegion: true,
+              child: LinearProgressIndicator(
+                minHeight: 2,
+                semanticsLabel: widget.controller.progressLabel,
+              ),
+            ),
+          ),
+        ),
+    ],
   );
 }
 

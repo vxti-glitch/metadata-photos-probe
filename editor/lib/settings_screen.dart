@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app_brand.dart';
 import 'app_theme.dart';
+import 'components/word_title.dart';
 import 'editor_app.dart';
 import 'editor_controller.dart';
 import 'legal_documents.dart';
@@ -75,260 +76,273 @@ class SettingsScreen extends StatelessWidget {
                 explicitChildNodes: true,
                 role: SemanticsRole.region,
                 label: 'App settings',
-                child: ListView(
-                  key: const Key('settingsScroll'),
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-                  children: [
-                    if (controller.statePersistenceError != null)
-                      const SettingsMessage(
-                        key: Key('settingsPersistenceWarning'),
-                        message: 'Your latest preferences could not be saved. Try again before closing the app.',
-                        isError: true,
-                      ),
-                    if (controller.error != null &&
-                        !controller.supportHandoffFailed)
-                      SettingsMessage(
-                        key: const Key('settingsOperationError'),
-                        message: controller.error!,
-                        isError: true,
-                      )
-                    else if (controller.notice != null)
-                      SettingsMessage(
-                        key: const Key('settingsOperationNotice'),
-                        message: controller.notice!,
-                      ),
-                    if (controller.busy)
-                      SettingsMessage(
-                        key: const Key('settingsOperationProgress'),
-                        message: controller.progressLabel,
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                      child: Column(
-                        children: [
-                          const MetadataMark(size: 80),
-                          const SizedBox(height: 14),
-                          const Text(
-                            AppBrand.name,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 23,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.5,
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            'by ${AppBrand.developer}',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 13, color: theme.muted),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'Version ${AppBrand.version}',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12, color: theme.subtle),
-                          ),
-                        ],
-                      ),
-                    ),
-                    settingsHeading(context, 'GENERAL'),
-                    SettingsGroup(
-                      children: [
-                        if (ZlarpLicenseGate.available(context))
-                          SettingsItem(
-                            key: const Key('licenseRow'),
-                            title: 'License',
-                            icon: Icons.key_outlined,
-                            onTap: controller.busy
-                                ? null
-                                : () => _open(
-                                    context,
-                                    LicenseDetails(controller: controller),
-                                  ),
-                          ),
-                        SettingsItem(
-                          key: const Key('appearanceRow'),
-                          title: 'Appearance',
-                          icon: Icons.contrast_rounded,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                switch (controller.appearance) {
-                                  'light' => 'Light',
-                                  'dark' => 'Dark',
-                                  _ => 'System',
-                                },
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: theme.muted,
-                                ),
+                child: PreferenceProgress(
+                  controller: controller,
+                  child: ListView(
+                    key: const Key('settingsScroll'),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                    children: [
+                      if (controller.statePersistenceError != null)
+                        const SettingsMessage(
+                          key: Key('settingsPersistenceWarning'),
+                          message: 'Your latest preferences could not be saved. Try again before closing the app.',
+                          isError: true,
+                        ),
+                      if (controller.error != null &&
+                          !controller.supportHandoffFailed)
+                        SettingsMessage(
+                          key: const Key('settingsOperationError'),
+                          message: controller.error!,
+                          isError: true,
+                        )
+                      else if (controller.notice != null)
+                        SettingsMessage(
+                          key: const Key('settingsOperationNotice'),
+                          message: controller.notice!,
+                        ),
+                      if (controller.busy &&
+                          controller.operation != EditorOperation.preferences)
+                        SettingsMessage(
+                          key: const Key('settingsOperationProgress'),
+                          message: controller.progressLabel,
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                        child: Column(
+                          children: [
+                            const MetadataMark(size: 80),
+                            const SizedBox(height: 14),
+                            const WordTitle(
+                              AppBrand.name,
+                              align: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 23,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.5,
                               ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: 20,
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              'by ${AppBrand.developer}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: theme.muted,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Version ${AppBrand.version}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
                                 color: theme.subtle,
                               ),
-                            ],
-                          ),
-                          onTap: () => _open(
-                            context,
-                            AppearanceSettingsPage(controller: controller),
-                          ),
+                            ),
+                          ],
                         ),
-                        if (controller.ready)
+                      ),
+                      settingsHeading(context, 'GENERAL'),
+                      SettingsGroup(
+                        children: [
+                          if (ZlarpLicenseGate.available(context))
+                            SettingsItem(
+                              key: const Key('licenseRow'),
+                              title: 'License',
+                              icon: Icons.key_outlined,
+                              onTap: controller.busy
+                                  ? null
+                                  : () => _open(
+                                      context,
+                                      LicenseDetails(controller: controller),
+                                    ),
+                            ),
                           SettingsItem(
-                            key: const Key('editingDefaults'),
-                            title: 'Editing & saving',
-                            icon: Icons.tune_rounded,
+                            key: const Key('appearanceRow'),
+                            title: 'Appearance',
+                            icon: Icons.contrast_rounded,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  switch (controller.appearance) {
+                                    'light' => 'Light',
+                                    'dark' => 'Dark',
+                                    _ => 'System',
+                                  },
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: theme.muted,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 20,
+                                  color: theme.subtle,
+                                ),
+                              ],
+                            ),
                             onTap: () => _open(
                               context,
-                              EditorDefaults(controller: controller),
+                              AppearanceSettingsPage(controller: controller),
                             ),
                           ),
-                        SettingsItem(
-                          key: const Key('localProjectsRow'),
-                          title: 'Local projects',
-                          icon: Icons.folder_outlined,
-                          onTap: () => _open(
-                            context,
-                            LocalProjectsSettingsPage(
-                              controller: controller,
-                              onOpenEditor: onOpenEditor,
+                          if (controller.ready)
+                            SettingsItem(
+                              key: const Key('editingDefaults'),
+                              title: 'Editing & saving',
+                              icon: Icons.tune_rounded,
+                              onTap: () => _open(
+                                context,
+                                EditorDefaults(controller: controller),
+                              ),
                             ),
-                          ),
-                        ),
-                        if (controller.ready)
                           SettingsItem(
-                            key: const Key('activityRow'),
-                            title: 'History & storage',
-                            icon: Icons.history_rounded,
+                            key: const Key('localProjectsRow'),
+                            title: 'Local projects',
+                            icon: Icons.folder_outlined,
                             onTap: () => _open(
                               context,
-                              HistoryScreen(
+                              LocalProjectsSettingsPage(
                                 controller: controller,
                                 onOpenEditor: onOpenEditor,
                               ),
                             ),
                           ),
-                        SettingsItem(
-                          key: const Key('savedPresetsRow'),
-                          title: 'Saved presets',
-                          icon: Icons.bookmark_outline_rounded,
-                          onTap: () => _open(
-                            context,
-                            PresetLibrary(
+                          if (controller.ready)
+                            SettingsItem(
+                              key: const Key('activityRow'),
+                              title: 'History & storage',
+                              icon: Icons.history_rounded,
+                              onTap: () => _open(
+                                context,
+                                HistoryScreen(
+                                  controller: controller,
+                                  onOpenEditor: onOpenEditor,
+                                ),
+                              ),
+                            ),
+                          SettingsItem(
+                            key: const Key('savedPresetsRow'),
+                            title: 'Saved presets',
+                            icon: Icons.bookmark_outline_rounded,
+                            onTap: () => _open(
+                              context,
+                              PresetLibrary(
+                                controller: controller,
+                                onOpenEditor: onOpenEditor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      settingsHeading(context, 'HELP'),
+                      if (controller.lastErrorCode != null)
+                        _recentIssue(context),
+                      SettingsGroup(
+                        children: [
+                          SettingsItem(
+                            key: const Key('errorGuideRow'),
+                            title: 'Error Codes & Fixes',
+                            icon: Icons.menu_book_outlined,
+                            onTap: () => openErrorGuidePage(
+                              context,
                               controller: controller,
+                              highlightedCode: controller.lastErrorCode,
                               onOpenEditor: onOpenEditor,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    settingsHeading(context, 'HELP'),
-                    if (controller.lastErrorCode != null) _recentIssue(context),
-                    SettingsGroup(
-                      children: [
-                        SettingsItem(
-                          key: const Key('errorGuideRow'),
-                          title: 'Error Codes & Fixes',
-                          icon: Icons.menu_book_outlined,
-                          onTap: () => openErrorGuidePage(
-                            context,
-                            controller: controller,
-                            highlightedCode: controller.lastErrorCode,
-                            onOpenEditor: onOpenEditor,
+                          SettingsItem(
+                            key: const Key('photosAttributionRow'),
+                            title: 'Photos guide',
+                            icon: Icons.photo_library_outlined,
+                            onTap: () => _open(
+                              context,
+                              PhotosGuideSettingsPage(controller: controller),
+                            ),
                           ),
-                        ),
-                        SettingsItem(
-                          key: const Key('photosAttributionRow'),
-                          title: 'Photos guide',
-                          icon: Icons.photo_library_outlined,
-                          onTap: () => _open(
-                            context,
-                            PhotosGuideSettingsPage(controller: controller),
+                          SettingsItem(
+                            key: const Key('contactSupportRow'),
+                            title: 'Contact support',
+                            subtitle: controller.supportHandoffFailed
+                                ? controller.error
+                                : null,
+                            icon: Icons.mail_outline_rounded,
+                            onTap: controller.busy
+                                ? null
+                                : controller.openSupportEmail,
                           ),
-                        ),
-                        SettingsItem(
-                          key: const Key('contactSupportRow'),
-                          title: 'Contact support',
-                          subtitle: controller.supportHandoffFailed
-                              ? controller.error
-                              : null,
-                          icon: Icons.mail_outline_rounded,
-                          onTap: controller.busy
-                              ? null
-                              : controller.openSupportEmail,
-                        ),
-                      ],
-                    ),
-                    settingsHeading(context, 'ABOUT'),
-                    SettingsGroup(
-                      children: [
-                        SettingsItem(
-                          key: const Key('mediaExportDetails'),
-                          title: 'Media & export',
-                          icon: Icons.perm_media_outlined,
-                          onTap: () => _open(
-                            context,
-                            MediaExportSettingsPage(controller: controller),
+                        ],
+                      ),
+                      settingsHeading(context, 'ABOUT'),
+                      SettingsGroup(
+                        children: [
+                          SettingsItem(
+                            key: const Key('mediaExportDetails'),
+                            title: 'Media & export',
+                            icon: Icons.perm_media_outlined,
+                            onTap: () => _open(
+                              context,
+                              MediaExportSettingsPage(controller: controller),
+                            ),
                           ),
-                        ),
-                        SettingsItem(
-                          key: const Key('engineDetails'),
-                          title: 'Diagnostics',
-                          icon: Icons.monitor_heart_outlined,
-                          onTap: () => _open(
-                            context,
-                            DiagnosticsSettingsPage(controller: controller),
+                          SettingsItem(
+                            key: const Key('engineDetails'),
+                            title: 'Diagnostics',
+                            icon: Icons.monitor_heart_outlined,
+                            onTap: () => _open(
+                              context,
+                              DiagnosticsSettingsPage(controller: controller),
+                            ),
                           ),
-                        ),
-                        SettingsItem(
-                          key: const Key('appInformationRow'),
-                          title: 'App information',
-                          icon: Icons.info_outline_rounded,
-                          onTap: () => _open(
-                            context,
-                            AppInformationSettingsPage(controller: controller),
+                          SettingsItem(
+                            key: const Key('appInformationRow'),
+                            title: 'App information',
+                            icon: Icons.info_outline_rounded,
+                            onTap: () => _open(
+                              context,
+                              AppInformationSettingsPage(
+                                controller: controller,
+                              ),
+                            ),
                           ),
-                        ),
-                        SettingsItem(
-                          key: const Key('visitWebsiteRow'),
-                          title: 'Visit Website',
-                          icon: Icons.language_rounded,
-                          onTap: controller.busy
-                              ? null
-                              : controller.openWebsite,
-                        ),
-                      ],
-                    ),
-                    SettingsGroup(
-                      children: [
-                        SettingsItem(
-                          key: const Key('privacyPolicyRow'),
-                          title: 'Privacy Policy',
-                          icon: Icons.shield_outlined,
-                          onTap: () => _legal(
-                            context,
-                            'Privacy Policy',
-                            LegalDocuments.privacyPolicy,
+                          SettingsItem(
+                            key: const Key('visitWebsiteRow'),
+                            title: 'Visit Website',
+                            icon: Icons.language_rounded,
+                            onTap: controller.busy
+                                ? null
+                                : controller.openWebsite,
                           ),
-                        ),
-                        SettingsItem(
-                          key: const Key('termsOfUseRow'),
-                          title: 'Terms of Use',
-                          icon: Icons.description_outlined,
-                          onTap: () => _legal(
-                            context,
-                            'Terms of Use',
-                            LegalDocuments.termsOfUse,
+                        ],
+                      ),
+                      SettingsGroup(
+                        children: [
+                          SettingsItem(
+                            key: const Key('privacyPolicyRow'),
+                            title: 'Privacy Policy',
+                            icon: Icons.shield_outlined,
+                            onTap: () => _legal(
+                              context,
+                              'Privacy Policy',
+                              LegalDocuments.privacyPolicy,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          SettingsItem(
+                            key: const Key('termsOfUseRow'),
+                            title: 'Terms of Use',
+                            icon: Icons.description_outlined,
+                            onTap: () => _legal(
+                              context,
+                              'Terms of Use',
+                              LegalDocuments.termsOfUse,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

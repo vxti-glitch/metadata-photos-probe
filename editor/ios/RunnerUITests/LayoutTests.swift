@@ -26,18 +26,29 @@ final class LayoutTests: JourneyBase {
             let role = issue.element?.elementType.rawValue ?? 0
             let blank = issue.element?.label.isEmpty == true
             let reachable = issue.element?.isHittable == true
-            // Flutter's internal UIScrollView proxy is separate from the
-            // named region and its focusable content. Keep a finding unless
-            // both a region and an accessible, interactive child are present.
+            // In Flutter 5fc3468, SemanticsObject.mm places a scroll proxy
+            // and its children at sibling indexes in an invisible container.
+            // FlutterSemanticsScrollView.mm:32-45 does not expose the unnamed
+            // proxy to VoiceOver. Record the audit warning separately only
+            // after verifying the region and interactive content occupy it.
             if category == "name", blank, issue.element?.elementType == .scrollView {
                 let regions = ["sheet": "Import options", "gate": "License options",
                                "settings": "App settings", "defaults": "Editing & saving options"]
-                if let region = regions[screen],
-                   self.item(region, exact: true).exists,
-                   let proxy = issue.element,
-                   proxy.descendants(matching: .any).matching(NSPredicate(format: "label != ''")).count >= 2 {
-                    print("QA_LIMIT native-scroll-proxy-\(screen)-\(rect)")
-                    return true
+                let expected = ["sheet": ["Photos", "Files"], "gate": ["Show license key", "Contact support"],
+                                "settings": ["Appearance", "Editing & saving"],
+                                "defaults": ["Date & time", "Use last ranges"]]
+                if let region = regions[screen], let labels = expected[screen] {
+                    let named = self.item(region, exact: true)
+                    let aligned = named.exists && abs(named.frame.minY - frame.minY) <= 2
+                        && abs(named.frame.width - frame.width) <= 2 && abs(named.frame.height - frame.height) <= 2
+                    let controls = labels.map { self.item($0) }
+                    let available = controls.filter { $0.exists && $0.frame.intersects(frame) && $0.isHittable }.count
+                    let target = controls.filter { $0.exists && $0.frame.intersects(frame) }.count
+                    print("QA_CHECK bounds-\(screen)-named\(named.exists)-match\(aligned)-visible\(target)-hit\(available)")
+                    if aligned && target == 2 && available >= 1 {
+                        print("QA_LIMIT native-scroll-proxy-\(screen)-\(rect)")
+                        return true
+                    }
                 }
             }
             print("QA_FAIL audit-\(screen)-\(category)-\(rect)-r\(role)-empty\(blank)-hit\(reachable)")
