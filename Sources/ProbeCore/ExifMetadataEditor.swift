@@ -25,7 +25,11 @@ enum ExifMetadataEditor {
         "altitude": Field(directory: 0x8825, tag: 6, type: 5), "imageDirection": Field(directory: 0x8825, tag: 17, type: 5)
     ]
     struct Entry { let tag: UInt16; let type: UInt16; let count: Int; let raw: Data; let offset: Int; let payloadRange: Range<Int> }
-    struct Directory { let entries: [Entry]; let next: UInt32 }
+    struct Directory {
+        let entries: [Entry]
+        let next: UInt32
+        let byteCount: Int
+    }
     struct TIFF {
         var bytes: Data
         let little: Bool
@@ -44,10 +48,10 @@ enum ExifMetadataEditor {
             let sequence = Array(bytes[offset..<offset + width])
             return (little ? Array(sequence.reversed()) : sequence).reduce(0) { ($0 << 8) | UInt32($1) }
         }
-        func directory(_ offset: Int) throws -> Directory {
+        func directory(_ offset: Int, child: Bool = false) throws -> Directory {
             guard offset >= 8 else { throw ProbeError.malformed("EXIF directory overlaps header") }
             let count = Int(try n(offset, 2))
-            guard count <= 4096, offset <= bytes.count, 2 + count * 12 + 4 <= bytes.count - offset else { throw ProbeError.malformed("EXIF directory length") }
+            guard count <= 4096, offset <= bytes.count, 2 + count * 12 <= bytes.count - offset else { throw ProbeError.malformed("EXIF directory length") }
             var entries = [Entry](), seen = Set<UInt16>()
             for index in 0..<count {
                 let start = offset + 2 + index * 12, tag = UInt16(try n(start, 2)), type = UInt16(try n(start + 2, 2)), amount = Int(try n(start + 4, 4))
@@ -57,18 +61,31 @@ enum ExifMetadataEditor {
                 guard valueOffset <= bytes.count, length <= bytes.count - valueOffset else { throw ProbeError.malformed("EXIF payload outside item") }
                 entries.append(Entry(tag: tag, type: type, count: amount, raw: bytes.subdata(in: start..<start + 12), offset: start, payloadRange: valueOffset..<valueOffset + length))
             }
-            return Directory(entries: entries, next: try n(offset + 2 + count * 12, 4))
+            let length = 2 + count * 12
+            let end = offset + length
+            // Compact EXIF writers (including piexif) start the child IFD's own
+            // out-of-line data immediately after the entries. Its first four
+            // bytes are not a link. Never infer this for a root or chained IFD,
+            // a short footer, a partial overlap or a possible second directory.
+            let next = try n(end, 4)
+            if child, entries.contains(where: { $0.payloadRange.count > 4 && $0.payloadRange.lowerBound == end }) {
+                guard next < 8 || Int(next) > bytes.count - 6 else {
+                    throw ProbeError.malformed("Ambiguous EXIF directory link")
+                }
+                return Directory(entries: entries, next: 0, byteCount: length)
+            }
+            return Directory(entries: entries, next: next, byteCount: length + 4)
         }
         func allDirectories() throws -> [Int: Directory] {
-            var pending = [root], result = [Int: Directory]()
-            while let offset = pending.popLast() {
+            var pending = [(root, false)], result = [Int: Directory]()
+            while let (offset, child) = pending.popLast() {
                 guard result[offset] == nil, result.count < 32 else { throw ProbeError.malformed("Cyclic EXIF directories") }
-                let d = try directory(offset); result[offset] = d
+                let d = try directory(offset, child: child); result[offset] = d
                 for e in d.entries where [0x8769, 0x8825, 0xa005].contains(e.tag) {
                     guard e.type == 4, e.count == 1 else { throw ProbeError.malformed("EXIF subdirectory pointer") }
-                    pending.append(Int(try n(e.offset + 8, 4)))
+                    pending.append((Int(try n(e.offset + 8, 4)), true))
                 }
-                if d.next != 0 { pending.append(Int(d.next)) }
+                if d.next != 0 { pending.append((Int(d.next), false)) }
             }
             return result
         }
@@ -78,7 +95,7 @@ enum ExifMetadataEditor {
         func validateLayout(_ directories: [Int: Directory]) throws -> [Range<Int>] {
             var reserved = [0..<8]
             for (start, directory) in directories {
-                reserved.append(start..<(start + 6 + 12 * directory.entries.count))
+                reserved.append(start..<(start + directory.byteCount))
             }
             reserved.sort { $0.lowerBound < $1.lowerBound }
             for (previous, next) in zip(reserved, reserved.dropFirst()) where previous.overlaps(next) {
@@ -183,7 +200,7 @@ enum ExifMetadataEditor {
         var groups: [UInt16: [UInt16: Data]] = [:], nextValues = [UInt16: UInt32](), offsets = [UInt16: Int](), erased = Set<Int>()
         for group in [UInt16(0), 0x8769, 0x8825] {
             let offset = try t.directoryFor(group); offsets[group] = offset
-            let d = try offset.map { try t.directory($0) }
+            let d = offset.flatMap { directories[$0] }
             groups[group] = Dictionary(uniqueKeysWithValues: (d?.entries ?? []).map { ($0.tag, $0.raw) }); nextValues[group] = d?.next ?? 0
         }
         // A selected removal must not silently leave the same public tag in a
@@ -270,27 +287,33 @@ enum ExifMetadataEditor {
         return t.bytes
     }
     static func inspect(_ bytes: Data) throws -> [String: String] {
-        let t = try TIFF(bytes); _ = try t.allDirectories(); var result = [String: String]()
+        let t = try TIFF(bytes), directories = try t.allDirectories()
+        var result = [String: String]()
         for (key, field) in fields {
-            guard let offset = try t.directoryFor(field.directory), let entry = try t.directory(offset).entries.first(where: { $0.tag == field.tag }) else { continue }
+            guard let offset = try t.directoryFor(field.directory), let directory = directories[offset],
+                  let entry = directory.entries.first(where: { $0.tag == field.tag }) else { continue }
             let payload = t.bytes.subdata(in: entry.payloadRange)
             if field.type == 2 { result[key] = String(data: payload.prefix(while: { $0 != 0 }), encoding: .utf8) }
             else if ["title", "keywords", "comments", "author"].contains(key) { result[key] = String(data: payload, encoding: .utf16LittleEndian)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0")) }
             else if entry.type == 3, entry.count >= 1 { result[key] = String(try t.n(entry.payloadRange.lowerBound, 2)) }
             else if entry.type == 5 || entry.type == 10 {
                 func r(_ index: Int) throws -> Double {
+                    guard index < entry.count else { throw ProbeError.malformed("EXIF rational count") }
                     let start = entry.payloadRange.lowerBound + index * 8, numerator = try t.n(start, 4), denominator = try t.n(start + 4, 4)
                     guard denominator != 0 else { throw ProbeError.malformed("Zero EXIF rational denominator") }
-                    return (entry.type == 10 ? Double(Int32(bitPattern: numerator)) : Double(numerator)) / Double(denominator)
+                    if entry.type == 10 {
+                        return Double(Int32(bitPattern: numerator)) / Double(Int32(bitPattern: denominator))
+                    }
+                    return Double(numerator) / Double(denominator)
                 }
                 var n = try r(0)
                 if ["latitude", "longitude"].contains(key) {
                     guard entry.count == 3 else { throw ProbeError.malformed("GPS rational count") }
                     n += try r(1) / 60 + r(2) / 3600
-                    let ref = try t.directory(offset).entries.first { $0.tag == (key == "latitude" ? 1 : 3) }
+                    let ref = directory.entries.first { $0.tag == (key == "latitude" ? 1 : 3) }
                     if let ref, let byte = t.bytes[ref.payloadRange].first, byte == 83 || byte == 87 { n = -n }
                 }
-                if key == "altitude", let ref = try t.directory(offset).entries.first(where: { $0.tag == 5 }), t.bytes[ref.payloadRange].first == 1 { n = -n }
+                if key == "altitude", let ref = directory.entries.first(where: { $0.tag == 5 }), t.bytes[ref.payloadRange].first == 1 { n = -n }
                 result[key] = MetadataValue.number(n).text
             }
         }

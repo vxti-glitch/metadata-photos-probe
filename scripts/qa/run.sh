@@ -51,6 +51,8 @@ case "$QA_LANE" in
    phase inputs python3 scripts/qa/fixtures.py "$QA_PRIVATE"
    phase controls python3 scripts/qa/corpus.py "$QA_PRIVATE"
    failed=0
+   phase directories swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter CompactDirectoryTests || failed=1
+   require_tests directories 3 || failed=1
    phase transactions swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter HostedCorpusTests || failed=1
    python3 scripts/qa/require_tests.py "$QA_PRIVATE/transactions.log" 1 testFileTransactionsAcrossIndependentFormats || failed=1
    phase readback python3 scripts/qa/transactions.py || failed=1
