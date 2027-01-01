@@ -21,13 +21,14 @@ class _Reports implements DocumentExchange {
   final exports = <(DocumentKind, Map<String, Object?>)>[];
   bool? success = true;
   bool failRead = false;
+  List<InspectedTag> tags = const [InspectedTag('XMP', 'Artist', 'Studio')];
   Completer<List<InspectedTag>>? hold;
   @override
   Future<List<InspectedTag>> inspectTags(String id) async {
     reads.add(id);
     if (failRead) throw StateError('unavailable');
     if (hold != null) return hold!.future;
-    return const [InspectedTag('XMP', 'Artist', 'Studio')];
+    return tags;
   }
 
   @override
@@ -97,6 +98,7 @@ void main() {
     int count = 1,
     bool privacy = false,
     bool settle = true,
+    List<MediaSession>? selection,
   }) async {
     configure(
       t,
@@ -123,7 +125,7 @@ void main() {
                       ctx,
                       MaterialPageRoute(
                         builder: (_) => InspectorScreen(
-                          sources: media.take(count).toList(),
+                          sources: selection ?? media.take(count).toList(),
                           capabilities: cap,
                           allowed: allowed,
                           documents: docs,
@@ -168,11 +170,255 @@ void main() {
     expect(find.text('Review report'), findsOneWidget);
   }
 
+  Finder valueInRow(String label) => find.descendant(
+    of: find.byType(ListTile),
+    matching: find.textContaining(label),
+  );
   Future<void> search(WidgetTester t, String term) async {
+    if (find.byType(EditableText).evaluate().isEmpty) {
+      await t.dragUntilVisible(
+        find.byKey(const Key('tagSearch')),
+        find.byType(ListView).first,
+        const Offset(0, 160),
+      );
+      await t.pumpAndSettle();
+    }
     await t.enterText(find.byType(EditableText).first, term);
     await t.pumpAndSettle();
   }
 
+  testWidgets(
+    'Failed scans stay marked on confirmation, JSON, text and the clipboard until retry',
+    (t) async {
+      docs.failRead = true;
+      await start(t, display: 0, dark: true);
+      await menu(t, 'Export JSON');
+      await snap(t, 'partial');
+      expect(
+        find
+            .text('Incomplete report. Some tags could not be inspected.')
+            .hitTestable(),
+        findsOneWidget,
+      );
+      await hit(t, find.text('Save report to Files'));
+      final data = docs.exports.single.$2;
+      await t.pump(const Duration(seconds: 5));
+      await menu(t, 'Export text');
+      await hit(t, find.text('Save report to Files'));
+      final lines = docs.exports.last.$2['lines'] as List<String>;
+      await t.pump(const Duration(seconds: 5));
+      await menu(t, 'Copy report');
+      await hit(t, find.text('Copy report'));
+      expect(data['partial'], isTrue);
+      expect(data['scope'], contains('Incomplete'));
+      expect(lines.join('\n'), contains('Incomplete'));
+      expect(copied, contains('Incomplete'));
+      await t.pump(const Duration(seconds: 5));
+      docs.failRead = false;
+      await hit(t, find.text('Try again'));
+      await menu(t, 'Export JSON');
+      await snap(t, 'rescanned');
+      await hit(t, find.text('Save report to Files'));
+      expect(docs.exports.last.$2['partial'], isNot(isTrue));
+      expect(docs.exports.last.$2['scope'], isNot(contains('Incomplete')));
+    },
+  );
+  testWidgets(
+    'A failed second scan cannot taint the report for A or make a missing reading definitive',
+    (t) async {
+      await start(t, count: 2);
+      docs.failRead = true;
+      await hit(t, find.byKey(const Key('inspect-compare')));
+      await search(t, 'Studio');
+      await snap(t, 'half-a');
+      await menu(t, 'Export JSON');
+      await hit(t, find.text('Save report to Files'));
+      expect(docs.exports.single.$2['partial'], isNot(isTrue));
+      await t.pump(const Duration(seconds: 5));
+      await hit(t, find.byTooltip('Swap files'));
+      await snap(t, 'half-b');
+      expect(
+        find.textContaining('Not found'),
+        findsNothing,
+        reason: 'The other file was never read.',
+      );
+      expect(find.textContaining('Not verified'), findsWidgets);
+      await hit(t, valueInRow('Not verified'));
+      expect(find.text('Not verified'), findsOneWidget);
+      expect(find.byTooltip('Copy A value'), findsNothing);
+      await hit(t, find.text('Done'));
+      await menu(t, 'Export JSON');
+      await hit(t, find.text('Save report to Files'));
+      expect(docs.exports.last.$2['partial'], isTrue);
+    },
+  );
+  testWidgets(
+    'Inspector exposes a native field limit before sharing, without a pointless retry',
+    (t) async {
+      docs.tags = const [
+        InspectedTag('Inspection', 'Limit', 'Additional tags were omitted.'),
+      ];
+      await start(t, display: 0, scale: 1.6, count: 2);
+      await snap(t, 'capped');
+      final limit = find.text(
+        'Additional tags were omitted. Only the available readings are shown.',
+      );
+      await Scrollable.ensureVisible(t.element(limit), alignment: .5);
+      await t.pumpAndSettle();
+      await snap(t, 'capped-note');
+      expect(find.text('Try again'), findsNothing);
+      expect(
+        find.textContaining('Additional tags were omitted'),
+        findsOneWidget,
+      );
+      await menu(t, 'Copy report');
+      await hit(t, find.text('Copy report'));
+      expect(copied, contains('Incomplete'));
+    },
+  );
+  testWidgets(
+    'Repeated fields explain a conflict and search with no hits is distinct from a missing tag',
+    (t) async {
+      docs.tags = const [InspectedTag('XMP', 'tiff:Make', 'Another make')];
+      await start(
+        t,
+        count: 2,
+        selection: [
+          fixture(
+            additionalStructure: {'competingMetadata': 'true'},
+            additionalMetadata: {'latitude': '0.25', 'longitude': '-1.5'},
+          ),
+          media[1],
+        ],
+      );
+      await hit(t, find.text('Additional metadata found'));
+      expect(find.textContaining('Some copies'), findsOneWidget);
+      await snap(t, 'stores');
+      await search(t, 'Original Make');
+      expect(find.byKey(const Key('copyField-make')), findsNothing);
+      await hit(t, valueInRow('Original Make'));
+      expect(find.text('Other readings'), findsOneWidget);
+      expect(find.text('Another make'), findsOneWidget);
+      await snap(t, 'others');
+      await hit(t, find.text('Done'));
+      await search(t, 'XXXXXXXX');
+      expect(find.text('No matching readable fields.'), findsOneWidget);
+      await hit(t, find.byKey(const Key('inspect-compare')));
+      expect(find.text('No differences match this search.'), findsOneWidget);
+      await search(t, '0.25');
+      await hit(t, valueInRow('0.25'));
+      await snap(t, 'missing');
+      expect(find.text('Not found'), findsOneWidget);
+      expect(find.byTooltip('Copy B value'), findsNothing);
+      await hit(t, find.text('Done'));
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'Duplicate filenames in the inspector can be distinguished after reordering',
+    (t) async {
+      await start(
+        t,
+        count: 3,
+        selection: [
+          fixture(),
+          fixture(id: outputId, additionalMetadata: {'make': 'Second'}),
+          fixture(id: nextOutputId, additionalMetadata: {'make': 'Third'}),
+        ],
+      );
+      await hit(t, find.text('Change'));
+      await snap(t, 'twins');
+      await hit(t, find.textContaining('3 · controlled.heic'));
+      await hit(t, find.byKey(const Key('inspect-compare')));
+      await snap(t, 'twins-after');
+      expect(find.text('A · 3 · controlled.heic'), findsOneWidget);
+      expect(find.text('B · 2 · controlled.heic'), findsOneWidget);
+      await search(t, 'Third');
+      await hit(t, valueInRow('Third'));
+      expect(find.text('A · 3 · controlled.heic'), findsAtLeast(1));
+      await hit(t, find.byTooltip('Copy A value'));
+      expect(copied, 'Third');
+      await menu(t, 'Export JSON');
+      await hit(t, find.text('Save report to Files'));
+      final json = jsonEncode(docs.exports.single.$2);
+      expect(json, contains('controlled.heic'));
+      expect(json, isNot(contains('3 · controlled.heic')));
+    },
+  );
+  testWidgets(
+    'Out of range source field keeps the inspector open and allows correction',
+    (t) async {
+      await start(
+        t,
+        display: 0,
+        scale: 2,
+        selection: [
+          fixture(additionalMetadata: {'latitude': '92.25', 'longitude': '-1'}),
+        ],
+      );
+      await search(t, '92.25');
+      await hit(t, find.byKey(const Key('copyField-latitude')));
+      await hit(t, find.byKey(const Key('useTagValues')));
+      await snap(t, 'range');
+      expect(result, isNull);
+      expect(find.textContaining('must be between'), findsOneWidget);
+      await hit(t, find.byKey(const Key('copyField-latitude')));
+      expect(find.textContaining('must be between'), findsNothing);
+      expect(find.byKey(const Key('useTagValues')), findsNothing);
+      await search(t, 'Original Make');
+      await hit(t, find.byKey(const Key('copyField-make')));
+      await hit(t, find.byKey(const Key('useTagValues')));
+      expect(result, {'make': 'Original Make'});
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  test('The native exposure bias and focal length aliases refer to editable exposure fields', () {
+    const targets = {'exposureCompensation', 'focalLength35mm', 'exposureTime'};
+    final data = Inspection(
+      fixture(
+        additionalMetadata: {
+          'exposureBias': '-0.5',
+          'focalLength35mm': '24',
+          'exposureTime': '0.008',
+        },
+      ),
+      targets,
+      const [
+        InspectedTag('Exif', 'FocalLenIn35mmFilm', '28'),
+        InspectedTag('Exif', 'ExposureBiasValue', '-1/2'),
+        InspectedTag('ImageIO tags', 'exif:ExposureTime', '1/125'),
+      ],
+    );
+    expect(data.differs('focalLength35mm'), isTrue);
+    expect(data.differs('exposureCompensation'), isFalse);
+    expect(data.differs('exposureTime'), isFalse);
+    expect(data.copyValues({'exposureCompensation', 'exposureTime'}, targets), {
+      'exposureCompensation': -0.5,
+      'exposureTime': 0.008,
+    });
+    expect(
+      () => data.copyValues({'focalLength35mm'}, targets),
+      throwsFormatException,
+    );
+  });
+  test('An exposure fraction cannot conflict with its own decimal, but an invalid divisor remains separate', () {
+    const target = {'exposureTime'};
+    Inspection read(String raw) => Inspection(
+      fixture(additionalMetadata: {'exposureTime': '0.008'}),
+      target,
+      [InspectedTag('ImageIO tags', 'exif:ExposureTime', raw)],
+    );
+    expect(read('1/125').differs('exposureTime'), isFalse);
+    expect(read('1/126').differs('exposureTime'), isTrue);
+    expect(read('1/0').differs('exposureTime'), isTrue);
+  });
+  test('Native exposureBias survives readback into the compensation field', () {
+    const target = {'exposureCompensation'};
+    final file = fixture(additionalMetadata: {'exposureBias': '-0.5'});
+    final data = Inspection(file, target);
+    expect(data.copyValues(target, target), {'exposureCompensation': -0.5});
+  });
   for (final display in [1, 9, 11]) {
     for (final dark in [false, true]) {
       testWidgets(

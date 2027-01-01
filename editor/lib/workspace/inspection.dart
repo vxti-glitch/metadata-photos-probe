@@ -33,14 +33,30 @@ class TagEvidence {
 
 class Inspection {
   Inspection(MediaSession session, this.allowed, [this.extra = const []])
-    : source = InspectionSubject.project(session);
+    : source = InspectionSubject.project(session),
+      scanFailed = false;
+  Inspection.incomplete(MediaSession session, this.allowed)
+    : source = InspectionSubject.project(session),
+      extra = const [],
+      scanFailed = true;
   Inspection.observe(FileObservation file)
     : source = InspectionSubject.file(file),
+      scanFailed = false,
       allowed = const {},
       extra = file.tags;
   final InspectionSubject source;
   final Set<String> allowed;
   final List<InspectedTag> extra;
+  final bool scanFailed;
+  late final bool limited = extra.any(
+    (e) => e.group == 'Inspection' && e.name == 'Limit',
+  );
+  bool get partial => scanFailed || limited;
+  String? get warning => scanFailed
+      ? 'Incomplete report. Some tags could not be inspected.'
+      : limited
+      ? 'Incomplete report. Additional tags were omitted.'
+      : null;
 
   static const explanations = {
     'make': 'Manufacturer recorded in the file.',
@@ -95,6 +111,8 @@ class Inspection {
       'creationdate': 'dateTimeOriginal',
       'focallengthin35mmfilm': 'focalLength35mm',
       'exposurebiasvalue': 'exposureCompensation',
+      'exposurebias': 'exposureCompensation',
+      'focallenin35mmfilm': 'focalLength35mm',
       'gpslatitude': 'latitude',
       'gpslongitude': 'longitude',
       'gpsaltitude': 'altitude',
@@ -295,8 +313,14 @@ class Inspection {
     return candidates
             .map((v) {
               final text = v.tag.value.trim();
-              if (fieldIndex[key]?.numeric == true) {
-                return double.tryParse(text)?.toString() ?? text;
+              final field = fieldIndex[key];
+              if (field != null && field.numeric) {
+                // Compare the same signed decimal or rational that would be copied.
+                try {
+                  return MetadataPatch.parseField(field, text);
+                } on FormatException {
+                  return text;
+                }
               }
               return text;
             })
@@ -325,10 +349,13 @@ class Inspection {
           .any((x) => ['meta', 'mdta'].contains(x.trim())) ||
       source.notes.any((n) => n.toLowerCase().contains('timed metadata'));
   bool get hasSensitive => fields.any((e) => e.category != null);
+  static const _scope =
+      'Readable original tags only. Opaque and unsupported stores may contain more information.';
   Map<String, Object> get report => {
     'document': DocumentKind.reportJSON.name,
     'version': 1,
     if (source.readOnly) 'readOnly': true,
+    if (partial) 'partial': true,
     'fields': [
       for (final e in fields)
         {
@@ -343,16 +370,17 @@ class Inspection {
     ],
     'additionalStores': competing,
     'timedMetadata': timedLocation,
-    'scope': 'Readable original tags only. Opaque and unsupported stores may contain more information.',
+    'scope': [if (warning case final String message) message, _scope].join(' '),
   };
   List<String> get lines => [
     'Metadata Editor · Original file report',
+    if (warning case final String message) message,
     ...fields.map((e) => '${e.tag.group} · ${e.tag.name} — ${e.tag.value}'),
     if (competing) 'Additional metadata stores detected.',
     if (timedLocation) 'Timed track detected.',
     for (final k in repeated.keys)
       if (differs(k)) 'Check multiple values for $k.',
-    '${report['scope']}',
+    _scope,
   ];
   String jsonText() => const JsonEncoder.withIndent('  ').convert(report);
 

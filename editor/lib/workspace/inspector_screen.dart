@@ -63,11 +63,24 @@ class _InspectorScreenState extends State<InspectorScreen> {
   Inspection reportFor(InspectionSubject s) {
     if (s.readOnly) return Inspection.observe(s.observation!);
     final project = s.session!;
+    if (failed.contains(s.id)) return Inspection.incomplete(project, const {});
     return Inspection(
       project,
       widget.capabilities!.fieldsFor(project.inspection.kind),
       extra[s.id] ?? const [],
     );
+  }
+
+  // Keep import positions stable across a swap, without changing exported names.
+  String _name(InspectionSubject s) {
+    final name = s.displayName.trim().toLowerCase();
+    if (!widget.sources.any(
+      (other) =>
+          other.id != s.id && other.displayName.trim().toLowerCase() == name,
+    )) {
+      return s.displayName;
+    }
+    return '${widget.sources.indexWhere((e) => e.id == s.id) + 1} · ${s.displayName}';
   }
 
   Widget _preview(InspectionSubject s, {bool small = false}) {
@@ -97,7 +110,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
               ? fallback()
               : Image.memory(
                   bytes,
-                  semanticLabel: 'Preview of ${s.displayName}',
+                  semanticLabel: 'Preview of ${_name(s)}',
                   fit: small ? BoxFit.cover : BoxFit.contain,
                   errorBuilder: (context, error, stack) => fallback(),
                 ),
@@ -163,10 +176,10 @@ class _InspectorScreenState extends State<InspectorScreen> {
               if (!right || s.id != current.id)
                 ListTile(
                   leading: _preview(s, small: true),
-                  title: Text(s.observation?.component ?? s.displayName),
+                  title: Text(s.observation?.component ?? _name(s)),
                   subtitle: Text(
                     s.observation?.fromPhotos == true
-                        ? '${s.displayName} · ${s.sizeLabel}'
+                        ? '${_name(s)} · ${s.sizeLabel}'
                         : '${s.format} · ${s.sizeLabel}',
                   ),
                   trailing: s.id == (right ? comparison : current)?.id
@@ -254,6 +267,8 @@ class _InspectorScreenState extends State<InspectorScreen> {
                             const Footnote(
                               'Includes the filename and any readable names or locations.',
                             ),
+                            if (data.warning case final String warning)
+                              Footnote(warning),
                             const SizedBox(height: 14),
                             SelectableText(
                               action == 'json'
@@ -575,8 +590,8 @@ class _InspectorScreenState extends State<InspectorScreen> {
                 ('A', current, first),
                 ('B', comparison!, second),
               ]) ...[
-                SectionLabel('${pair.$1} · ${pair.$2.displayName}'),
-                if (pair.$3 == null) const Footnote('Not found'),
+                SectionLabel('${pair.$1} · ${_name(pair.$2)}'),
+                if (pair.$3 == null) Footnote(_absent(reportFor(pair.$2))),
                 if (pair.$3 != null)
                   for (final entry in pair.$3!)
                     ListTile(
@@ -603,6 +618,9 @@ class _InspectorScreenState extends State<InspectorScreen> {
     );
   }
 
+  String _absent(Inspection data) =>
+      data.partial ? 'Not verified' : 'Not found';
+
   List<Widget> _comparison(Inspection a, Inspection b) {
     Map<(String, String), List<String>> values(Inspection x) {
       final grouped = <(String, String), List<String>>{};
@@ -623,8 +641,8 @@ class _InspectorScreenState extends State<InspectorScreen> {
       return '${key.$1} · $name';
     }
 
-    String readable(List<String>? data) {
-      if (data == null) return 'Not found';
+    String readable(List<String>? data, Inspection file) {
+      if (data == null) return _absent(file);
       if (data.length == 1) return data.single;
       return data.indexed.map((e) => '${e.$1 + 1}. ${e.$2}').join('\n');
     }
@@ -635,7 +653,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
             .where(
               (k) =>
                   !listEquals(first[k], second[k]) &&
-                  '${heading(k)} ${k.$2} ${readable(first[k])} ${readable(second[k])}'
+                  '${heading(k)} ${k.$2} ${readable(first[k], a)} ${readable(second[k], b)}'
                       .toLowerCase()
                       .contains(query.toLowerCase()),
             )
@@ -657,14 +675,14 @@ class _InspectorScreenState extends State<InspectorScreen> {
             icon: a.source.image
                 ? CupertinoIcons.photo
                 : CupertinoIcons.videocam,
-            title: 'A · ${a.source.displayName}',
+            title: 'A · ${_name(a.source)}',
             onTap: pending || pair ? null : () => _choose(false),
           ),
           ActionRow(
             icon: b.source.image
                 ? CupertinoIcons.photo_on_rectangle
                 : CupertinoIcons.videocam,
-            title: 'B · ${b.source.displayName}',
+            title: 'B · ${_name(b.source)}',
             onTap: pending || pair ? null : () => _choose(true),
             trailing: pair
                 ? IconButton(
@@ -701,7 +719,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
                   ),
                 ),
                 subtitle: Text(
-                  'A   ${readable(first[key])}\nB   ${readable(second[key])}',
+                  'A   ${readable(first[key], a)}\nB   ${readable(second[key], b)}',
                   maxLines: 6,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -755,9 +773,10 @@ class _InspectorScreenState extends State<InspectorScreen> {
       final category = view == _View.privacy ? e.category : e.tag.group;
       if (category != null) (byGroup[category] ??= []).add(e);
     }
-    final limitation =
-        failed.contains(current.id) ||
-        (view == _View.compare && failed.contains(comparison?.id));
+    final other = view == _View.compare && comparison != null
+        ? reportFor(comparison!)
+        : null;
+    final limitation = report.scanFailed || other?.scanFailed == true;
     return Scaffold(
       appBar: AppBar(
         title: const Text('File information'),
@@ -816,9 +835,9 @@ class _InspectorScreenState extends State<InspectorScreen> {
                                   : CupertinoIcons.video_camera,
                               title:
                                   current.observation?.component ??
-                                  current.displayName,
+                                  _name(current),
                               detail: current.observation?.fromPhotos == true
-                                  ? current.displayName
+                                  ? _name(current)
                                   : null,
                               value: 'Change',
                               onTap: pending ? null : () => _choose(false),
@@ -850,6 +869,10 @@ class _InspectorScreenState extends State<InspectorScreen> {
                       const SizedBox(height: 10),
                       _switchViews(multiple),
                       if (pending) const LinearProgressIndicator(minHeight: 2),
+                      if (report.limited || other?.limited == true)
+                        const Footnote(
+                          'Additional tags were omitted. Only the available readings are shown.',
+                        ),
                       if (limitation) ...[
                         const Footnote(
                           'Some tags could not be inspected. The report may be incomplete.',
@@ -904,7 +927,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
                       ],
                       if (view == _View.compare && comparison != null) ...[
                         const SizedBox(height: 12),
-                        ..._comparison(report, reportFor(comparison!)),
+                        ..._comparison(report, other!),
                       ] else ...[
                         if (view == _View.privacy) ...[
                           const SizedBox(height: 12),
