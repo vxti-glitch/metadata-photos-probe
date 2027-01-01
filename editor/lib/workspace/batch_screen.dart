@@ -57,18 +57,23 @@ class BatchScreen extends StatelessWidget {
       final waiting = c.queueWaitingCount;
       final failed = c.queueFailedCount;
       final paused = waiting > 0;
+      final failure = c.statePersistenceError ?? c.error;
       final working = c.operation == EditorOperation.processing;
       final available = !c.busy && c.ready;
-      final status = working && c.finalizing
+      final status = working && c.cancellationRequested
+          ? 'Stopping…'
+          : working && c.finalizing
           ? 'Finishing…'
           : working
           ? (c.pauseRequested ? 'Pausing…' : 'Processing')
           : paused
-          ? 'Batch paused'
+          ? (rows.length == 1 ? 'Ready to resume' : 'Batch paused')
           : attention > 0
-          ? 'Check your files'
+          ? (rows.length == 1 ? 'Check your file' : 'Check your files')
           : ready == 0
-          ? 'Batch stopped'
+          ? (rows.length == 1 ? 'Edit stopped' : 'Batch stopped')
+          : ready == 1
+          ? 'Copy ready'
           : 'Copies ready';
       final key = waiting > 0
           ? 'resumeWaiting'
@@ -77,7 +82,9 @@ class BatchScreen extends StatelessWidget {
           : ready > 0
           ? 'saveReady'
           : 'closeQueue';
-      final label = working && c.finalizing
+      final label = working && c.cancellationRequested
+          ? 'Stopping…'
+          : working && c.finalizing
           ? c.progressLabel
           : working
           ? c.pauseRequested
@@ -136,7 +143,7 @@ class BatchScreen extends StatelessWidget {
                     value: 'review',
                     child: Text('Review settings'),
                   ),
-                if (working && !c.finalizing)
+                if (working && !c.finalizing && !c.cancellationRequested)
                   const PopupMenuItem(
                     value: 'cancel',
                     child: Text('Interrupt current file'),
@@ -163,6 +170,26 @@ class BatchScreen extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 700),
               child: Column(
                 children: [
+                  if (failure != null)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * .26,
+                      ),
+                      child: SingleChildScrollView(
+                        primary: false,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 6,
+                        ),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            failure,
+                            style: TextStyle(fontSize: 14, color: colors.error),
+                          ),
+                        ),
+                      ),
+                    ),
                   Expanded(
                     child: ListView(
                       key: const PageStorageKey('work-items'),
@@ -220,38 +247,37 @@ class BatchScreen extends StatelessWidget {
                             children: [
                               ActionRow(
                                 icon: CupertinoIcons.shuffle,
-                                title: hasOverrides(rows)
+                                title: rows.length == 1
+                                    ? 'Saved edits'
+                                    : hasOverrides(rows)
                                     ? 'Per-file edits'
                                     : 'Shared edits',
-                                detail:
-                                    '${rows.length == 1 ? 'Saved settings' : 'Unique filenames'} · Original files kept',
+                                detail: rows.length == 1
+                                    ? 'Original file kept'
+                                    : 'Unique filenames · Original files kept',
                                 value: 'View',
                                 onTap: () => _readPlan(context, rows),
                               ),
                             ],
                           ),
                         ],
-                        if (c.error != null ||
-                            c.statePersistenceError != null ||
-                            (!c.finalizing && c.notice != null))
+                        if (failure == null &&
+                            !c.finalizing &&
+                            c.notice != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
                             child: Semantics(
                               liveRegion: true,
                               child: Text(
-                                c.statePersistenceError ?? c.error ?? c.notice!,
+                                c.notice!,
                                 style: TextStyle(
                                   fontSize: 14,
-                                  color:
-                                      c.error == null &&
-                                          c.statePersistenceError == null
-                                      ? colors.muted
-                                      : colors.error,
+                                  color: colors.muted,
                                 ),
                               ),
                             ),
                           ),
-                        if (ready > 0 && (waiting + attention > 0) && available)
+                        if (ready > 0 && (waiting + failed > 0) && available)
                           TextButton.icon(
                             key: const Key('exportPartial'),
                             onPressed: exportReady,
@@ -301,7 +327,9 @@ class BatchScreen extends StatelessWidget {
                           MainAction(
                             key: Key(working ? 'pauseBatch' : key),
                             label: label,
-                            icon: working
+                            icon: working && c.cancellationRequested
+                                ? CupertinoIcons.stop
+                                : working
                                 ? CupertinoIcons.pause
                                 : waiting > 0
                                 ? CupertinoIcons.play
@@ -325,8 +353,8 @@ class BatchScreen extends StatelessWidget {
                           Footnote(
                             c.statePersistenceError != null
                                 ? 'Leave the app open until progress can be saved.'
-                                : paused
-                                ? 'Finished files will be skipped.'
+                                : paused && ready > 0 && !working
+                                ? 'Finished copies will stay unchanged.'
                                 : 'Progress is saved on this iPhone.',
                             centered: true,
                           ),
@@ -352,7 +380,7 @@ class BatchScreen extends StatelessWidget {
       builder: (ctx) => CupertinoAlertDialog(
         title: const Text('Skip unfinished files?'),
         content: const Text(
-          'Finished copies and original files will stay available. Skipped files will need a new edit.',
+          'Keep originals and finished copies. Skipped files need a new edit.',
         ),
         actions: [
           CupertinoDialogAction(
@@ -371,62 +399,69 @@ class BatchScreen extends StatelessWidget {
   }
 }
 
-Future<void> _readPlan(BuildContext context, List<QueueItem> rows) =>
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: .74,
-        child: SafeArea(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
-            itemCount: rows.length + 1,
-            itemBuilder: (context, position) {
-              if (position == 0) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      rows.length == 1 ? 'Saved edits' : 'Batch settings',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const Footnote(
-                      'These values stay the same when you resume or retry.',
-                    ),
-                  ],
-                );
-              }
-              final index = position - 1;
-              final item = rows[index];
-              return ExpansionTile(
-                key: PageStorageKey(item.sessionId),
-                initiallyExpanded: rows.length == 1,
-                title: Text(item.reservedName ?? 'File ${index + 1}'),
-                subtitle: Text(
-                  item.automaticSave
-                      ? 'Auto-save verified copies'
-                      : 'Save manually',
+Future<void> _readPlan(
+  BuildContext context,
+  List<QueueItem> rows,
+) => showModalBottomSheet<void>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (context) => FractionallySizedBox(
+    heightFactor: .74,
+    child: SafeArea(
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+        itemCount: rows.length + 1,
+        itemBuilder: (context, position) {
+          if (position == 0) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  rows.length == 1 ? 'Saved edits' : 'Batch settings',
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
-                children: [
-                  for (final entry in item.patch.values.entries)
-                    ListTile(
-                      title: Text(fieldTitle(entry.key)),
-                      subtitle: SelectableText(entry.value.toString()),
-                    ),
-                  for (final key in item.patch.removals)
-                    ListTile(
-                      title: Text(fieldTitle(key)),
-                      subtitle: const Text('Remove'),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
+                const Footnote(
+                  'These values stay the same when you resume or retry.',
+                ),
+              ],
+            );
+          }
+          final index = position - 1;
+          final item = rows[index];
+          return ExpansionTile(
+            key: PageStorageKey(item.sessionId),
+            initiallyExpanded: rows.length == 1,
+            title: Text(item.reservedName ?? 'File ${index + 1}'),
+            subtitle: Text(
+              item.automaticSave
+                  ? 'Auto-save verified copies'
+                  : 'Save manually',
+            ),
+            children: [
+              for (final entry in item.patch.values.entries)
+                ListTile(
+                  title: Text(fieldTitle(entry.key)),
+                  // The text has its own scroll offset. Never read the parent
+                  // expansion flag back as a scroll position.
+                  subtitle: SelectableText(
+                    entry.value.toString(),
+                    key: PageStorageKey('value-${entry.key}'),
+                  ),
+                ),
+              for (final key in item.patch.removals)
+                ListTile(
+                  title: Text(fieldTitle(key)),
+                  subtitle: const Text('Remove'),
+                ),
+            ],
+          );
+        },
       ),
-    );
+    ),
+  ),
+);
 
 String fieldTitle(String key) =>
     metadataFields.where((e) => e.key == key).firstOrNull?.label ?? key;
@@ -645,11 +680,7 @@ class BatchFileRow extends StatelessWidget {
       ),
     );
     if (!expanded) return main;
-    final canReconnect =
-        missing &&
-        item.sourceDigest != null &&
-        item.reservedName != null &&
-        item.processingId == null;
+    final canReconnect = item.canReconnect;
     final check =
         item.stage == WorkStage.review && s != null && item.matches(s);
     return InsetGroup(

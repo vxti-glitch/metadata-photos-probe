@@ -1303,9 +1303,7 @@ class EditorController extends ChangeNotifier {
     if (index < 0 || executor is! JobExecutor) return;
     final missing = queue[index];
     final digest = missing.sourceDigest;
-    if (digest == null ||
-        missing.reservedName == null ||
-        missing.processingId != null) {
+    if (!missing.canReconnect || digest == null) {
       error = 'Check existing copies first. Start a new edit with your original file.';
       _emit();
       return;
@@ -1452,10 +1450,23 @@ class EditorController extends ChangeNotifier {
       if (!row.matches(result) || !sameVerifiedCopy(source, result)) {
         throw const FormatException('The saved copy did not match.');
       }
+      final output = result.processing!;
+      final previous = (row.processingId, row.reservedName, row.message);
+      final previousActivity = activity;
+      row.complete(output);
+      _heldReceipts.remove(output.id);
+      try {
+        await _persist();
+      } catch (_) {
+        row.stage = WorkStage.review;
+        row.processingId = previous.$1;
+        row.reservedName = previous.$2;
+        row.message = previous.$3;
+        _heldReceipts.add(output.id);
+        activity = previousActivity;
+        rethrow;
+      }
       _rememberInPlace(result);
-      _heldReceipts.remove(result.processing!.id);
-      row.complete(result.processing!);
-      await _persist();
     });
   }
 

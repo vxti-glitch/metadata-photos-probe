@@ -70,6 +70,11 @@ class QueueItem {
   set status(String v) => stage = WorkStage.read(v);
   bool get canResume =>
       stage == WorkStage.pending || stage == WorkStage.interrupted;
+  bool get canReconnect =>
+      stage == WorkStage.missing &&
+      sourceDigest != null &&
+      reservedName != null &&
+      processingId == null;
   bool get canRetry => stage == WorkStage.failed;
   bool get finished =>
       stage == WorkStage.completed || stage == WorkStage.skipped;
@@ -116,7 +121,9 @@ class QueueItem {
     if (session == null ||
         (sourceDigest != null && sourceDigest != session.sourceDigest)) {
       stage = WorkStage.missing;
-      message = 'Choose the original file to continue.';
+      message = canReconnect
+          ? 'Choose the original file to continue.'
+          : 'This file is no longer available.';
       return;
     }
     if (stage == WorkStage.completed && !matches(session)) {
