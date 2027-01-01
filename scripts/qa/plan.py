@@ -5,6 +5,17 @@ from pathlib import Path
 
 
 def matrix(mode):
+    if mode in {"Visual", "Layout"}:
+        return {
+            "include": [
+                dict(host="macos-15", lane=role, mode="Visual", timeout=34)
+                for role in (
+                    ("small", "standard", "pro", "max")
+                    if mode == "Visual"
+                    else ("small",)
+                )
+            ]
+        }
     if mode == "Recovery":
         return {
             "include": [

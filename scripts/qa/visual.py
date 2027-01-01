@@ -18,6 +18,7 @@ def execute(*args):
 def main(lane):
     if os.environ.get("EDITOR_CI_HOST") != "github-hosted" or lane not in {
         "startup",
+        "layout",
         "admission",
         "library",
         "denied",

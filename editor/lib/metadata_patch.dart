@@ -41,6 +41,13 @@ class MetadataField {
     },
   };
   static String readable(String key, String raw) {
+    if (key == 'exposureTime') {
+      final seconds = double.tryParse(raw);
+      if (seconds != null && seconds >= 1e-9 && seconds < 1) {
+        final denominator = (1 / seconds).round();
+        if (seconds == 1 / denominator) return '1/$denominator';
+      }
+    }
     final label = options[key]?[num.tryParse(raw)];
     return label == null ? raw : '$label ($raw)';
   }

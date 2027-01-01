@@ -15,7 +15,7 @@ case "$QA_MODE" in
   Admission|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
-if [[ "$QA_MODE" == Admission ]]; then
+if [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
   phase independent-tools brew install --quiet ffmpeg
 else
@@ -32,7 +32,16 @@ if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
 if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows ]]; then entry=test/qa/drive_main.dart; fi
 phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
-destination="$(python3 "$QA_ROOT/scripts/select-simulator.py" "$runtime" 2>"$QA_PRIVATE/selection.log")"
+if [[ "$QA_MODE" == Visual ]]; then
+  case "$QA_LANE" in
+    standard) runtime=18.5 ;;
+    pro) runtime=26.1 ;;
+    max|small) runtime=26.2 ;;
+  esac
+  destination="$(python3 "$qa_path/simulator_target.py" "$runtime" "$QA_LANE" 2>"$QA_PRIVATE/selection.log")"
+else
+  destination="$(python3 "$QA_ROOT/scripts/select-simulator.py" "$runtime" 2>"$QA_PRIVATE/selection.log")"
+fi
 device="${destination##*id=}"
 app_path="$qa_derived/Build/Products/Debug-iphonesimulator/Runner.app"
 target=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug
@@ -76,6 +85,19 @@ if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows ]]; then
   if [[ "$qa_failed" == 0 ]]; then
     phase independent python3 "$qa_path/driven.py" "$device" "$qa_app" "$verify" || qa_failed=1
   fi
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
+if [[ "$QA_MODE" == Visual ]]; then
+  case "$QA_LANE" in
+    small) level=accessibility-medium; style=dark ;;
+    standard) level=large; style=light ;;
+    pro) level=extra-extra-extra-large; style=light ;;
+    max) level=accessibility-large; style=dark ;;
+  esac
+  phase appearance xcrun simctl ui "$device" appearance "$style"
+  phase text-scale xcrun simctl ui "$device" content_size "$level"
+  ui_run layout LayoutTests testRotationAndAccessibility
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

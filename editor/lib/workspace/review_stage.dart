@@ -310,6 +310,99 @@ extension _ReviewStage on _MetadataFormState {
     );
   }
 
+  Widget _reviewDelta(
+    FieldDelta field, {
+    required bool busy,
+    required MediaSession item,
+    required FileOverride? original,
+  }) {
+    final id = item.id;
+    final c = AppTheme.of(context);
+    final icon = Tooltip(
+      message: field.kind.label,
+      excludeFromSemantics: true,
+      child: Icon(
+        switch (field.kind) {
+          ChangeKind.added => CupertinoIcons.plus_circle,
+          ChangeKind.changed => CupertinoIcons.pencil,
+          ChangeKind.unavailable => CupertinoIcons.exclamationmark_circle,
+          ChangeKind.retained => CupertinoIcons.equal,
+          _ => CupertinoIcons.minus_circle,
+        },
+        semanticLabel: field.kind.label,
+        size: 19,
+        color: switch (field.kind) {
+          ChangeKind.added => c.success,
+          ChangeKind.changed => c.accent,
+          ChangeKind.retained => c.muted,
+          _ => c.warning,
+        },
+      ),
+    );
+    final restore = field.requested
+        ? IconButton(
+            key: Key('restore-$id-${field.key}'),
+            tooltip: 'Restore original ${field.label}',
+            icon: const Icon(CupertinoIcons.arrow_counterclockwise, size: 18),
+            onPressed: busy
+                ? null
+                : () => _replaceOverride(
+                    id,
+                    (original ?? FileOverride(MetadataPatch(), {})).restore(
+                      field.key,
+                      video: !item.inspection.kind.isImage,
+                    ),
+                  ),
+          )
+        : null;
+    final title = Text(
+      field.label,
+      style: const TextStyle(fontWeight: FontWeight.w600),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Reserve room for both actions and a full word at large text sizes.
+        if (box.maxWidth - 106 <
+            8.5 * MediaQuery.textScalerOf(context).scale(16)) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    ExcludeSemantics(child: icon),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        field.kind.label,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    ?restore,
+                  ],
+                ),
+                title,
+                const SizedBox(height: 4),
+                Text(
+                  field.description,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+            ),
+          );
+        }
+        return ListTile(
+          contentPadding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+          title: title,
+          subtitle: Text(field.description),
+          leading: icon,
+          trailing: restore,
+        );
+      },
+    );
+  }
+
   Widget _reviewRow(MediaSession item, MetadataPatch patch, bool busy) {
     final id = item.id;
     final original = _exceptions[id];
@@ -383,55 +476,7 @@ extension _ReviewStage on _MetadataFormState {
             ),
           for (final field in deltas) ...[
             Divider(color: c.border, height: 1, indent: 12),
-            ListTile(
-              contentPadding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
-              title: Text(
-                field.label,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(field.description),
-              leading: Tooltip(
-                message: field.kind.label,
-                child: Icon(
-                  switch (field.kind) {
-                    ChangeKind.added => CupertinoIcons.plus_circle,
-                    ChangeKind.changed => CupertinoIcons.pencil,
-                    ChangeKind.unavailable =>
-                      CupertinoIcons.exclamationmark_circle,
-                    ChangeKind.retained => CupertinoIcons.equal,
-                    _ => CupertinoIcons.minus_circle,
-                  },
-                  semanticLabel: field.kind.label,
-                  size: 19,
-                  color: switch (field.kind) {
-                    ChangeKind.added => c.success,
-                    ChangeKind.changed => c.accent,
-                    ChangeKind.retained => c.muted,
-                    _ => c.warning,
-                  },
-                ),
-              ),
-              trailing: field.requested
-                  ? IconButton(
-                      key: Key('restore-$id-${field.key}'),
-                      tooltip: 'Restore original ${field.label}',
-                      icon: const Icon(
-                        CupertinoIcons.arrow_counterclockwise,
-                        size: 18,
-                      ),
-                      onPressed: busy
-                          ? null
-                          : () => _replaceOverride(
-                              id,
-                              (original ?? FileOverride(MetadataPatch(), {}))
-                                  .restore(
-                                    field.key,
-                                    video: !item.inspection.kind.isImage,
-                                  ),
-                            ),
-                    )
-                  : null,
-            ),
+            _reviewDelta(field, busy: busy, item: item, original: original),
           ],
           if (original != null)
             TextButton(
