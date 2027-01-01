@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:metadata_editor/app_brand.dart';
 import 'package:metadata_editor/camera/library.dart';
 import 'package:metadata_editor/camera_profiles.dart';
 import 'package:metadata_editor/editor_app.dart';
@@ -263,8 +264,156 @@ class _Flow {
     }
   }
 
+  Future<void> validateWorkspaceChannels() async {
+    final api = c.bridge as NativeMediaBridge;
+    const wire = MethodChannel(AppBrand.bridgeChannel);
+    await step('workspace contract');
+    const names = [
+      'executePlan',
+      'acquire',
+      'inspectTags',
+      'inspectFiles',
+      'inspectPhotos',
+      'runDiagnostics',
+      'checkUpdates',
+      'openUpdate',
+      'storageSnapshot',
+      'deliver',
+      'deliveryHistory',
+      'resolveDelivery',
+      'clearTemporary',
+      'restoreVersion',
+      'inspectOutput',
+      'reserveFilenames',
+      'writeDocument',
+      'shareDocument',
+      'readDocument',
+      'verifyReceipt',
+      'reconnectOriginal',
+    ];
+    for (final name in names) {
+      for (final bad in [
+        {'version': 1},
+        {'version': true},
+        {'version': 2, 'unexpected': 0},
+      ]) {
+        try {
+          await wire.invokeMethod<Object?>('workspace.$name', bad);
+          throw StateError('Malformed contract accepted $name');
+        } on PlatformException catch (error) {
+          require(
+            error.code == 'invalid_argument',
+            'Wrong argument mapping $name',
+          );
+        }
+      }
+    }
+    await step('disposable diagnostics');
+    final checks = await api.runDiagnostics();
+    for (final key in [
+      'Temporary storage',
+      'Workspace database',
+      'JPEG write and readback',
+    ]) {
+      require(checks.rows[key] == 'Passed', 'Failed $key');
+    }
+    require(
+      checks.rows['Zlarp connection'] == 'NET-01 · Wait and retry',
+      'Controlled service status',
+    );
+    require(
+      checks.rows['Editable formats'] == 'JPEG, HEIC, PNG, MP4, MOV',
+      'Diagnostic capability intersection',
+    );
+    final published = await api.checkUpdates();
+    require(
+      published.status == 'published' && published.tag == '2.1.0+321',
+      'Controlled release marker',
+    );
+    final host = await api.getHostDevice();
+    require(
+      host?['brand'] == 'Apple' &&
+          (await loadCameraProfiles()).any(
+            (p) => p.id == host?['profileId'] && p.model == host?['model'],
+          ),
+      'Host to catalog',
+    );
+    require((await api.listSessions()).isEmpty, 'Diagnostics wrote a project');
+    await step('read only inspection');
+    await _control.invokeMethod<void>('observe');
+    final reports = await api.inspectFiles((_) {});
+    require(
+      reports.length == 2 &&
+          reports[0].image &&
+          !reports[1].image &&
+          reports.every(
+            (r) => r.tags.isNotEmpty && r.bytes > 0 && !r.fromPhotos,
+          ) &&
+          reports.first.preview != null,
+      'Independent observations',
+    );
+    require(
+      (await api.listSessions()).isEmpty &&
+          (await api.storageSnapshot()).count == 0,
+      'Observation persisted temporary input',
+    );
+    await _control.invokeMethod<void>('checkedChannels', names.length * 3);
+  }
+
+  Future<void> checkTemporaryAndInspect() async {
+    await step('review and cleanup');
+    final api = c.bridge as NativeMediaBridge;
+    final before = await api.storageSnapshot();
+    final ids = {for (final s in c.sessions) s.id: s.processing!.id};
+    require(
+      before.count == ids.length && before.sources > 0 && before.history > 0,
+      'Wrong disk use before cleanup',
+    );
+    for (final image in [true, false]) {
+      final item = c.sessions.firstWhere(
+        (s) => s.inspection.kind.isImage == image,
+      );
+      final tags = await api.inspectTags(item.id);
+      final reviewed = await api.inspectOutput(item.id, ids[item.id]!);
+      require(
+        tags.isNotEmpty &&
+            reviewed.tags.isNotEmpty &&
+            (!image || reviewed.preview != null),
+        'Output details',
+      );
+      try {
+        await api.inspectOutput(
+          item.id,
+          ids.entries.firstWhere((other) => other.key != item.id).value,
+        );
+        throw StateError('Incorrect output reference');
+      } on PlatformException catch (failure) {
+        require(failure.code == 'not_found', 'Unexpected missing output code');
+      }
+    }
+    final after = await api.clearTemporary();
+    require(
+      after.count == before.count &&
+          after.history == before.history &&
+          after.sources == before.sources &&
+          after.temporary == 0 &&
+          after.previews == 0,
+      'Unexpected cleanup effects',
+    );
+    final restored = await api.listSessions();
+    require(
+      restored.length == ids.length &&
+          restored.every((s) => ids[s.id] == s.processing?.id),
+      'Changed outputs after cleanup',
+    );
+    await _control.invokeMethod<void>('checkedStorage', ids.length);
+  }
+
   Future<void> run() async {
     require(await open('single') == 1, 'Missing screenshot');
+    final isolated =
+        await _control.invokeMethod<bool>('isolatedSupport') == true;
+    if (isolated) await validateWorkspaceChannels();
     await edit(1);
     await export(1, Destination.files);
     total = await open('mixed');
@@ -297,5 +446,6 @@ class _Flow {
     await export(total, Destination.archive);
     await driver.pump(const Duration(milliseconds: 350));
     require(c.unconfirmedSaves.isEmpty, 'Unconfirmed delivery');
+    if (isolated) await checkTemporaryAndInspect();
   }
 }

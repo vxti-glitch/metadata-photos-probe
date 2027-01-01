@@ -441,6 +441,7 @@ def verify(directory, job, summary):
         )
     if mode == "Simulator":
         expect(read("coverage")["ios"]["Runner"]["covered"] > 0, "app coverage")
+        expect(metrics["workspaceChecks"], "workspace channels and cleanup")
         expect(
             metrics["launchProbe"]
             and metrics["readback"] >= 7

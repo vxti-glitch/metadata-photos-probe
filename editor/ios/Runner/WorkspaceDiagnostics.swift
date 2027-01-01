@@ -14,6 +14,11 @@ enum SupportNetwork {
     private static let limit = 65_536
 
     private static func fetch(_ url: URL) async throws -> (Int, Data) {
+        #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
+        // Entire isolated scheme is offline for support requests. Exercise
+        // production parsers and the real storage/permission/engine checks.
+        return try SimulatorSupport.response(url, key: keyURL, release: releaseURL)
+        #else
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -39,6 +44,7 @@ enum SupportNetwork {
             data.append(byte)
         }
         return (response.statusCode, data)
+        #endif
     }
 
     static func connection(status: Int, bytes: Data) -> String {

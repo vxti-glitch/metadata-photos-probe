@@ -85,6 +85,30 @@ final class EditorFlowTests: XCTestCase {
                     }
                     visits += 1
                     reply(count)
+                case "isolatedSupport":
+                    #if EDITOR_REMOTE_QA
+                    reply(true)
+                    #else
+                    reply(false)
+                    #endif
+                case "observe":
+                    let a = try XCTUnwrap(inputs["jpeg-source.jpeg"])
+                    let b = try XCTUnwrap(inputs["mp4-source.mp4"])
+                    let media = try XCTUnwrap(bridge)
+                    let originalPicker = media.selectDocuments
+                    media.selectDocuments = { [weak media] in
+                        media?.selectDocuments = originalPicker
+                        return [a, b]
+                    }
+                    reply(nil)
+                case "checkedChannels":
+                    XCTAssertEqual(call.arguments as? Int, 63)
+                    print("EDITOR_CHANNELS_OK invalid=63 diagnostics=1 marker=1 observations=2")
+                    reply(nil)
+                case "checkedStorage":
+                    XCTAssertEqual(call.arguments as? Int, plans.count - 1)
+                    print("EDITOR_CLEANUP_OK inspection=2")
+                    reply(nil)
                 case "step":
                     print("EDITOR_FLOW \(call.arguments as? String ?? "")")
                     reply(nil)

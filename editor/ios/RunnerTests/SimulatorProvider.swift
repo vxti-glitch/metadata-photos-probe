@@ -5,6 +5,17 @@ import Foundation
 import Flutter
 import UIKit
 
+enum SimulatorSupport {
+    static func response(_ url: URL, key: URL, release: URL) throws -> (Int, Data) {
+        if url == key { return (429, Data()) }
+        guard url == release else { throw URLError(.unsupportedURL) }
+        let response = try JSONSerialization.data(withJSONObject: [
+            "tag_name": "metadata-editor-ios-v2.1.0+321", "draft": false, "prerelease": false
+        ])
+        return (200, response)
+    }
+}
+
 @MainActor
 enum SimulatorProvider {
     // Observe the UIKit and Flutter launch transition on the disposable device.

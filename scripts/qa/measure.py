@@ -48,6 +48,10 @@ summary = {
     "readback": len(re.findall(r"EDITOR_PHOTOS \S+ reimported", native)),
     "launchProbe": "EDITOR_LIBRARY_ACCESS_OK" in read("library"),
     "fixtures": list(map(int, re.findall(r"EDITOR_FIXTURES_OK (\d+)", native))),
+    "workspaceChecks": (
+        "EDITOR_CHANNELS_OK invalid=63 diagnostics=1 marker=1 observations=2" in native
+        and "EDITOR_CLEANUP_OK inspection=2" in native
+    ),
     "editorFlow": [
         list(map(int, r))
         for r in re.findall(
