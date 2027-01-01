@@ -46,6 +46,7 @@ class ActionRow extends StatelessWidget {
     this.onTap,
     this.trailing,
     this.accessory = true,
+    this.compact = false,
     this.accent = false,
     this.destructive = false,
     this.iconColor,
@@ -57,7 +58,7 @@ class ActionRow extends StatelessWidget {
   final String? detail, value;
   final Widget? trailing;
   final VoidCallback? onTap;
-  final bool accessory, accent, destructive;
+  final bool accessory, accent, destructive, compact;
   final Color? iconColor, detailColor, valueColor;
 
   @override
@@ -73,9 +74,11 @@ class ActionRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 54),
+          constraints: BoxConstraints(minHeight: compact ? 48 : 54),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+            padding: compact
+                ? const EdgeInsets.fromLTRB(16, 7, 14, 7)
+                : const EdgeInsets.fromLTRB(16, 12, 14, 12),
             child: LayoutBuilder(
               builder: (context, box) {
                 final stack =

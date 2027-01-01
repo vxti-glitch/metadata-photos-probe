@@ -37,6 +37,15 @@ extension _EditStage on _MetadataFormState {
 
   Widget _minimalEditContent(BuildContext context) {
     final controller = widget.controller;
+    final view = View.of(context);
+    final height =
+        (view.physicalSize.height -
+            view.viewPadding.top -
+            view.viewPadding.bottom) /
+        view.devicePixelRatio;
+    final tight =
+        height < 820 && MediaQuery.textScalerOf(context).scale(16) <= 18;
+    final gap = SizedBox(height: tight ? 10 : 14);
     final sources = _sources;
     final colors = AppTheme.of(context);
     final enabled = !controller.busy && !_preparingDraft && !_startingCopy;
@@ -65,11 +74,12 @@ extension _EditStage on _MetadataFormState {
                 ? null
                 : () => _showSelectionInfo(context, sources),
           ),
-        const SizedBox(height: 14),
+        gap,
         InsetGroup(
           children: [
             ActionRow(
               key: const Key('randomizationSummary'),
+              compact: tight,
               icon: CupertinoIcons.shuffle,
               title: _preparingDraft
                   ? 'Preparing edits'
@@ -83,11 +93,12 @@ extension _EditStage on _MetadataFormState {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        gap,
         InsetGroup(
           children: [
             ActionRow(
               key: const Key('chooseHostProfile'),
+              compact: tight,
               icon: CupertinoIcons.device_phone_portrait,
               title: 'Your phone',
               iconColor: colors.text,
@@ -116,6 +127,7 @@ extension _EditStage on _MetadataFormState {
             ),
             ActionRow(
               key: const Key('chooseMainCamera'),
+              compact: tight,
               icon: CupertinoIcons.camera,
               title: 'Camera',
               value: _preparingDraft
@@ -131,6 +143,7 @@ extension _EditStage on _MetadataFormState {
                 supported.contains('longitude'))
               ActionRow(
                 key: const Key('pickLocationMap'),
+                compact: tight,
                 icon: CupertinoIcons.location,
                 title: 'Location',
                 value: _preparingDraft ? null : location,
@@ -153,7 +166,7 @@ extension _EditStage on _MetadataFormState {
               ),
           ],
         ),
-        const SizedBox(height: 14),
+        gap,
         Card(
           margin: EdgeInsets.zero,
           clipBehavior: Clip.antiAlias,
@@ -212,7 +225,7 @@ extension _EditStage on _MetadataFormState {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 2),
         if (_preparingDraft) const LinearProgressIndicator(minHeight: 2),
         TextButton(
           key: const Key('savingGuide'),

@@ -607,7 +607,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
     Map<(String, String), List<String>> values(Inspection x) {
       final grouped = <(String, String), List<String>>{};
       for (final e in x.fields) {
-        if (e.tag.group == 'Inspection') continue;
+        if (e.tag.group == 'Inspection' || x.isPresentationDetail(e)) continue;
         (grouped[(e.tag.group, e.tag.name)] ??= []).add(e.tag.value);
       }
       for (final entries in grouped.values) {
@@ -730,6 +730,11 @@ class _InspectorScreenState extends State<InspectorScreen> {
     final fields = report.fields.where((e) => e.contains(query));
     final byGroup = <String, List<TagEvidence>>{};
     for (final e in fields) {
+      if (query.isEmpty &&
+          view == _View.summary &&
+          report.isPresentationDetail(e)) {
+        continue;
+      }
       if (query.isEmpty &&
           view == _View.summary &&
           !(current.readOnly && Inspection.fieldIndex.containsKey(e.key)) &&

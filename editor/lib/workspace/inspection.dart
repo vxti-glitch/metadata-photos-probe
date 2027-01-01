@@ -180,6 +180,27 @@ class Inspection {
     return result;
   }
 
+  // AVFoundation reports presentation size after applying the track's
+  // transform. Do not pick an arbitrary view for multi-angle movies.
+  late final InspectedTag? presentation = _movieSize();
+  InspectedTag? _movieSize() {
+    if (source.image) return null;
+    final group = RegExp(r'^Track [1-9][0-9]* · vide$');
+    final video = extra.where((e) => group.hasMatch(e.group));
+    if (video.map((e) => e.group).toSet().length != 1) return null;
+    final dimensions = video.where((e) => e.name == 'Dimensions');
+    if (dimensions.length != 1) return null;
+    final size = dimensions.single;
+    return RegExp(r'^[1-9][0-9]{0,8} × [1-9][0-9]{0,8}$').hasMatch(size.value)
+        ? size
+        : null;
+  }
+
+  bool isPresentationDetail(TagEvidence e) =>
+      presentation != null &&
+      e.tag.group == presentation!.group &&
+      e.tag.name == presentation!.name;
+
   late final List<TagEvidence> fields = _fields();
   List<TagEvidence> _fields() {
     final i = source;
@@ -213,7 +234,9 @@ class Inspection {
     append('File', 'Size', '${i.sizeLabel} · ${i.byteCount} bytes');
     final w = int.tryParse(i.structure['width'] ?? '');
     final h = int.tryParse(i.structure['height'] ?? '');
-    if (w != null && h != null && w > 0 && h > 0) {
+    if (presentation case final InspectedTag video) {
+      append('File', 'Dimensions', video.value);
+    } else if (w != null && h != null && w > 0 && h > 0) {
       append('File', 'Dimensions', '$w × $h');
       if (i.image) {
         append(

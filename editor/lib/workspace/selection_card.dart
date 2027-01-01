@@ -29,6 +29,7 @@ class SelectionCard extends StatelessWidget {
             view.viewPadding.top -
             view.viewPadding.bottom) /
         view.devicePixelRatio;
+    final shortBatch = multiple && usableHeight < 760;
     final compact =
         MediaQuery.textScalerOf(context).scale(15) > 19 ||
         MediaQuery.sizeOf(context).width < 350;
@@ -62,7 +63,11 @@ class SelectionCard extends StatelessWidget {
                           session: source,
                           height: double.infinity,
                           fallbackTop: multiple ? 64 : 12,
-                          fallbackSize: multiple ? 34 : null,
+                          fallbackSize: shortBatch
+                              ? 26
+                              : multiple
+                              ? 34
+                              : null,
                           fit: BoxFit.cover,
                           borderRadius: BorderRadius.zero,
                         ),
@@ -76,8 +81,8 @@ class SelectionCard extends StatelessWidget {
               // Let the preview grow naturally for larger text and long names.
               constraints: BoxConstraints(
                 minHeight: multiple
-                    ? 156
-                    : (usableHeight - 602).clamp(128.0, 200.0),
+                    ? (shortBatch ? 144 : 156)
+                    : (usableHeight - 618).clamp(128.0, 200.0),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -141,7 +146,7 @@ class SelectionCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (multiple) const SizedBox(height: 42),
+                  if (multiple) SizedBox(height: shortBatch ? 33 : 42),
                   // Anchor the scrim to the actual caption, including wrapped
                   // filenames. A fixed percentage of the image can leave the
                   // first line white on white at larger accessibility sizes.
