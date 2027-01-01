@@ -1567,6 +1567,22 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse((mapped.message ?? "").contains("Private Photos resource name"))
   }
 
+  func testHostDeviceRecognizesTheFiveNewerCatalogPhones() {
+    // Cross-check against DeviceKit's model identifiers. Real hardware remains a separate test.
+    for (hardware, id, name) in [
+      ("iPhone18,1", "17-pro", "17 Pro"),
+      ("iPhone18,2", "17-pro-max", "17 Pro Max"),
+      ("iPhone18,3", "17", "17"),
+      ("iPhone18,4", "air", "Air"),
+      ("iPhone18,5", "17e", "17e")
+    ] {
+      let result = NativeMediaBridge.hostDevice(identifier: hardware)
+      XCTAssertEqual(result["brand"], "Apple")
+      XCTAssertEqual(result["model"], "iPhone " + name)
+      XCTAssertEqual(result["profileId"], "apple-iphone-" + id)
+    }
+  }
+
   func testUnknownHostDeviceDoesNotInventCameraProfile() {
     let unknown = NativeMediaBridge.hostDevice(identifier: "iPhone99,99")
     XCTAssertNil(unknown["profileId"])

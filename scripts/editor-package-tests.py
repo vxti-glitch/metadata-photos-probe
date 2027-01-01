@@ -21,6 +21,16 @@ X64 = 0x01000007
 
 
 class CatalogSourceTests(unittest.TestCase):
+    def test_host_phone_lookup_and_catalog_agree(self):
+        root = package.ROOT / "editor"
+        source = (root / "ios/Runner/NativeMediaBridge.swift").read_text(encoding="utf-8")
+        rows = re.findall(r'"(iPhone\d+,\d+)": \("([^"]+)", "([^"]+)"\)', source)
+        keys = [identifier for identifier, _, _ in rows]
+        self.assertEqual(len(set(keys)), len(keys))
+        catalog = json.loads((root / "assets/camera_profiles.json").read_bytes())
+        expected = {(p["id"], p["model"]) for p in catalog["profiles"] if p["brand"] == "Apple"}
+        self.assertEqual({(slug, model) for _, slug, model in rows}, expected)
+
     def test_generator_matches_shipping_catalog(self):
         generator = Path(__file__).with_name("editor-camera-profiles.py")
         generated = subprocess.check_output([sys.executable, "-I", str(generator)])

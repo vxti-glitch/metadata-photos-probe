@@ -934,6 +934,11 @@ final class NativeMediaBridge: NSObject {
             "iPhone17,3": ("apple-iphone-16", "iPhone 16"),
             "iPhone17,4": ("apple-iphone-16-plus", "iPhone 16 Plus"),
             "iPhone17,5": ("apple-iphone-16e", "iPhone 16e"),
+            "iPhone18,1": ("apple-iphone-17-pro", "iPhone 17 Pro"),
+            "iPhone18,2": ("apple-iphone-17-pro-max", "iPhone 17 Pro Max"),
+            "iPhone18,3": ("apple-iphone-17", "iPhone 17"),
+            "iPhone18,4": ("apple-iphone-air", "iPhone Air"),
+            "iPhone18,5": ("apple-iphone-17e", "iPhone 17e"),
         ]
         var result = ["brand": "Apple", "model": "iPhone", "hardware": identifier]
         if let matched = mapping[identifier] { result["profileId"] = matched.profileId; result["model"] = matched.model }

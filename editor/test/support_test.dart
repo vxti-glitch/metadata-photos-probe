@@ -96,6 +96,18 @@ Future<void> tap(WidgetTester tester, String key) async {
 
 void main() {
   test(
+    'The Air model label is supported without admitting custom device names',
+    () {
+      String device(String name) =>
+          DiagnosticChecks.read({...sample, 'model': name}).rows['Device']!;
+      expect(device('iPhone Air'), 'iPhone Air');
+      expect(device('iPhone 17e'), 'iPhone 17e');
+      expect(device('iPhone Air private'), 'Unknown');
+      expect(device('iPhone Air\n'), 'Unknown');
+      expect(device('iPhone My Name'), 'Unknown');
+    },
+  );
+  test(
     'report rejects injected paths, unknown details and disk statistics',
     () {
       final checks = DiagnosticChecks.read({

@@ -92,7 +92,7 @@ class DiagnosticChecks {
 
     final ios = RegExp(r'^[0-9]{1,3}(?:\.[0-9]{1,4}){1,2}$');
     final knownModel = RegExp(
-      r'^iPhone(?: (?:[1-9][0-9]?(?:e| Pro(?: Max)?| Plus| mini)?|SE(?: \([23](?:nd|rd) generation\))?))?$',
+      r'^iPhone(?: (?:[1-9][0-9]?(?:e| Pro(?: Max)?| Plus| mini)?|Air|SE(?: \([23](?:nd|rd) generation\))?))?$',
     );
     final available = native['available'];
     final formats = native['formats'];
