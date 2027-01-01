@@ -69,6 +69,80 @@ final class HostedCorpusTests: XCTestCase {
         guard CGImageDestinationFinalize(destination) else { throw ProbeError.writeFailed("HEIC encoder") }
     }
 
+    private func pngDiagnostics(_ source: URL, _ output: URL, key: String) throws {
+        // ImageIO synthesizes fields in more than one namespace. Print only
+        // schema tokens and equality flags, never metadata or source keys.
+        func properties(_ url: URL) throws -> [String: Any] {
+            let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            return try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any])
+        }
+        let old = try properties(source)
+        let new = try properties(output)
+        for (label, id) in [
+            ("png", kCGImagePropertyPNGDictionary), ("iptc", kCGImagePropertyIPTCDictionary),
+            ("tiff", kCGImagePropertyTIFFDictionary), ("exif", kCGImagePropertyExifDictionary),
+        ] {
+            let left = (old[id as String] as? [String: Any]) ?? [String: Any]()
+            let right = (new[id as String] as? [String: Any]) ?? [String: Any]()
+            let fields = ["Author", "Copyright", "Description", "Title", "CreationTime",
+                          "ModificationTime", "Software", "Comment", "Keywords", "DateTime",
+                          "Artist", "ImageDescription", "Byline", "Caption/Abstract", "CopyrightNotice",
+                          "Rating", "HostComputer", "Time", "DateCreated", "Source", "Disclaimer"]
+            var others = 0
+            for name in Set(left.keys).union(right.keys).sorted() {
+                let a = left[name] as? NSObject, b = right[name] as? NSObject
+                if a == b { continue }
+                if fields.contains(name) {
+                    let code = name.replacingOccurrences(of: "/", with: "")
+                    print("QA_STATE delta-\(key)-\(label)-\(code)")
+                } else { others += 1 }
+            }
+            if others > 0 { print("QA_STATE delta-\(key)-\(label)-other-\(others)") }
+        }
+    }
+
+    func testIndividualScreenshotFields() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EDITOR_CI_HOST"] == "github-hosted")
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("build/qa-private")
+        let folder = root.appendingPathComponent("fixtures")
+        let files = root.appendingPathComponent("field-only")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: false)
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
+        let table = try JSONDecoder().decode([FieldCase].self, from: Data(contentsOf: root.appendingPathComponent("requests.json")))
+        let plan = try XCTUnwrap(table.first { $0.kind == "png" })
+        let item = try XCTUnwrap(manifest.cases.first { $0.id == plan.original })
+        let input = folder.appendingPathComponent(item.file)
+        XCTAssertEqual(try WholeFileDigest.sha256(input), item.sha256)
+        let first = try XCTUnwrap(plan.edits.first)
+        let fields = Set(MetadataPatch.supportedKeys(for: .png))
+        XCTAssertEqual(Set(first.values.keys), fields)
+        for key in fields.sorted() {
+            let patch = MetadataPatch(values: [key: try XCTUnwrap(first.values[key])])
+            let copy = files.appendingPathComponent(key + ".png")
+            try StillContainerMetadata.write(source: input, output: copy, kind: .png, patch: patch)
+            let r = try await MediaIntegrity.compareMetadata(source: input, output: copy,
+                                                            patch: patch, integrityPolicy: .allowAdditionalMetadataChanges)
+            for issue in r.checks where issue.status == .failed {
+                let code: String
+                switch issue.name {
+                case "ImageIO non-target properties": code = "properties"
+                case "new EXIF bytes": code = "new-exif"
+                case "image presentation": code = "presentation"
+                case "requested metadata": code = "requested"
+                case "exposed embedded location": code = "location"
+                default: code = issue.name.hasPrefix("ImageIO target") ? "image-target" : "other"
+                }
+                print("QA_FAIL single-\(key)-\(code)")
+            }
+            if r.status == .mismatch { try pngDiagnostics(input, copy, key: key) }
+            XCTAssertNotEqual(r.status, .mismatch, key)
+            try patch.validateReadback(try await MetadataEngine.inspect(copy))
+        }
+        XCTAssertEqual(try WholeFileDigest.sha256(input), item.sha256)
+        print("QA_CHECK PNG-isolated-\(fields.count)")
+    }
+
     func testEveryDeclaredFieldThroughRepeatedFileTransactions() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EDITOR_CI_HOST"] == "github-hosted")
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
