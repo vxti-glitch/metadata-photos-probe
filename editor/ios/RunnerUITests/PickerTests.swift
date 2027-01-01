@@ -198,8 +198,8 @@ final class PickerTests: JourneyBase {
         print("QA_JOURNEY permission-denial")
     }
 
-    private func chooseSample(_ alias: String, compare: Bool = false) {
-        let goal = compare ? "File information" : "Review changes"
+    private func chooseSample(_ alias: String, compare: Bool = false, expected: String? = nil) {
+        let goal = expected ?? (compare ? "File information" : "Review changes")
         let entry = item(alias)
         // Wait for the remote document browser to replace the Flutter tree.
         // The input lives in another app's visible Documents folder. This
@@ -360,6 +360,75 @@ final class PickerTests: JourneyBase {
     func testOpenCopy() { compareProvider(["--copy"]) }
     func testOpenSingle() { compareProvider(["--single"]) }
     func testOpenExternal() { compareProvider(["--external"]) }
+
+    private func dismissSave() {
+        if !native(["Cancel", "Close"], "cancel-save", wait: 3, strict: false) {
+            // In a child folder Files replaces Cancel with Back. Exercise
+            // interactive dismissal from the system navigation bar.
+            let save = see("Save", "export-bar", exact: true)
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: app.frame.width * 0.48, dy: save.frame.midY))
+            start.press(forDuration: 0.12, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.90)))
+            print("QA_ACT dismiss-export")
+        }
+    }
+
+    func testPresetFileRoundTrip() {
+        activate()
+        defer { app.terminate() }
+        func library(_ stage: String) {
+            tap("Settings", stage + "-settings")
+            untilHittable("Saved presets", stage + "-menu").tap()
+            see("Import preset", stage + "-open")
+            moment(stage)
+        }
+        func load(_ stage: String) {
+            tap("Import preset", stage)
+            chooseSample("RecipeKit", expected: "Existing presets stay intact")
+            see("Quiet Morning", stage + "-names")
+            see("Evening", stage + "-pair")
+            moment(stage + "-review")
+        }
+        func exportPair(_ stage: String) {
+            tap("Export all presets", stage)
+            see("The preset file contains", stage + "-preview")
+            moment(stage + "-review")
+            tap("Export", stage + "-approve", exact: true)
+            see("Save", stage + "-destination", exact: true, timeout: 30)
+            moment(stage + "-destination")
+        }
+
+        library("before-import")
+        see("No saved presets", "clean-library")
+        load("decline")
+        tap("Cancel", "decline-import", exact: true)
+        see("No saved presets", "still-empty")
+        XCTAssertFalse(item("Export all presets").exists)
+        moment("unchanged")
+        load("import")
+        tap("Import", "accept-import", exact: true)
+        see("2 presets saved.", "two-presets")
+        moment("imported")
+        exportPair("first")
+        dismissSave()
+        see("Export canceled.", "export-interrupted", timeout: 30)
+        moment("declined")
+        exportPair("second")
+        _ = native(["Save"], "commit-pair", wait: 20)
+        see("Preset file exported.", "pair-saved", timeout: 35)
+        moment("exported")
+        load("again")
+        tap("Import", "accept-duplicate", exact: true)
+        _ = untilHittable("Quiet Morning (2)", "renamed")
+        moment("duplicates")
+        app.terminate()
+        launch("--qa-offline")
+        see(home, "offline-reopen", timeout: 30)
+        library("restored")
+        _ = untilHittable("Evening (2)", "fourth")
+        moment("restored-names")
+        print("QA_JOURNEY preset-file-delivery")
+    }
 
     func testDocumentEditHandoffs() {
         activate()
@@ -632,15 +701,7 @@ final class PickerTests: JourneyBase {
         tap("Export to Files", "first-export")
         see("Save", "choose-destination", exact: true, timeout: 30)
         moment("first-save")
-        if !native(["Cancel", "Close"], "cancel-save", wait: 3, strict: false) {
-            // In a child folder Files replaces Cancel with Back. Exercise
-            // interactive dismissal from the system navigation bar.
-            let save = see("Save", "export-bar", exact: true)
-            let origin = app.coordinate(withNormalizedOffset: .zero)
-            let start = origin.withOffset(CGVector(dx: app.frame.width * 0.48, dy: save.frame.midY))
-            start.press(forDuration: 0.12, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.90)))
-            print("QA_ACT dismiss-export")
-        }
+        dismissSave()
         see("Export canceled.", "still-available", timeout: 35)
         moment("cancelled-export")
         tap("Export to Files", "retry-export")

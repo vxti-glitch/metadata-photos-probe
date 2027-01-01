@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
@@ -70,6 +71,73 @@ def version_rows(sessions, phase):
     return rows
 
 
+def recipe_fixture():
+    return {
+        "document": "presets",
+        "version": 1,
+        "items": [
+            dict(
+                schemaVersion=1,
+                id="C3A56679-03A0-489F-99DA-2AD64C64CC91",
+                name="Quiet Morning",
+                folder="Studio",
+                favorite=True,
+                patch=dict(values={"iso": 400, "artist": "Café"}, removals=[]),
+            ),
+            dict(
+                schemaVersion=1,
+                id="532BA5BB-FD09-405D-9019-20F82E22B3DF",
+                name="Evening",
+                patch=dict(values={"iso": 800}, removals=["artist"]),
+            ),
+        ],
+    }
+
+
+def recipe_bytes():
+    return json.dumps(recipe_fixture(), ensure_ascii=False).encode("utf8")
+
+
+def inspect_recipes(data, external):
+    planted = m.local(external, "RecipeKit.json")
+    require(planted.read_bytes() == recipe_bytes(), "modified preset source")
+    exports = [
+        file
+        for d in [data / "Documents", external]
+        for file in d.rglob("Metadata-Presets*.json")
+    ]
+    require(
+        len(exports) == 1 and exports[0].name == "Metadata-Presets.json",
+        "expected one preset export",
+    )
+    result = json.loads(m.local(exports[0].parent, exports[0].name).read_bytes())
+    expected = recipe_fixture()
+
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, allow_nan=False)
+
+    require(canonical(result) == canonical(expected), "unreviewed preset file contents")
+    store = data / "Library/Application Support/MediaWorkspace2"
+    database = m.local(store, "workspace-v2.sqlite")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        require(
+            db.execute("PRAGMA integrity_check").fetchone() == ("ok",), "preset store"
+        )
+        rows = [
+            (k, json.loads(value))
+            for k, value in db.execute("SELECT id,body FROM presets ORDER BY id")
+        ]
+    require([str(k) for k, _ in rows] == ["0", "1", "2", "3"], "lost or extra preset")
+    require(len({UUID(item["id"]) for _, item in rows}) == 4, "duplicate preset id")
+    for n, (_, item) in enumerate(rows):
+        wanted = expected["items"][n % 2].copy()
+        if n >= 2:
+            wanted.update(name=wanted["name"] + " (2)", id=item["id"])
+        require(canonical(item) == canonical(wanted), "changed persisted recipe")
+    require(not list((data / "tmp").rglob("Metadata-Presets.json")), "stale export")
+    return dict(unchanged=True, exports=1, items=2, stored=4, renamed=2, clean=True)
+
+
 def inspect(data, lab, phase, external):
     # The last-used folder selected by the public Save sheet can be either
     # container. The source must survive and exactly one delivery must exist.
@@ -80,7 +148,7 @@ def inspect(data, lab, phase, external):
 
     store = data / "Library/Application Support/MediaWorkspace2"
     database = m.local(store, "workspace-v2.sqlite")
-    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         require(
             db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
             "journal failure",
@@ -303,7 +371,7 @@ if __name__ == "__main__":
     require(
         os.environ["EDITOR_CI_HOST"] == "github-hosted"
         and os.environ["EDITOR_REMOTE_QA"] == "1"
-        and phase in ("documents", "photos", "pins", "inspector", "movie"),
+        and phase in ("documents", "photos", "pins", "inspector", "movie", "recipes"),
         "disposable only",
     )
     root = Path(
@@ -341,7 +409,10 @@ if __name__ == "__main__":
         in str(other),
         "separate fixture container required",
     )
-    info[phase] = inspect(root, private, phase, other / "Documents")
+    if phase == "recipes":
+        info[phase] = inspect_recipes(root, other / "Documents")
+    else:
+        info[phase] = inspect(root, private, phase, other / "Documents")
     if phase in ("inspector", "movie"):
         info[phase]["previewChecks"] = require_movie_preview(
             private.parent / "qa-public" / "screens", phase

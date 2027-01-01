@@ -15,7 +15,7 @@ UI = {
     "Simulator": "documents denied limited library startup admission photos renewal",
     "Keychain": "startup admission renewal",
     "Visual": "layout",
-    "Documents": "documents",
+    "Documents": "documents recipes",
     "Presentation": "library gallery",
     "Places": "library maps inspector movie",
     "PickerControl": "inplace duplicate direct external",
@@ -327,7 +327,9 @@ def required(job):
         if mode == "PickerControl":
             stages.update(["seed", "comparator", "providers"])
         if mode == "Documents":
-            stages.update("seed comparator providers verify-documents".split())
+            stages.update(
+                "seed comparator providers verify-documents verify-recipes".split()
+            )
         if mode == "Simulator":
             stages.update(
                 "code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
@@ -609,6 +611,15 @@ def verify(directory, job, summary):
         expect(
             ["JOURNEY", "explicit-restore"] in tests["renewal"]["markers"],
             "missing explicit restore",
+        )
+    if mode == "Documents":
+        expect(
+            ["JOURNEY", "preset-file-delivery"] in tests["recipes"]["markers"]
+            and read("checks")["recipes"]
+            == dict(
+                unchanged=True, exports=1, items=2, stored=4, renamed=2, clean=True
+            ),
+            "preset roundtrip proof",
         )
     if mode in ("Documents", "Simulator"):
         expect(

@@ -33,6 +33,13 @@ data="$(xcrun simctl get_app_container "$1" io.local.fixture.PickerControl data)
 [[ -d "$data" && "$data" == */CoreSimulator/Devices/"$1"/data/Containers/Data/Application/* ]]
 mkdir -p "$data/Documents"
 cp -n "$QA_PRIVATE/picker/Canvas.png" "$data/Documents/TestCard.png"
+if [[ "$QA_MODE" == Documents ]]; then
+  PYTHONPATH="$QA_ROOT/scripts/qa" python3 - "$data/Documents/RecipeKit.json" <<'PY'
+import picker_outputs, sys
+with open(sys.argv[1], "xb") as handle:
+    handle.write(picker_outputs.recipe_bytes())
+PY
+fi
 if [[ "$QA_MODE" == Places ]]; then
   cp -n "$QA_PRIVATE/picker/Motion.mp4" "$data/Documents/TestFilm.mp4"
 fi

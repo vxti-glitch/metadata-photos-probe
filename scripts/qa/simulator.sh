@@ -207,6 +207,8 @@ if [[ "$QA_MODE" != Admission ]]; then
   phase providers python3 "$qa_path/provider_log.py" "$device" || qa_failed=1
   phase verify-documents python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" documents || qa_failed=1
   if [[ "$QA_MODE" == Documents ]]; then
+    ui_run recipes PickerTests testPresetFileRoundTrip
+    phase verify-recipes python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" recipes || qa_failed=1
     phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
     exit "$qa_failed"
   fi

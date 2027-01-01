@@ -31,6 +31,7 @@ def main(lane):
         "movie",
         "gallery",
         "documents",
+        "recipes",
         "inplace",
         "duplicate",
         "direct",

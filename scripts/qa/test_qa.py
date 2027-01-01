@@ -5,7 +5,9 @@ import json
 import math
 import re
 import shutil
+import sqlite3
 import unittest
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -345,6 +347,53 @@ class CheckedVersions(unittest.TestCase):
                 [("one", dict(doc, **bad))],
                 "pins",
             )
+
+
+class PresetExchange(unittest.TestCase):
+    def test_export_is_exact_and_names_are_distinct_after_restart(self):
+        with TemporaryDirectory() as name:
+            root = Path(name)
+            external = root / "provider"
+            data = root / "app"
+            docs = data / "Documents"
+            store = data / "Library/Application Support/MediaWorkspace2"
+            for folder in (external, docs, store):
+                folder.mkdir(parents=True)
+            (external / "RecipeKit.json").write_bytes(picker_outputs.recipe_bytes())
+            target = docs / "Metadata-Presets.json"
+            target.write_bytes(picker_outputs.recipe_bytes())
+            pair = picker_outputs.recipe_fixture()["items"]
+            with closing(sqlite3.connect(store / "workspace-v2.sqlite")) as db:
+                db.execute("CREATE TABLE presets (id TEXT PRIMARY KEY, body BLOB)")
+                for i, item in enumerate(pair * 2):
+                    row = dict(item)
+                    if i >= 2:
+                        row.update(
+                            name=item["name"] + " (2)",
+                            id="132BA5BB-FD09-405D-9019-20F82E22B3D" + str(i),
+                        )
+                    db.execute(
+                        "INSERT INTO presets VALUES(?,?)", (str(i), json.dumps(row))
+                    )
+                db.commit()
+                check = picker_outputs.inspect_recipes
+                self.assertEqual(check(data, external)["stored"], 4)
+                extra = docs / "Metadata-Presets 2.json"
+                extra.write_bytes(picker_outputs.recipe_bytes())
+                self.assertRaisesRegex(
+                    ValueError, "one preset export", check, data, external
+                )
+                extra.unlink()
+                target.write_bytes(target.read_bytes().replace(b"400", b"401"))
+                self.assertRaisesRegex(ValueError, "unreviewed", check, data, external)
+                target.write_bytes(picker_outputs.recipe_bytes())
+                db.execute(
+                    "UPDATE presets SET body=? WHERE id='3'", (json.dumps(pair[1]),)
+                )
+                db.commit()
+                self.assertRaisesRegex(
+                    ValueError, "duplicate preset id", check, data, external
+                )
 
 
 class JournalReadback(unittest.TestCase):
