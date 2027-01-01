@@ -109,7 +109,11 @@ enum LicenseNetwork {
 @MainActor
 final class ZlarpLicenseService {
     typealias Transport = (URLRequest) async throws -> (Data, HTTPURLResponse)
+    #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
+    static let shared = SimulatorProvider.service()
+    #else
     static let shared = ZlarpLicenseService()
+    #endif
     private struct Record: Codable {
         var device: String
         var key: String?

@@ -1,0 +1,79 @@
+"""Python 3.12 · measure.py · Narrow summaries, no dump of identifiers or signing contents."""
+
+import json
+import os
+import re
+from pathlib import Path
+
+private = Path(os.environ["QA_PRIVATE"])
+source = Path(os.environ["QA_LAB"])
+
+
+def txt(path):
+    return path.read_text(errors="replace") if path.exists() else ""
+
+
+def read(name):
+    return txt(private / (name + ".log"))
+
+
+match = re.search(
+    r"Simulator only: (iPhone [a-zA-Z0-9 ()]+), com.apple.CoreSimulator.SimRuntime.iOS-([\d-]+)",
+    read("selection"),
+)
+if not match:
+    raise ValueError("Unknown selection")
+info = json.loads(read("flutter-info"))
+signature = read("signature")
+native = txt(source / "native-tests.log")
+summary = {
+    "model": match[1],
+    "runtime": match[2].replace("-", "."),
+    "flutter": {
+        k: info.get(k)
+        for k in (
+            "frameworkVersion",
+            "frameworkRevision",
+            "dartSdkVersion",
+            "engineRevision",
+        )
+    },
+    "codeSign": {
+        "adhoc": "Signature=adhoc" in signature,
+        "identity": "Identifier=com.vxtiglitch.metadataeditor" in signature,
+        "hasApplicationIdentifier": "application-identifier" in signature,
+        "hasKeychainGroup": "keychain-access-groups" in signature,
+    },
+    "readback": len(re.findall(r"EDITOR_PHOTOS \S+ reimported", native)),
+    "launchProbe": "EDITOR_LIBRARY_ACCESS_OK" in read("library"),
+    "fixtures": list(map(int, re.findall(r"EDITOR_FIXTURES_OK (\d+)", native))),
+    "editorFlow": [
+        list(map(int, r))
+        for r in re.findall(
+            r"EDITOR_FLOW_OK single=(\d+) mixed=(\d+) recovery=(\d+) files=(\d+) zip=(\d+)",
+            native,
+        )
+    ],
+}
+(private / "metrics.json").write_text(json.dumps(summary))
+if read("code-coverage"):
+    files = {}
+    for target in json.loads(read("code-coverage"))["targets"]:
+        for f in target["files"]:
+            if (
+                "/editor/ios/Runner/" in f["path"] or "/Sources/ProbeCore/" in f["path"]
+            ) and f["path"].endswith(".swift"):
+                files[f["path"]] = (int(f["coveredLines"]), int(f["executableLines"]))
+    ios = {}
+    for module in ("Runner", "ProbeCore"):
+        subset = [v for k, v in files.items() if "/" + module + "/" in k]
+        ios[module] = dict(
+            covered=sum(v[0] for v in subset),
+            lines=sum(v[1] for v in subset),
+            files=len(subset),
+        )
+    (private / "ios-coverage.json").write_text(json.dumps(ios))
+    if not ios["Runner"]["covered"]:
+        raise ValueError("Missing app Swift coverage")
+if not summary["launchProbe"] or not summary["codeSign"]["identity"]:
+    raise ValueError("Missing simulator proof")

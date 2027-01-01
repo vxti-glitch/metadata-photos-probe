@@ -1,0 +1,138 @@
+"""Python 3.12 · visual.py · Public interface only, fresh GitHub simulator, no private inputs."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PRIVATE = Path(os.environ["QA_PRIVATE"])
+PUBLIC = PRIVATE.parent / "qa-public"
+
+
+def execute(*args):
+    return subprocess.check_output(args, timeout=160)
+
+
+def main(lane):
+    if os.environ.get("EDITOR_CI_HOST") != "github-hosted" or lane not in {
+        "startup",
+        "admission",
+        "library",
+    }:
+        raise ValueError("Only reviewed UI capture scenarios are allowed")
+    incoming = PRIVATE / (lane + ".mov")
+    pictures = PRIVATE / ("shots-" + lane)
+    clips = PUBLIC / "clips"
+    shots = PUBLIC / "screens"
+    for folder in clips, shots:
+        folder.mkdir(parents=True, exist_ok=True)
+    # Enrollment uses only masked dummy input and a local ephemeral test service.
+    # These scenarios end before any media picker, file, location or personal data.
+    video = clips / (lane + ".mp4")
+    execute(
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-xerror",
+        "-i",
+        incoming,
+        "-map",
+        "0:v:0",
+        "-map_metadata",
+        "-1",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        "scale=540:-2:flags=lanczos",
+        "-fps_mode",
+        "vfr",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        "18",
+        "-preset",
+        "fast",
+        "-movflags",
+        "+faststart",
+        "-n",
+        video,
+    )
+    streams = json.loads(
+        execute(
+            "ffprobe",
+            "-v",
+            "error",
+            "-count_frames",
+            "-show_entries",
+            "stream=codec_name,codec_type,nb_read_frames,width,height,duration",
+            "-of",
+            "json",
+            video,
+        )
+    )["streams"]
+    if (
+        len(streams) != 1
+        or streams[0]["codec_name"] != "h264"
+        or int(streams[0]["nb_read_frames"]) < 5
+    ):
+        raise ValueError("Capture incomplete")
+    item = dict(streams[0], screens=[])
+    execute(
+        "xcrun",
+        "xcresulttool",
+        "export",
+        "attachments",
+        "--path",
+        PRIVATE / (lane + ".xcresult"),
+        "--output-path",
+        pictures,
+    )
+    manifest = json.loads((pictures / "manifest.json").read_bytes())
+    for case in manifest:
+        for row in case["attachments"]:
+            tag = row.get("suggestedHumanReadableName", "")
+            found = re.match(r"qa-([a-z-]+?)(?:_\d+.*|\.\w+|$)", tag)
+            if tag.startswith("Fresh activation after relaunch"):
+                label = "fresh"
+            elif found:
+                label = found[1]
+            else:
+                continue
+            source = pictures / row["exportedFileName"]
+            if source.parent != pictures or not source.is_file():
+                raise ValueError("Invalid attachment")
+            name = lane + "-" + label
+            if name in item["screens"]:
+                continue
+            execute(
+                "ffmpeg",
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-xerror",
+                "-i",
+                source,
+                "-map_metadata",
+                "-1",
+                "-frames:v",
+                "1",
+                "-n",
+                shots / (name + ".png"),
+            )
+            item["screens"].append(name)
+    result = PRIVATE / "visual.json"
+    summary = json.loads(result.read_bytes()) if result.is_file() else {}
+    summary[lane] = item
+    result.write_text(json.dumps(summary))
+    if lane != "library" and not item["screens"]:
+        raise ValueError("No named UI evidence")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

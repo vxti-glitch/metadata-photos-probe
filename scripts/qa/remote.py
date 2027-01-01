@@ -70,7 +70,7 @@ def allowed(name):
     return bool(
         re.fullmatch(
             r"(inventory|summary|tests|coverage|checks|visual|metrics|release|media)\.json"
-            r"|screens/[a-z0-9-]{2,96}\.png",
+            r"|screens/[a-z0-9-]{2,96}\.png|clips/[a-z0-9-]{2,96}\.mp4",
             name,
         )
     )

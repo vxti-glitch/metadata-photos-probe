@@ -25,10 +25,15 @@ end
 
 disposable_photos = ENV['EDITOR_DISPOSABLE_PHOTOS'] == '1' && ENV['GITHUB_ACTIONS'] == 'true' &&
                     ENV['EDITOR_CI_HOST'] == 'github-hosted'
+remote_qa = disposable_photos && ENV['EDITOR_REMOTE_QA'] == '1' &&
+            ENV['GITHUB_REF'] == 'refs/heads/codex/metadata-editor-v2-remote-qa'
+conditions = '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
+conditions += ' EDITOR_REMOTE_QA' if remote_qa
 [[runner, 'Runner'], [tests, 'RunnerTests']].each do |target, directory|
   group = project.main_group.groups.find { |entry| entry.path == directory }
   abort "Missing #{directory} source group." unless group
   Dir.glob(ios.join(directory, '**/*.swift').to_s).sort.each do |path|
+    next if File.basename(path) == 'SimulatorProvider.swift'
     relative = Pathname.new(path).relative_path_from(ios.join(directory)).to_s
     reference = group.files.find { |entry| entry.path == relative } || group.new_file(relative)
     unless target.source_build_phase.files_references.include?(reference)
@@ -88,7 +93,7 @@ disposable_photos = ENV['EDITOR_DISPOSABLE_PHOTOS'] == '1' && ENV['GITHUB_ACTION
     configuration.build_settings['SWIFT_VERSION'] = '5.0'
     if disposable_photos && configuration.name == 'Debug'
       configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]'] =
-        '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
+        conditions
     end
     configuration.build_settings['ENABLE_USER_SCRIPT_SANDBOXING'] = 'NO'
     configuration.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = directory == 'Runner' ?
@@ -107,9 +112,22 @@ unless ui
   group = project.main_group.new_group('RunnerUITests', 'RunnerUITests')
   ui.source_build_phase.add_file_reference(group.new_file('LaunchTests.swift'))
 end
+if remote_qa
+  group = project.main_group.groups.find { |entry| entry.path == 'RunnerUITests' }
+  abort 'Missing UI group.' unless group
+  Dir.glob(ios.join('RunnerUITests', '*.swift').to_s).sort.each do |path|
+    name = File.basename(path)
+    reference = group.files.find { |entry| entry.path == name } || group.new_file(name)
+    ui.source_build_phase.add_file_reference(reference) unless ui.source_build_phase.files_references.include?(reference)
+  end
+  holder = project.main_group.groups.find { |entry| entry.path == 'Runner' }
+  name = '../RunnerTests/SimulatorProvider.swift'
+  provider = holder.files.find { |entry| entry.path == name } || holder.new_file(name)
+  runner.source_build_phase.add_file_reference(provider) unless runner.source_build_phase.files_references.include?(provider)
+end
 ui.build_configurations.each do |configuration|
   if disposable_photos && configuration.name == 'Debug'
-    configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
+    configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = conditions
   end
   configuration.build_settings.merge!(
     'IPHONEOS_DEPLOYMENT_TARGET' => '17.0',

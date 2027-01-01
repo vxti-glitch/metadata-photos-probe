@@ -17,6 +17,8 @@ def matrix(mode):
         "Native": ["native"],
         "Controls": ["native", "sanitizers"],
         "Diagnostics": ["sanitizers"],
+        "Simulator": ["simulator"],
+        "Admission": ["simulator"],
     }
     if mode not in lanes:
         raise ValueError("Unknown QA mode")
@@ -26,7 +28,7 @@ def matrix(mode):
                 host="macos-26" if lane == "sanitizers" else "macos-15",
                 lane=lane,
                 mode=mode,
-                timeout=30,
+                timeout=50 if lane == "simulator" else 30,
             )
             for lane in lanes[mode]
         ]

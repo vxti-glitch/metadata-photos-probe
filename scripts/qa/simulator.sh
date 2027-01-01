@@ -1,0 +1,68 @@
+#!/bin/bash
+# bash · simulator.sh · sourced by run.sh inside a disposable macOS job.
+export EDITOR_REMOTE_QA=1 EDITOR_DISPOSABLE_PHOTOS=1
+qa_sdk="$QA_ROOT/.tools/flutter-3.47.6/bin"
+qa_app="com.vxtiglitch.metadataeditor"
+qa_derived="$QA_ROOT/build/editor/DerivedData"
+qa_path="$QA_ROOT/scripts/qa"
+qa_failed=0
+if ! gem list --local --installed xcodeproj --version 1.28.1 >/dev/null; then
+  phase xcodeproj gem install xcodeproj --version 1.28.1 --no-document --user-install
+fi
+phase flutter bash scripts/editor-bootstrap-flutter.sh
+swift_controls
+readers
+cd "$QA_ROOT/editor"
+phase dependencies "$qa_sdk/flutter" --suppress-analytics pub get --enforce-lockfile
+phase wire python3 "$QA_ROOT/scripts/generate-editor-wire.py" --check --dart "$qa_sdk/dart"
+phase format "$qa_sdk/dart" format --output=none --set-exit-if-changed lib test
+phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
+phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target=test/simulator_flow.dart
+phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
+destination="$(python3 "$QA_ROOT/scripts/select-simulator.py" 26.2 2>"$QA_PRIVATE/selection.log")"
+device="${destination##*id=}"
+app_path="$qa_derived/Build/Products/Debug-iphonesimulator/Runner.app"
+target=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug
+  -destination "$destination" -derivedDataPath "$qa_derived" -parallel-testing-enabled NO
+  -enableCodeCoverage YES FLUTTER_TARGET=test/simulator_flow.dart CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
+phase compile "${target[@]}" build-for-testing
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+phase boot xcrun simctl bootstatus "$device" -b
+phase install xcrun simctl install "$device" "$app_path"
+phase signature /usr/bin/codesign -d -vvv --entitlements - "$app_path"
+phase flutter-info "$qa_sdk/flutter" --suppress-analytics --version --machine
+recorder=
+stop_record() {
+  if [[ -n "$recorder" ]]; then
+    if ! kill -INT "$recorder" 2>/dev/null; then qa_failed=1; fi
+    if ! wait "$recorder"; then qa_failed=1; fi
+    recorder=
+  fi
+}
+trap stop_record EXIT
+ui_run() {
+  local lane="$1" suite="$2" name="$3"
+  local video="$QA_PRIVATE/$lane.mov" bundle="$QA_PRIVATE/$lane.xcresult"
+  xcrun simctl io "$device" recordVideo --codec=h264 "$video" > "$QA_PRIVATE/record-$lane.log" 2>&1 &
+  recorder=$!
+  phase "$lane" "${target[@]}" "-only-testing:RunnerUITests/$suite/$name" -resultBundlePath "$bundle" test-without-building || qa_failed=1
+  stop_record
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/$lane.log" 1 "$name" || qa_failed=1
+  phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
+}
+ui_run library LaunchTests testDisposableLibraryAccess
+ui_run startup LaunchTests testActivationAfterColdRelaunchAndResume
+ui_run admission JourneyTests testAdmissionAndAppearance
+if [[ "$QA_MODE" != Admission ]]; then
+  bundle="$QA_PRIVATE/native.xcresult"
+  phase native-tests "${target[@]}" -only-testing:RunnerTests -resultBundlePath "$bundle" test-without-building || qa_failed=1
+  phase results python3 "$QA_ROOT/scripts/editor-test-results.py" --result "$bundle" --evidence "$QA_LAB" || qa_failed=1
+  phase code-coverage xcrun xccov view --report --json "$bundle" || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 130 testDisposablePhotosOriginalEditSaveAndReimport testEditorThroughPlatformChannels testKeychainRoundTripAndColdIdentityWithoutNetwork || qa_failed=1
+  # Only materialize raw simulator outputs for independent readers on this runner.
+  mv "$QA_PRIVATE/native-tests.log" "$QA_LAB/native-tests.log"
+  cd "$QA_ROOT"
+  verify_exports --flow
+fi
+phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+exit "$qa_failed"

@@ -53,5 +53,6 @@ case "$QA_LANE" in
      phase "inspect-$tool" python3 scripts/qa/sanitizers.py "$tool" "$RUNNER_TEMP/$tool"
    done
    ;;
+ simulator) source scripts/qa/simulator.sh ;;
  *) exit 2 ;;
 esac
