@@ -105,12 +105,14 @@ final class FullMetadataTests: XCTestCase {
         XCTAssertEqual(readback["dateTimeOriginal"], "2026:01:02 03:04:05"); XCTAssertEqual(readback["offsetTimeOriginal"], "-04:00")
     }
     func testNanosecondAndCommonShuttersDoNotQuantizeToZero() throws {
-        for shutter in [1e-9, 1.0 / 240, 1.0 / 120, 1.0 / 1000, 1.0 / 6000,
-                        1.0 / 7500, 1.0 / 12000, 1.0 / 48000, 3.0 / 65536, 1.17e-7] {
+        let shutters: [Double] = [1e-9, 1.0 / 240, 1.0 / 120, 1.0 / 1000, 1.0 / 6000,
+                        1.0 / 7500, 1.0 / 12000, 1.0 / 48000, 3.0 / 65536, 1.17e-7]
+        for shutter in shutters {
             let patch = MetadataPatch(values: ["exposureTime": .number(shutter)])
             let bytes = try ExifMetadataEditor.patch(ExifMetadataEditor.empty, patch: patch)
             let fields = try ExifMetadataEditor.inspect(bytes)
-            let read = try XCTUnwrap(fields["exposureTime"].flatMap(Double.init))
+            let value = try XCTUnwrap(fields["exposureTime"])
+            let read: Double = try XCTUnwrap(Double(value))
             XCTAssertGreaterThan(read, 0)
             XCTAssertLessThanOrEqual(abs(read - shutter), MetadataPatch.numericTolerance(for: "exposureTime", value: shutter))
             XCTAssertThrowsError(try patch.validateReadback(MediaInspection(kind: .jpeg, byteCount: 1, metadata: ["exposureTime": "0"], notes: [], structure: [:])))

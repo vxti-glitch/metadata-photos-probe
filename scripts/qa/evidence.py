@@ -34,6 +34,11 @@ ISSUES = {
     "missing": r"not available|is not installed|Unable to find a destination|cannot be found",
     "format": r"FormatException|AssertionError:|ValueError:|TypeError:",
     "plugin": r"MissingPluginException|PlatformException\(",
+    "typecheck": r"unable to type-check|unable to infer|could not be inferred|ambiguous use of|type of expression is ambiguous",
+    "api": r"has no member|cannot find .* in scope|inaccessible due to|unavailable in|only available in|extra argument|missing argument|incorrect argument",
+    "concurrency": r"actor-isolated|non-sendable|[Cc]annot pass .* async|Sendable conformance|data races",
+    "linker": r"Undefined symbols|[Ll]inker command failed|[Ll]ibrary not loaded|dyld\[\d+\]|must be preloaded|failed to intercept|unable to mmap",
+    "signing": r"Provisioning profile|entitlements file|CodeSign failed|requires a development team|unsealed contents",
     "aborted": r"TEST FAILED|^FAIL:|^FAILED ",
 }
 
