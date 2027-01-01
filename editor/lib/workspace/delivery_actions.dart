@@ -26,12 +26,60 @@ extension DeliveryActions on EditorController {
     }).toList();
   }
 
+  // The journal can survive longer than the currently open copy. Keep
+  // unresolved destinations with their version, even with History disabled.
+  Iterable<String> _versionsOf(MediaSession s) sync* {
+    if (s.processing != null) yield s.processing!.id;
+    for (final version in s.previous) {
+      yield version.id;
+    }
+  }
+
+  bool get _hasStoredSaveHolds {
+    final saved = _editorState['uncertainSaves'];
+    return saved is Map && saved.isNotEmpty;
+  }
+
+  Map<String, Map<String, List<String>>> _saveHolds() {
+    final result = <String, Map<String, List<String>>>{};
+    if (_uncertainSaves.isEmpty) return result;
+    for (final source in _sessions) {
+      for (final id in _versionsOf(source)) {
+        for (final d in Destination.values) {
+          if (checkRepeat(id, d)) {
+            ((result[source.id] ??= {})[id] ??= []).add(d.name);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  void _restoreSaveHolds(Object? value) {
+    final retained = <(String, Destination)>{};
+    for (final s in _sessions) {
+      final records = value is Map ? value[s.id] : null;
+      for (final id in _versionsOf(s)) {
+        final names = records is Map ? records[id] : null;
+        for (final d in Destination.values) {
+          if (d != Destination.automatic &&
+              (names is List && names.contains(d.name) || checkRepeat(id, d))) {
+            retained.add((id, d));
+          }
+        }
+      }
+    }
+    _uncertainSaves
+      ..clear()
+      ..addAll(retained);
+  }
+
   Future<void> _readDeliveries({bool explicit = false}) async {
     final api = bridge;
     if (api is! DeliveryService) return;
     try {
       receipts = await (api as DeliveryService).deliveryHistory();
-      final active = _sessions.map((s) => s.processing?.id).toSet();
+      final active = _sessions.expand(_versionsOf).toSet();
       _uncertainSaves.removeWhere((key) => !active.contains(key.$1));
       if (explicit) receiptIssue = false;
     } catch (_) {
@@ -60,7 +108,12 @@ extension DeliveryActions on EditorController {
     Set<String> outputs,
     SaveOutcome expected, {
     List<SaveReceipt>? reply,
+    required String? receipt,
   }) async {
+    final replay =
+        reply == null &&
+        receipt != null &&
+        receipts.any((r) => r.receipt == receipt);
     final prior = {
       for (final r in receipts)
         if (r.destination == destination && r.duplicateRisk)
@@ -80,7 +133,9 @@ extension DeliveryActions on EditorController {
     for (final id in outputs) {
       final row = rows[id];
       if (receiptIssue ||
+          replay ||
           row == null ||
+          row.receipt != receipt ||
           row.outcome != expected ||
           (prior.containsKey(id) && row.earlier != prior[id]) ||
           (reply != null &&
@@ -88,10 +143,11 @@ extension DeliveryActions on EditorController {
                 (r) =>
                     r.output == id &&
                     r.destination == destination &&
-                    r.outcome == expected,
+                    r.outcome == expected &&
+                    r.receipt == receipt,
               ))) {
         unresolved.add(id);
-      } else {
+      } else if (expected != SaveOutcome.canceled) {
         _uncertainSaves.remove((id, destination));
       }
     }
@@ -119,6 +175,7 @@ extension DeliveryActions on EditorController {
                   r.destination == receipt.destination &&
                   r.pending &&
                   r.time == receipt.time &&
+                  r.receipt == receipt.receipt &&
                   r.earlier == receipt.earlier,
             )
             .singleOrNull;
@@ -136,6 +193,7 @@ extension DeliveryActions on EditorController {
           {current.output},
           found ? SaveOutcome.seen : SaveOutcome.missing,
           reply: reply,
+          receipt: current.receipt,
         );
         if (!_current(generation)) return;
         notice = found
@@ -337,8 +395,10 @@ extension DeliveryActions on EditorController {
           'You already saved or shared this copy. Use Save options to make another copy.',
         );
       }
+      final DeliveryReply response;
       try {
-        done = await (api as DeliveryService).deliver(where, targets);
+        response = await (api as DeliveryService).deliver(where, targets);
+        done = response.completed;
       } catch (failure) {
         if (failure is FormatException ||
             (failure is PlatformException &&
@@ -357,6 +417,7 @@ extension DeliveryActions on EditorController {
             : where == Destination.share
             ? SaveOutcome.handedOff
             : SaveOutcome.saved,
+        receipt: response.receipt,
       );
     } else if (where == Destination.files || where == Destination.share) {
       final external = where == Destination.share;

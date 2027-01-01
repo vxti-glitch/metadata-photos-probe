@@ -13,7 +13,7 @@ Channel: `com.vxtiglitch.metadataeditor/media_v1`, StandardMethodCodec. Swift ow
 - `processMetadata`: `{sessionId,patch:{values:{key:string|number},removals:[key]}}` -> updated Session. Values/removals must be disjoint; validate field types/ranges and reject unknown keys. Recovered outputs require fresh readback and comparisons.
 - `importFilesBatch`, `importPhotosBatch`: up to 100 items, return `{sessions:[Session],errors:[{name,message}],canceled:bool}`. Commit successful imports separately; cancellation preserves committed sources. Session limit 100. Original Photos/Live Photo restrictions match single import.
 - `exportFilesBatch`: `{items:[{sessionId,processingId,acknowledgeIncomplete}]}` -> `{completed:bool}`. All frozen outputs qualify before the OS multi-file copy exporter opens. Native consumer names are IMG_#### with the original extension. Reject duplicate IDs.
-- `loadEditorState` -> map; `saveEditorState:{state:map}` -> null. Atomic local settings/preset/queue journal; maximum 256 KiB, depth 12 and bounded lists/maps. Optional `appearance` is `system`, `light` or `dark`; absent/invalid values fall back to system appearance. UI changes take effect immediately, and writes made during a native operation are deferred until it finishes. Appearance is restored before media startup; incomplete state recovery must preserve stored presets/projects during preference saves. Reconcile recovered queue status against actual sessions. Stored paths never become media authority.
+- `loadEditorState` -> map; `saveEditorState:{state:map}` -> null. The SQLite workspace accepts up to 4 MiB of serialized editor state. Legacy file storage accepts 256 KiB. Both enforce depth 12 and bounded lists and maps. Optional `appearance` is `system`, `light` or `dark`; absent/invalid values fall back to system appearance. UI changes take effect immediately, and writes made during a native operation are deferred until it finishes. Appearance is restored before media startup; incomplete state recovery must preserve stored presets/projects during preference saves. Reconcile recovered queue status against actual sessions. Stored paths never become media authority.
 - `importPreset` -> validated schema-1 preset map or null; `exportPreset:{preset:map}` -> `{completed:bool}`. Files JSON, maximum 32 KiB; valid UUID/name/typed patch required. Optional profile recipes remain bounded data.
 - `verifyOriginal:{sessionId,processingId}` -> `{exactMatch,expectedSHA256,actualSHA256,expectedBytes,actualBytes}` or null. User selects a downloaded iCloud Unmodified Original. Exact match proves that selected file matches frozen output bytes; it does not prove an arbitrary selected file came from iCloud.
 - `exportFiles`: `{sessionId, processingId, acknowledgeIncomplete:bool}` -> `{completed:bool}`. Swift verifies the frozen output ID, existence, no mismatch and explicit incomplete acknowledgment before presenting a copy exporter. Completion means Files only; it cannot confirm Safari upload or Photos attribution.
@@ -91,6 +91,18 @@ The picker provides temporary permissions. Retry reopens it for a fresh
 selection and preserves available rows. An interrupted edit processor reuses
 the separately persisted frozen plan. File provider URLs, raw library identifiers
 and media payloads never enter progress reports.
+
+## Save confirmations
+
+A successful `workspace.deliver` reply contains a Boolean `completed` and a
+fresh UUID `receipt` shared by all items in that handoff, even on cancellation.
+Swift commits the journal before replying. The editor matches each output and
+destination against this receipt and the expected outcome. The native attempt
+token stays private. Older rows and automatic copies can omit the receipt.
+A missing or stale reply cannot certify a new delivery. Unconfirmed destinations
+stay associated with the retained output version across restarts, even with
+activity history off. Canceling a later save does not resolve an earlier one.
+A Share handoff says only that the receiving app accepted the request.
 
 ## File reports
 

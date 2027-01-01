@@ -433,6 +433,7 @@ def verify(directory, job, summary):
         inspector, movie, d = (proof[key] for key in ("inspector", "movie", "pins"))
         expect(
             inspector["imports"] == inspector["verifiedOriginals"] == 1
+            and inspector["confirmedHandoffs"] == 1
             and not inspector["manualFiles"]
             and not inspector["fromLibrary"]
             and ["JOURNEY", "observe-no-export"] in tests["inspector"]["markers"]
@@ -442,6 +443,7 @@ def verify(directory, job, summary):
         expect(
             movie["imports"] == movie["verifiedOriginals"] == 2
             and movie["fromLibrary"] == movie["manualFiles"] == 1
+            and movie["confirmedHandoffs"] == 2
             and movie["fields"] >= inspector["fields"] + 17
             and ["JOURNEY", "library-to-files"] in tests["movie"]["markers"],
             "Photos MP4 cancel then manual export",
@@ -450,6 +452,7 @@ def verify(directory, job, summary):
             metrics["launchProbe"]
             and d["imports"] == d["verifiedOriginals"] == 3
             and d["pins"] == 1
+            and d["confirmedHandoffs"] == 2
             and d["fields"] >= movie["fields"] + 20
             and d["manualFiles"] == 1
             and ["JOURNEY", "photo-saved"] in tests["maps"]["markers"]
@@ -472,7 +475,8 @@ def verify(directory, job, summary):
         expect(
             d["imports"] == d["manualFiles"] == d["verifiedOriginals"] == 1
             and d["fields"] >= 17
-            and d["automatic"] == 1,
+            and d["automatic"] == 1
+            and d["confirmedHandoffs"] == 2,
             "Files handoff",
         )
     if mode == "Simulator":
@@ -502,7 +506,9 @@ def verify(directory, job, summary):
         picker = read("checks")
         for name, n in [("documents", 1), ("photos", 2)]:
             expect(
-                picker[name]["imports"] >= n and picker[name]["verifiedOriginals"] >= n,
+                picker[name]["imports"] >= n
+                and picker[name]["verifiedOriginals"] >= n
+                and picker[name]["confirmedHandoffs"] == 2,
                 "picker " + name,
             )
     if mode in ("Driven", "Performance", "Workflows"):

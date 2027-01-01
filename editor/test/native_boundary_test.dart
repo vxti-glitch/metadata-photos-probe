@@ -516,6 +516,31 @@ void main() {
       });
     },
   );
+  test(
+    'An explicit save needs both a typed outcome and a fresh confirmation ID',
+    () async {
+      for (final completed in [true, false]) {
+        for (final malformed in [
+          {'completed': completed},
+          {'completed': completed, 'receipt': false},
+          {'completed': completed, 'receipt': 'invalid'},
+          {'completed': 1, 'receipt': id},
+        ]) {
+          answer(malformed);
+          await expectLater(
+            bridge.deliver(Destination.files, []),
+            throwsFormatException,
+          );
+        }
+        answer({'completed': completed, 'receipt': id});
+        expect(await bridge.deliver(Destination.files, []), (
+          completed: completed,
+          receipt: id,
+        ));
+        expect(received!.method, 'workspace.deliver');
+      }
+    },
+  );
   test('An untyped update handoff is not described as canceled', () async {
     answer({'opened': 'yes'});
     await expectLater(bridge.openUpdate(), throwsFormatException);

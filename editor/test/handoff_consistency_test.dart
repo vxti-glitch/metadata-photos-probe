@@ -31,7 +31,10 @@ class _Handoff extends DeliveryLab {
   }
 
   @override
-  Future<bool> deliver(Destination d, List<Map<String, Object?>> items) async {
+  Future<DeliveryReply> deliver(
+    Destination d,
+    List<Map<String, Object?>> items,
+  ) async {
     final prior = List<SaveReceipt>.of(results);
     final done = await super.deliver(d, items);
     final row = results.removeLast();
@@ -59,6 +62,7 @@ class _Handoff extends DeliveryLab {
               _ => row.outcome,
             },
             row.time,
+            receipt: row.receipt,
           ),
         );
     }
@@ -172,6 +176,102 @@ void main() {
       },
     );
   }
+  for (final route in [
+    Destination.files,
+    Destination.photos,
+    Destination.share,
+    Destination.archive,
+  ]) {
+    test(
+      'A missing $route result survives a full cold restart with history disabled',
+      () async {
+        await start();
+        await c.preferencesForHistory(keep: 0);
+        api.loss = Loss.partial;
+        await c.deliverCopies(route, c.sessions);
+        expect(c.receiptIssue, isTrue);
+        final again = EditorController(api);
+        addTearDown(again.dispose);
+        await again.initialize();
+        expect(again.activity.limit, 0);
+        expect(again.checkRepeat(nextOutputId, route), isTrue);
+        expect(again.checkRepeat(outputId, route), isFalse);
+        for (final d in Destination.values.where((d) => d != route)) {
+          expect(again.checkRepeat(nextOutputId, d), isFalse);
+        }
+        final lost = again.sessions.last;
+        await again.deliverCopies(route, [lost]);
+        expect(api.requested, [route]);
+        expect(again.notice, isNull);
+        api.loss = Loss.none;
+        await again.deliverCopies(route, [lost], permitRepeat: true);
+        expect(api.requested, [route, route]);
+        expect(again.error, isNull);
+        final durable = EditorController(api);
+        addTearDown(durable.dispose);
+        await durable.initialize();
+        expect(durable.checkRepeat(nextOutputId, route), isFalse);
+        await durable.deliverCopies(route, [lost]);
+        expect(api.requested, [route, route]);
+      },
+    );
+    test('A later $route handoff cannot cite the last success', () async {
+      await start();
+      for (int n = 1; n <= 3; n++) {
+        await c.deliverCopies(route, [c.sessions.first], permitRepeat: n > 1);
+        expect(c.error, isNull);
+      }
+      expect(api.requested, hasLength(3));
+      api.loss = Loss.stale;
+      await c.deliverCopies(route, [c.sessions.first], permitRepeat: true);
+      expect(api.requested, hasLength(4));
+      expect(c.notice, isNull);
+      expect(c.error, isNotNull);
+    });
+    test(
+      'Cancel on an ambiguous repeat does not undo an unconfirmed earlier $route save',
+      () async {
+        await start();
+        api.loss = Loss.partial;
+        await c.deliverCopies(route, [c.sessions.first]);
+        await c.refreshDeliveries();
+        api.loss = Loss.none;
+        api.cancelNext = true;
+        await c.deliverCopies(route, [c.sessions.first], permitRepeat: true);
+        expect(c.notice, contains('canceled'));
+        expect(c.checkRepeat(outputId, route), isTrue);
+        await c.deliverCopies(route, [c.sessions.first]);
+        expect(api.requested, hasLength(2));
+      },
+    );
+  }
+  test('A missing Files result stays protected after the same output is restored from versions', () async {
+    await start();
+    final s = c.sessions.first;
+    api.loss = Loss.partial;
+    await c.deliverCopies(Destination.files, [s]);
+    final old = StoredVersion(outputId, now);
+    api.sessions = [
+      MediaSession(
+        id: s.id,
+        displayName: s.displayName,
+        origin: s.origin,
+        createdAt: s.createdAt,
+        inspection: s.inspection,
+        notes: s.notes,
+        previous: [old],
+      ),
+    ];
+    final older = EditorController(api);
+    addTearDown(older.dispose);
+    await older.initialize();
+    await older.setAppearance('dark');
+    api.sessions = [s];
+    final later = EditorController(api);
+    addTearDown(later.dispose);
+    await later.initialize();
+    expect(later.checkRepeat(outputId, Destination.files), isTrue);
+  });
   for (final loss in Loss.values) {
     test(
       'A batch confirmation requires a Files receipt for every item ($loss)',

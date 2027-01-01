@@ -37,7 +37,7 @@ final class NativeMediaBridge: NSObject {
     private let channel: FlutterMethodChannel
     private let store: NativeSessionStore
     private let gate = NativeOperationGate()
-    private var currentDelivery: DeliveryRequest?
+    private var currentDelivery: (request: DeliveryRequest, includeReceipt: Bool)?
     private var finishingDelivery: UUID?
     private var documentToRelease: (WorkspaceDocument, URL)?
     private var importMeter: ImportMeter?
@@ -276,7 +276,7 @@ final class NativeMediaBridge: NSObject {
                 guard let kind = DeliveryDestination(rawValue: request.kind), kind != .automatic,
                       Set(request.selection.keys) == ["items"] else { throw NativeMediaError.invalidArgument }
                 let items = try Self.parseBatchItems(request.selection)
-                try deliver(kind, items: items) { outcome in
+                try deliver(kind, items: items, includeReceipt: true) { outcome in
                     if let reply = outcome as? [String: Any] { result(WorkspaceWire.reply(reply)) }
                     else { result(outcome) }
                 }
@@ -372,7 +372,7 @@ final class NativeMediaBridge: NSObject {
         return try parseBatchItems(["items": [data]])
     }
 
-    private func deliver(_ kind: DeliveryDestination, items: [DeliveryItem],
+    private func deliver(_ kind: DeliveryDestination, items: [DeliveryItem], includeReceipt: Bool = false,
                          result: @escaping FlutterResult) throws {
         let token = try start(result)
         task = Task {
@@ -382,7 +382,7 @@ final class NativeMediaBridge: NSObject {
                     try Task.checkCancellation()
                 }
                 let intent = try await store.prepareDelivery(kind, items: items)
-                currentDelivery = intent
+                currentDelivery = (intent, includeReceipt)
                 try Task.checkCancellation()
                 guard gate.isCurrent(token), !gate.canceled else { throw NativeMediaError.canceled }
                 switch kind {
@@ -411,7 +411,7 @@ final class NativeMediaBridge: NSObject {
 
     private func finish(_ token: UUID, value: Any?) {
         guard gate.isCurrent(token), finishingDelivery == nil else { return }
-        guard let intent = currentDelivery else { releaseGate(token, value: value); return }
+        guard let (intent, includeReceipt) = currentDelivery else { releaseGate(token, value: value); return }
         finishingDelivery = token
         let outcome: DeliveryOutcome
         if let error = value as? FlutterError {
@@ -425,7 +425,12 @@ final class NativeMediaBridge: NSObject {
             var response = value
             do {
                 try await store.finishDelivery(intent, outcome: outcome)
-                if outcome == .pending { response = Self.flutterError(DeliveryFailure.uncertain) }
+                if outcome == .pending {
+                    response = Self.flutterError(DeliveryFailure.uncertain)
+                } else if includeReceipt, var reply = value as? [String: Any] {
+                    reply["receipt"] = intent.receipt.uuidString
+                    response = reply
+                }
             } catch {
                 response = Self.flutterError(DeliveryFailure.uncertain)
             }
@@ -576,7 +581,7 @@ final class NativeMediaBridge: NSObject {
         let expected = urls.count
         delegate.onFiles = { [weak self] token, destinations in
             guard let self, self.gate.isCurrent(token) else { return }
-            let confirmed = self.currentDelivery?.providerOutcome(count: destinations.count)
+            let confirmed = self.currentDelivery?.request.providerOutcome(count: destinations.count)
                 ?? (destinations.count == expected ? .saved : .pending)
             if confirmed == .pending {
                 self.finish(token, value: Self.flutterError(DeliveryFailure.uncertain))

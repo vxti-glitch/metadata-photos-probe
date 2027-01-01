@@ -247,6 +247,7 @@ class EditorController extends ChangeNotifier {
       if (_stateRestored) 'rejectedPresets': List.of(_isolatedPresets),
       if (_stateRestored) 'rejectedJobs': List.of(_isolatedJobs),
       if (_stateRestored) 'heldReceipts': _receiptHolds(),
+      if (_stateRestored) 'uncertainSaves': _saveHolds(),
       'presets': _stateRestored
           ? presets.map((p) => p.toMap()).toList()
           : _editorState['presets'] ?? [],
@@ -896,7 +897,9 @@ class EditorController extends ChangeNotifier {
           if (!_disposed &&
               ready &&
               next == EditorOperation.exporting &&
-              activity.entries.isNotEmpty) {
+              (activity.entries.isNotEmpty ||
+                  _uncertainSaves.isNotEmpty ||
+                  _hasStoredSaveHolds)) {
             try {
               await _persist();
             } catch (_) {
@@ -1101,6 +1104,7 @@ class EditorController extends ChangeNotifier {
     }
     _sessions = sessions;
     _restoreHolds(state['heldReceipts']);
+    _restoreSaveHolds(state['uncertainSaves']);
     _holdUnconfirmedOutputs();
     selected = null;
     isBatchMode = false;
@@ -1661,6 +1665,7 @@ class EditorController extends ChangeNotifier {
     selected = null;
     _isolatedJobs = [];
     _heldReceipts.clear();
+    _uncertainSaves.clear();
     _reviewedNames.clear();
     activity = activity.configure(clear: true);
     queue = [];

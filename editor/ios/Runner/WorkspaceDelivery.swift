@@ -19,6 +19,9 @@ typealias DeliveryItem = (id: UUID, output: UUID, acknowledged: Bool)
 
 struct DeliveryRequest: Sendable {
     let id: UUID
+    // This public correlation value carries no authority. Keep the native
+    // attempt token used by finishDelivery private, even for old receipts.
+    let receipt = UUID()
     let kind: DeliveryDestination
     let outputs: [UUID]
     let files: [URL]
@@ -114,6 +117,9 @@ extension NativeSessionStore {
               let raw = value["state"], DeliveryOutcome(rawValue: raw) != nil,
               let time = value["time"], ISO8601DateFormatter().date(from: time) != nil
         else { throw NativeMediaError.storage }
+        if let raw = value["receipt"], UUID(uuidString: raw)?.uuidString != raw {
+            throw NativeMediaError.storage
+        }
         if let prior = value["earlier"], prior != "seen",
            prior != (kind == .share ? "handedOff" : "saved") {
             throw NativeMediaError.storage
@@ -205,7 +211,8 @@ extension NativeSessionStore {
                     let prior = try previousDelivery(item.output, kind: kind)
                     guard prior?["state"] != "pending" else { throw DeliveryFailure.previous }
                     var row = ["state": "pending", "time": NativeJSON.timestamp(Date()), "kind": kind.rawValue,
-                               "id": item.output.uuidString, "attempt": request.id.uuidString]
+                               "id": item.output.uuidString, "attempt": request.id.uuidString,
+                               "receipt": request.receipt.uuidString]
                     if let state = prior?["state"], ["saved", "handedOff", "seen"].contains(state) {
                         row["earlier"] = state
                     } else if let previous = prior?["earlier"] { row["earlier"] = previous }

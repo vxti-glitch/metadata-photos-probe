@@ -5,6 +5,15 @@ from pathlib import Path
 
 
 def matrix(mode):
+    if mode == "Exchange":
+        return {
+            "include": [
+                matrix("Core")["include"][1],
+                next(
+                    j for j in matrix("Regression")["include"] if j["lane"] == "places"
+                ),
+            ]
+        }
     # Shared modes expand to the same isolated, bounded jobs as targeted runs.
     if mode in {"Full", "All", "Regression", "Video", "Keychain", "Core"}:
 

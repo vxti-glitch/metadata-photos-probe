@@ -88,16 +88,19 @@ extension WorkspaceLedger {
             settings.removeValue(forKey: "selection")
             settings.removeValue(forKey: "rejectedJobs")
             settings.removeValue(forKey: "heldReceipts")
+            settings.removeValue(forKey: "uncertainSaves")
         } else if let selection = settings["selection"] as? [String] {
             settings["selection"] = selection.filter { raw in
                 guard let id = UUID(uuidString: raw) else { return true }
                 return !ids.contains(id)
             }
         }
-        if let held = settings["heldReceipts"] as? [String: Any] {
-            settings["heldReceipts"] = held.filter { key, _ in
-                guard let id = UUID(uuidString: key) else { return true }
-                return !ids.contains(id)
+        for field in ["heldReceipts", "uncertainSaves"] {
+            if let held = settings[field] as? [String: Any] {
+                settings[field] = held.filter { key, _ in
+                    guard let id = UUID(uuidString: key) else { return true }
+                    return !ids.contains(id)
+                }
             }
         }
         if detach { settings.removeValue(forKey: "activeRun") }

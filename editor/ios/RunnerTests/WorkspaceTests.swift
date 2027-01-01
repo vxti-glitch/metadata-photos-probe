@@ -329,6 +329,8 @@ final class WorkspaceTests: XCTestCase {
         let pending = try await deliveryRows(other)
         XCTAssertEqual(pending.first?["state"],"pending")
         XCTAssertNil(pending.first?["attempt"])
+        XCTAssertEqual(pending.first?["receipt"], first.receipt.uuidString)
+        XCTAssertNotEqual(first.id, first.receipt)
         XCTAssertNil(pending.first?["path"])
         do {
             _ = try await other.prepareDelivery(.files, items: [item])
@@ -353,6 +355,9 @@ final class WorkspaceTests: XCTestCase {
         let rows = try await deliveryRows(other)
         XCTAssertEqual(rows.first?["state"], "canceled")
         XCTAssertEqual(rows.first?["earlier"], "saved")
+        XCTAssertEqual(rows.first?["receipt"], again.receipt.uuidString)
+        XCTAssertNotEqual(again.receipt, newer.receipt)
+        XCTAssertNotEqual(first.receipt, newer.receipt)
         try await other.delete(item.id)
         let empty = try await deliveryRows(other)
         XCTAssertTrue(empty.isEmpty)
@@ -379,6 +384,7 @@ final class WorkspaceTests: XCTestCase {
         try await store.finishDelivery(request, outcome:.canceled)
         let statuses = try await deliveryRows(store)
         XCTAssertEqual(statuses.map { $0["state"] },["canceled","canceled"])
+        XCTAssertTrue(statuses.allSatisfy { $0["receipt"] == request.receipt.uuidString && $0["attempt"] == nil })
         _ = try await store.clearTemporary()
         XCTAssertFalse(FileManager.default.fileExists(atPath:url.path))
         _ = try await store.exportURL(sessionID:a.id,processingID:a.output,acknowledgeIncomplete:true)
@@ -574,16 +580,21 @@ final class WorkspaceTests: XCTestCase {
         let second = try await store.importFile(image)
         let firstID = first.id.uuidString, secondID = second.id.uuidString
         let holds = [firstID: [UUID().uuidString], secondID: [UUID().uuidString]]
-        try await store.saveEditorState(["schemaVersion": 1, "heldReceipts": holds])
+        let unresolved = [firstID: [UUID().uuidString: ["files"]], secondID: [UUID().uuidString: ["photos"]]]
+        try await store.saveEditorState(["schemaVersion": 1, "heldReceipts": holds, "uncertainSaves": unresolved])
         try await store.delete(first.id)
         let restored = workspace()
         let state = try await restored.loadEditorState()
         let remaining = try XCTUnwrap(state["heldReceipts"] as? [String: [String]])
         XCTAssertNil(remaining[firstID])
         XCTAssertEqual(remaining[secondID], holds[secondID])
+        let uncertain = try XCTUnwrap(state["uncertainSaves"] as? [String: [String: [String]]])
+        XCTAssertNil(uncertain[firstID])
+        XCTAssertEqual(uncertain[secondID], unresolved[secondID])
         try await restored.clear()
         let cleared = try await workspace().loadEditorState()
         XCTAssertNil(cleared["heldReceipts"])
+        XCTAssertNil(cleared["uncertainSaves"])
     }
 
     func testFailedPlanCleanupIsAtomicAndCannotRemoveALiveSource() async throws {

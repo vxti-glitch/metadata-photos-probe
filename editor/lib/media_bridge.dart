@@ -123,7 +123,7 @@ class NativeMediaBridge
   );
 
   @override
-  Future<bool> deliver(
+  Future<DeliveryReply> deliver(
     Destination destination,
     List<Map<String, Object?>> targets,
   ) async {
@@ -137,7 +137,7 @@ class NativeMediaBridge
         'Check your destination before saving again.',
       );
     }
-    return done;
+    return (completed: done, receipt: identifier(value, 'receipt'));
   }
 
   @override

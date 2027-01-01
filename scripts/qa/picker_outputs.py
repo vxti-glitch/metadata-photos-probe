@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from uuid import UUID
 
 import verify as v
 
@@ -31,9 +32,50 @@ def inspect(data, lab, phase, external):
             db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
             "journal failure",
         )
+        ledger = [
+            (key, json.loads(body))
+            for key, body in db.execute("SELECT id,body FROM deliveries")
+        ]
         sessions = [
             (k, json.loads(b)) for k, b in db.execute("SELECT id,body FROM manifests")
         ]
+    expected_rows = {}
+    for _, record in sessions:
+        processed = record.get("processing")
+        if not processed:
+            continue
+        out = processed["id"]
+        if processed.get("autoExportFolder"):
+            expected_rows[out, "automatic"] = "saved"
+        if phase in ("documents", "photos") and record["origin"] == "Files":
+            expected_rows[out, "share"] = "canceled"
+            expected_rows[out, "files"] = "saved"
+        if phase in ("inspector", "movie", "pins"):
+            if record["origin"] == "Photos original":
+                expected_rows[out, "files"] = "saved"
+            elif "latitude" not in processed["metadataPatch"]["values"]:
+                expected_rows[out, "photos"] = "saved"
+    confirmations = set()
+    attempts = set()
+    for key, row in ledger:
+        pair = (row["id"], row["kind"])
+        require(
+            key == "-".join(pair) and expected_rows.pop(pair, None) == row["state"],
+            "unmatched journal state",
+        )
+        if pair[1] != "automatic":
+            receipt = UUID(row["receipt"])
+            attempt = UUID(row["attempt"])
+            require(
+                receipt not in confirmations and attempt not in attempts,
+                "replayed provider result",
+            )
+            confirmations.add(receipt)
+            attempts.add(attempt)
+    require(
+        not expected_rows and not confirmations.intersection(attempts),
+        "incomplete save journal",
+    )
     samples = {"png": lab / "picker/Canvas.png", "mp4": lab / "picker/Motion.mp4"}
     docs = data / "Documents"
     m.local(external, "TestCard.png", m.digest(samples["png"]))
@@ -187,6 +229,7 @@ def inspect(data, lab, phase, external):
         saved = [p for d in (external, docs) for p in d.glob("IMG*") if p.is_file()]
         require(len(saved) == int(phase != "inspector"), "unexpected delivery count")
     return dict(
+        confirmedHandoffs=len(confirmations),
         imports=len(sessions),
         fromLibrary=len(from_album),
         fields=checked,

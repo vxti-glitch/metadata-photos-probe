@@ -40,12 +40,14 @@ class SaveReceipt {
     this.outcome,
     this.time, {
     this.earlier,
+    this.receipt,
   });
   final String output;
   final Destination destination;
   final SaveOutcome outcome;
   final DateTime time;
   final SaveOutcome? earlier;
+  final String? receipt;
   bool get pending => outcome == SaveOutcome.pending;
   bool get duplicateRisk => outcome.completed || earlier != null;
   String get description => '${destination.label} · ${outcome.label}';
@@ -69,6 +71,7 @@ class SaveReceipt {
       outcome,
       timestamp(data, 'time'),
       earlier: prior,
+      receipt: data['receipt'] == null ? null : identifier(data, 'receipt'),
     );
   }
   static List<SaveReceipt> list(Map<String, Object?> reply) {
@@ -88,10 +91,14 @@ class SaveReceipt {
   }
 }
 
+// A request can cover many outputs. A receipt identifies only this handoff,
+// even if the same files are saved twice within a single clock tick.
+typedef DeliveryReply = ({bool completed, String receipt});
+
 abstract interface class DeliveryService {
   Future<List<SaveReceipt>> deliveryHistory();
   Future<List<SaveReceipt>> checkDestination(SaveReceipt receipt, bool found);
-  Future<bool> deliver(
+  Future<DeliveryReply> deliver(
     Destination destination,
     List<Map<String, Object?>> targets,
   );

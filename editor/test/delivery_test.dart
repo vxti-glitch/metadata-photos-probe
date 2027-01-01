@@ -13,6 +13,9 @@ import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/components/controls.dart';
 
 import 'fake_media_bridge.dart';
+
+import 'package:metadata_editor/workspace/recovery.dart' show newPlanId;
+
 import 'workspace_recovery_test.dart' show DurableLab, idFor;
 
 class DeliveryLab extends DurableLab implements DeliveryService {
@@ -40,16 +43,19 @@ class DeliveryLab extends DurableLab implements DeliveryService {
         receipt.destination,
         found ? SaveOutcome.seen : SaveOutcome.missing,
         DateTime.utc(2026),
+        earlier: receipt.earlier,
+        receipt: receipt.receipt,
       ),
     );
     return deliveryHistory();
   }
 
   @override
-  Future<bool> deliver(
+  Future<DeliveryReply> deliver(
     Destination destination,
     List<Map<String, Object?>> targets,
   ) async {
+    final receipt = newPlanId();
     requested.add(destination);
     sent = targets;
     if (waiting != null) await waiting!.future;
@@ -73,6 +79,7 @@ class DeliveryLab extends DurableLab implements DeliveryService {
               ? SaveOutcome.handedOff
               : SaveOutcome.saved,
           DateTime.utc(2026, 10, 12, 19, 8),
+          receipt: receipt,
           earlier: prior != null && prior.outcome.completed
               ? prior.outcome
               : prior?.earlier,
@@ -85,7 +92,7 @@ class DeliveryLab extends DurableLab implements DeliveryService {
         message: 'Check the destination before saving again.',
       );
     }
-    return !cancelNext;
+    return (completed: !cancelNext, receipt: receipt);
   }
 }
 
