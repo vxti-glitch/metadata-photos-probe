@@ -42,8 +42,49 @@ class TransferProgress extends StatelessWidget {
   );
 }
 
+Future<bool> confirmReplacement(
+  BuildContext context, {
+  required bool picking,
+  bool retry = false,
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      scrollable: true,
+      title: const Text(
+        'Replace this edit?',
+        style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
+      ),
+      content: Text(
+        picking
+            ? 'New files replace unsaved changes. Cancel the picker to keep this edit.'
+            : 'Opening the prepared files will discard your unsaved changes.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Keep editing'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          style: TextButton.styleFrom(foregroundColor: AppTheme.of(ctx).error),
+          child: Text(picking && !retry ? 'Choose files' : 'Continue'),
+        ),
+      ],
+    ),
+  );
+  return result == true;
+}
+
 class ImportFeedback extends StatelessWidget {
-  const ImportFeedback({super.key, required this.controller, this.onOpened});
+  const ImportFeedback({
+    super.key,
+    required this.controller,
+    this.onOpened,
+    this.protectDraft = false,
+  });
+  final bool protectDraft;
   final EditorController controller;
   final VoidCallback? onOpened;
 
@@ -132,6 +173,22 @@ class ImportFeedback extends StatelessWidget {
         c.busy ||
         pending != c.pendingImport) {
       return;
+    }
+    if (protectDraft) {
+      final old = c.selected?.id;
+      final confirmed = await confirmReplacement(
+        context,
+        picking: result != 'open',
+        retry: true,
+      );
+      if (!context.mounted ||
+          !confirmed ||
+          c.busy ||
+          !c.ready ||
+          old != c.selected?.id ||
+          pending != c.pendingImport) {
+        return;
+      }
     }
     if (result == 'open') {
       await c.openPrepared(pending);

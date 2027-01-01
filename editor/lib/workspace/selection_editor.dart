@@ -47,47 +47,73 @@ class _SelectionEditorState extends State<SelectionEditor> {
       ),
       body: SafeArea(
         top: false,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: TextField(
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Search files',
+        child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Search files',
+                      ),
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                      onChanged: (value) => setState(() => query = value),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        key: const Key('selectAllFiles'),
+                        onPressed: results.isEmpty
+                            ? null
+                            : () => setState(() {
+                                for (final s in results) {
+                                  if (all) {
+                                    chosen.remove(s.id);
+                                  } else {
+                                    chosen.add(s.id);
+                                  }
+                                }
+                              }),
+                        child: Text(
+                          query.trim().isEmpty
+                              ? (all ? 'Deselect all' : 'Select all')
+                              : (all ? 'Deselect matches' : 'Select matches'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                      results.isNotEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: Footnote(
+                        'Unchecked files stay in local history. You can add them back before processing.',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (results.isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: const Text('No matching files'),
+                  ),
                 ),
-                onChanged: (value) => setState(() => query = value),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  key: const Key('selectAllFiles'),
-                  onPressed: results.isEmpty
-                      ? null
-                      : () => setState(() {
-                          for (final s in results) {
-                            if (all) {
-                              chosen.remove(s.id);
-                            } else {
-                              chosen.add(s.id);
-                            }
-                          }
-                        }),
-                  child: Text(all ? 'Deselect all' : 'Select all'),
-                ),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: Footnote(
-                'Unchecked files stay in local history. You can add them back before processing.',
-              ),
-            ),
-            Expanded(
-              child: ListView.builder(
+              )
+            else
+              SliverList.builder(
                 itemCount: results.length,
                 itemBuilder: (context, i) {
                   final s = results[i];
@@ -114,7 +140,6 @@ class _SelectionEditorState extends State<SelectionEditor> {
                   );
                 },
               ),
-            ),
           ],
         ),
       ),

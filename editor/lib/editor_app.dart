@@ -328,7 +328,10 @@ class _EditorHomeState extends State<EditorHome> {
                               onDismiss: controller.dismissMessage,
                             ),
                           if (controller.pendingImport != null)
-                            ImportFeedback(controller: controller),
+                            ImportFeedback(
+                              controller: controller,
+                              protectDraft: isEditing && _draft?.edited == true,
+                            ),
                           if (!controller.finalizing &&
                               controller.notice != null &&
                               !(isEditing &&

@@ -24,7 +24,9 @@ extension _EditStage on _MetadataFormState {
         '${modes.values.where((mode) => mode == 'remove').length} to remove',
       if (_reviewedNames.isNotEmpty)
         widget.batch
-            ? '${_sources.length} filenames'
+            ? (_sources.length == 1
+                  ? '1 filename'
+                  : '${_sources.length} filenames')
             : _reviewedNames.values.first.replaceFirst(RegExp(r'\.[^.]+$'), ''),
       if (modes['iso'] == 'set' && inputs['iso']!.text.isNotEmpty)
         'ISO ${inputs['iso']!.text}',
@@ -57,6 +59,7 @@ extension _EditStage on _MetadataFormState {
         if (sources.isNotEmpty)
           SelectionCard(
             sources: sources,
+            batch: widget.batch,
             inspect: !enabled ? null : () => _inspectSources(sources),
             change: !enabled
                 ? null
@@ -280,26 +283,13 @@ extension _EditStage on _MetadataFormState {
   Future<void> _replaceSource(bool photos) async {
     if (widget.controller.busy || _preparingDraft || _startingCopy) return;
     if (_history.canUndo || _named) {
-      final replace = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Choose different files?'),
-          content: const Text(
-            'Opening a new selection will replace your unsaved edits. Canceling the picker keeps this draft.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Keep editing'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Choose files'),
-            ),
-          ],
-        ),
-      );
-      if (replace != true || !mounted || widget.controller.busy) return;
+      final replace = await confirmReplacement(context, picking: true);
+      if (!replace ||
+          !mounted ||
+          widget.controller.busy ||
+          !widget.controller.ready) {
+        return;
+      }
     }
     await widget.controller.importBatch(photos: photos);
   }
@@ -312,11 +302,18 @@ extension _EditStage on _MetadataFormState {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
       builder: (context) => SafeArea(
         child: ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('Selected files')),
+            const ListTile(
+              title: Text(
+                'Current file',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
             for (final source in sources)
               ListTile(
                 title: Text(source.displayName),

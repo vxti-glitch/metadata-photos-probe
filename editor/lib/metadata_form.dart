@@ -8,6 +8,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 
 import 'components/controls.dart';
 import 'workspace/selection_card.dart';
+import 'workspace/import_feedback.dart' show confirmReplacement;
 import 'workspace/documents.dart';
 import 'workspace/save_screen.dart';
 import 'workspace/field_input.dart';

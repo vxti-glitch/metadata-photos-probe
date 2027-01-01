@@ -11,10 +11,12 @@ class SelectionCard extends StatelessWidget {
     required this.sources,
     required this.inspect,
     required this.change,
+    required this.batch,
   });
   final List<MediaSession> sources;
   final VoidCallback? inspect;
   final VoidCallback? change;
+  final bool batch;
 
   @override
   Widget build(BuildContext context) {
@@ -87,24 +89,30 @@ class SelectionCard extends StatelessWidget {
                     child: Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      alignment: WrapAlignment.end,
+                      alignment: multiple
+                          ? WrapAlignment.end
+                          : WrapAlignment.spaceBetween,
                       children: [
-                        if (multiple && iconOnly)
+                        if (!multiple || iconOnly)
                           IconButton(
                             key: const Key('changeSources'),
-                            tooltip: 'Change selection',
+                            tooltip: batch
+                                ? 'Change selection'
+                                : 'Choose different files',
                             style: IconButton.styleFrom(
                               backgroundColor: const Color(0xaa000000),
                               foregroundColor: Colors.white,
                               minimumSize: const Size.square(44),
                             ),
                             onPressed: change,
-                            icon: const Icon(
-                              CupertinoIcons.rectangle_stack,
+                            icon: Icon(
+                              batch
+                                  ? CupertinoIcons.rectangle_stack
+                                  : CupertinoIcons.arrow_left_right,
                               size: 22,
                             ),
                           )
-                        else if (multiple)
+                        else
                           TextButton(
                             key: const Key('changeSources'),
                             style: TextButton.styleFrom(
