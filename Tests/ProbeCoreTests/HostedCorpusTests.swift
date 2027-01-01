@@ -192,7 +192,7 @@ final class HostedCorpusTests: XCTestCase {
                     for key in allowed.sorted() where message.contains(key) { print("QA_STATE field-\(key)") }
                     XCTFail("Field transaction \(id) failed at \(reason)")
                     XCTAssertFalse(fm.fileExists(atPath: out.path), id)
-                    guard boundaries else { break }
+                    guard boundaries || step == 0 else { break }
                     var visitedLocation = false
                     let location: Set<String> = ["latitude", "longitude", "altitude"]
                     for key in patch.values.keys.sorted() {
@@ -211,6 +211,7 @@ final class HostedCorpusTests: XCTestCase {
                             print("QA_STATE isolated-\(id)-\(key)-\(category(error))")
                         }
                     }
+                    if !boundaries { break }
                 }
             }
             XCTAssertEqual(try WholeFileDigest.sha256(input), initialHash)

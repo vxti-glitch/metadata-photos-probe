@@ -5,7 +5,7 @@ run_instrument() {
   local tool="$1" path="$RUNNER_TEMP/instrument-$1" code=0
   phase "build-$tool" python3 scripts/qa/bounded.py 280 swift build --build-tests --scratch-path "$path" --disable-swift-testing --sanitize="$tool" || return 1
   phase "$tool" python3 scripts/qa/bounded.py 165 swift test --skip-build --scratch-path "$path" --disable-swift-testing --enable-xctest --sanitize="$tool" \
-    --filter 'ProbeCoreTests/test(DateOnlyItemGeneratedByImageIO|EditorPhotoReadbackSamples|OnlyTheCompleteDatePacket|ImageIOBylineMirrors)|PNGScreenshotTests|ExclusiveOutputTests|CompactDirectoryTests|FullMetadataTests|LocationAndContainerTests|IntegrityPolicyTests|MetadataIdentityTests|StoredMediaArchiveTests|RetainedMetadataDiagnosticsTests' || code=1
+    --filter 'ProbeCoreTests/test(DateOnlyItemGeneratedByImageIO|EditorPhotoReadbackSamples|OnlyTheCompleteDatePacket|ImageIOBylineMirrors|JPEGWithoutMetadataHandlesNewTextProperties)|PNGScreenshotTests|ExclusiveOutputTests|CompactDirectoryTests|FullMetadataTests|LocationAndContainerTests|IntegrityPolicyTests|MetadataIdentityTests|StoredMediaArchiveTests|RetainedMetadataDiagnosticsTests' || code=1
   python3 scripts/qa/require_tests.py "$QA_PRIVATE/$tool.log" 28 || code=1
   phase "inspect-$tool" python3 scripts/qa/sanitizers.py "$tool" "$path" || code=1
   return "$code"

@@ -547,6 +547,40 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertEqual(cleared.outputInspection.structure, result.sourceInspection.structure)
     }
 
+    func testJPEGWithoutMetadataHandlesNewTextProperties() async throws {
+        let original = folder.appendingPathComponent("generated.jpeg")
+        try makeImage(original, type: UTType.jpeg.identifier, orientation: 1, lens: nil, includeDate: false)
+        let layout = try StillContainerMetadata.layout(original, kind: .jpeg)
+        var bytes = try Data(contentsOf: original)
+        let start = Int(layout.region.offset)
+        bytes.removeSubrange(start..<(start + Int(layout.region.length)))
+        let source = folder.appendingPathComponent("plain.jpeg")
+        try bytes.write(to: source)
+        let plain = try StillContainerMetadata.layout(source, kind: .jpeg)
+        XCTAssertNil(plain.exif)
+        XCTAssertFalse(plain.competingMetadata)
+        for (key,value) in [
+            ("artist","Studio Test"), ("description","An image"), ("copyright","A studio"),
+            ("title","A story"), ("keywords","Test"), ("author","A person"),
+            ("comments","Testing"), ("software","Original Test")
+        ] {
+            let patch = MetadataPatch(values: [key: .string(value)])
+            let copy = folder.appendingPathComponent(key + ".jpeg")
+            try StillContainerMetadata.write(source: source, output: copy, kind: .jpeg, patch: patch)
+            let result = try await MediaIntegrity.compareMetadata(source: source, output: copy, patch: patch,
+                                                                    integrityPolicy: .allowAdditionalMetadataChanges)
+            for item in result.checks where item.status == .failed {
+                let tag = item.name == "ImageIO non-target properties" ? "properties" :
+                    item.name == "new EXIF bytes" ? "bytes" : "other"
+                print("QA_STATE jpeg-\(key)-\(tag)")
+            }
+            if result.status == .mismatch { try pngDiagnostics(source, copy, key: "jpeg-" + key) }
+            XCTAssertNotEqual(result.status, .mismatch, key)
+            try patch.validateReadback(try await MetadataEngine.inspect(copy))
+        }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testDateOnlyItemGeneratedByImageIO() throws {
         let url = folder.appendingPathComponent("dated.heic")
         try makeImage(url, type: UTType.heic.identifier, orientation: 6)
