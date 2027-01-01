@@ -160,6 +160,8 @@ class _MetadataFormState extends State<MetadataForm>
   bool _viewingExistingCopy = false;
   Map<String, String?> _processingIdsBefore = {};
   Set<String> _attemptedBatchIds = {};
+  final _checkAnchor = GlobalKey();
+  final _batchResults = ScrollController();
   bool _acknowledgeBatchExport = false;
   String? _acknowledgedBatchOutputs;
   bool _quickDateSelected = false;
@@ -325,6 +327,7 @@ class _MetadataFormState extends State<MetadataForm>
   void dispose() {
     _appliedTimer?.cancel();
     _tabController.dispose();
+    _batchResults.dispose();
     widget.controller.removeListener(_refresh);
     for (final c in inputs.values) {
       c.dispose();

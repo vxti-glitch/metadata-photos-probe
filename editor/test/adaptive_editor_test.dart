@@ -128,6 +128,14 @@ void main() {
       await t.tap(find.byKey(const Key('primaryreviewAction')));
       await t.pumpAndSettle();
       visible('exportFiles');
+      visible('reviewChecks');
+      await t.tap(find.byKey(const Key('reviewChecks')));
+      await t.pumpAndSettle();
+      final choice = find.byKey(const Key('acknowledge'));
+      expect(choice.hitTestable(), findsOneWidget);
+      expect(t.widget<CheckboxListTile>(choice).value, isFalse);
+      await t.tap(choice);
+      await t.pumpAndSettle();
       visible('shareFiles');
       visible('primaryresultAction');
       expect(find.text('Copy created'), findsOneWidget);

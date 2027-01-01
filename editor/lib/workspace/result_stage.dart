@@ -168,7 +168,9 @@ extension _ResultStage on _MetadataFormState {
       )) ...[
         const SizedBox(height: 8),
         Text(
-          'Some preservation checks have limited verification. Review each copy’s Details before exporting.',
+          _acknowledgeBatchExport
+              ? 'Limitations accepted. See Details on each copy.'
+              : 'Some checks couldn’t run. Review the limitations in Details on each copy.',
           key: const Key('batchVerificationNotice'),
           style: TextStyle(color: AppTheme.of(context).muted, fontSize: 13),
         ),
@@ -210,20 +212,20 @@ extension _ResultStage on _MetadataFormState {
       if (withOutput.any(
         (session) => session.processing!.integrity.needsAcknowledgment,
       ))
-        CheckboxListTile(
-          key: const Key('acknowledgeBatchExport'),
-          value: _acknowledgeBatchExport,
-          onChanged: controller.busy
-              ? null
-              : (value) => _updateDraft(() {
-                  _acknowledgeBatchExport = value ?? false;
-                  _acknowledgedBatchOutputs = _acknowledgeBatchExport
-                      ? _batchOutputSignature()
-                      : null;
-                }),
-          title: const Text('Accept the listed limitations for ready copies'),
-          subtitle: const Text(
-            'Review each copy’s checks and limitations in Details before exporting.',
+        KeyedSubtree(
+          key: _checkAnchor,
+          child: CheckboxListTile(
+            key: const Key('acknowledgeBatchExport'),
+            value: _acknowledgeBatchExport,
+            onChanged: controller.busy
+                ? null
+                : (value) => _updateDraft(() {
+                    _acknowledgeBatchExport = value ?? false;
+                    _acknowledgedBatchOutputs = _acknowledgeBatchExport
+                        ? _batchOutputSignature()
+                        : null;
+                  }),
+            title: const Text('Accept the listed limitations for ready copies'),
           ),
         ),
     ];
@@ -238,6 +240,7 @@ extension _ResultStage on _MetadataFormState {
       // one hundred files need a manual acknowledgment.
       return ListView.builder(
         key: const Key('batchResultList'),
+        controller: _batchResults,
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         itemCount: sessions.length + 1,
         itemBuilder: (context, index) {
@@ -287,10 +290,12 @@ extension _ResultStage on _MetadataFormState {
       WorkStage.running => ('Processing…', Icons.hourglass_empty, theme.accent),
       WorkStage.completed when output != null => (
         '${output.outputDisplayName ?? 'Processed copy'}\n${_viewingExistingCopy ? 'Saved copy' : 'Copy created'} · ${_integrityStatusLabel(output.integrity)}',
-        output.integrity.hasAdditionalDetailsWarning
+        output.integrity.hasAdditionalDetailsWarning ||
+                output.integrity.needsAcknowledgment
             ? Icons.info_outline
             : Icons.check_circle_outline,
-        output.integrity.hasAdditionalDetailsWarning
+        output.integrity.hasAdditionalDetailsWarning ||
+                output.integrity.needsAcknowledgment
             ? theme.warning
             : theme.accent,
       ),

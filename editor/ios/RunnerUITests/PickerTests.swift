@@ -152,12 +152,25 @@ final class PickerTests: JourneyBase {
             if !item("Copy created").exists { app.swipeUp() }
             see("Copy created", "per-file")
             moment("batch-items")
+            if item("Review checks", exact: true).exists {
+                tap("Review checks", "batch-review-checks", exact: true)
+                let consent = see("Accept the listed limitations for ready copies", "batch-confirmation")
+                XCTAssertTrue(consent.isHittable)
+                XCTAssertFalse(item("Export 2 copies").isEnabled)
+                moment("batch-checks")
+                consent.tap()
+                XCTAssertTrue(see("Export 2 copies", "batch-can-save").isEnabled)
+                moment("batch-accepted")
+            }
         } else {
             see(ready, "result", timeout: 50)
             moment("result")
             let export = see("Export to Files", "export")
             if !export.isEnabled {
-                let accept = untilHittable("I accept these limitations", "acknowledge", tries: 12)
+                tap("Review checks", "review-checks", exact: true)
+                let accept = see("I accept these limitations", "acknowledge")
+                XCTAssertTrue(accept.isHittable)
+                XCTAssertFalse(export.isEnabled)
                 moment("checks")
                 accept.tap()
                 XCTAssertTrue(export.isEnabled)

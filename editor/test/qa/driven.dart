@@ -398,6 +398,9 @@ class _Drive {
       await shot('$group-result');
       if (out.integrity.needsAcknowledgment) {
         check(!c.canExport, 'held-$group');
+        await tap('reviewChecks');
+        await shot('$group-checks');
+        check(!c.canExport && !c.acknowledged, 'held-review-$group');
         await tap('acknowledge');
         await waitFor(() => c.acknowledged && c.canExport);
         await shot('$group-accepted');

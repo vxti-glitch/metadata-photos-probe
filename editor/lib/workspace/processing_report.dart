@@ -58,12 +58,12 @@ extension _ProcessingReport on _MetadataFormState {
               Icon(
                 isMismatch
                     ? Icons.error_outline_rounded
-                    : hasWarning
+                    : hasWarning || needsAck
                     ? Icons.info_outline_rounded
                     : Icons.check_circle_outline_rounded,
                 color: isMismatch
                     ? AppTheme.of(context).error
-                    : hasWarning
+                    : hasWarning || needsAck
                     ? AppTheme.of(context).warning
                     : AppTheme.of(context).accent,
                 size: 22,
@@ -116,7 +116,9 @@ extension _ProcessingReport on _MetadataFormState {
                       Expanded(
                         child: Text(
                           output.autoExportFolder == null
-                              ? 'Held in the app. Review the checks, then choose where to save.'
+                              ? needsAck && !controller.acknowledged
+                                    ? 'Held in the app. Review the checks, then choose where to save.'
+                                    : 'Held in the app. Choose where to save your copy.'
                               : 'Saved to: ${output.autoExportFolder}',
                           style: TextStyle(
                             fontSize: 11,
@@ -164,6 +166,7 @@ extension _ProcessingReport on _MetadataFormState {
             for (final text in output.integrity.limitations)
               Footnote(output.integrity.limitationSummary(text)),
             Material(
+              key: _checkAnchor,
               color: Colors.transparent,
               child: CheckboxListTile(
                 key: const Key('acknowledge'),

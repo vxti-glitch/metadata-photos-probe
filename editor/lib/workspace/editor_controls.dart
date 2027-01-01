@@ -158,6 +158,31 @@ extension _EditorControls on _MetadataFormState {
     );
   }
 
+  Future<void> _showChecks() async {
+    // A long batch may have recycled the first row with the confirmation.
+    if (_checkAnchor.currentContext == null && _batchResults.hasClients) {
+      _batchResults.jumpTo(0);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    final anchor = _checkAnchor.currentContext;
+    if (anchor == null || !anchor.mounted) return;
+    await Scrollable.ensureVisible(
+      anchor,
+      alignment: .76,
+      duration: MediaQuery.disableAnimationsOf(anchor)
+          ? Duration.zero
+          : const Duration(milliseconds: 230),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Widget _reviewChecksButton() => TextButton(
+    key: const Key('reviewChecks'),
+    onPressed: widget.controller.busy ? null : _showChecks,
+    child: const Text('Review checks', textAlign: TextAlign.center),
+  );
+
   List<Widget> _resultFooterActions() {
     final c = widget.controller;
     final preferred = c.bridge is DeliveryService
@@ -256,24 +281,32 @@ extension _EditorControls on _MetadataFormState {
           spacing: 4,
           runSpacing: 0,
           children: [
-            TextButton.icon(
-              key: const Key('shareFiles'),
-              onPressed: !canExport
-                  ? null
-                  : needsOptions([current], secondary)
-                  ? () => handoff([current], secondary, options: true)
-                  : () => handoff([current], secondary),
-              icon: Icon(
-                preferred == Destination.share
-                    ? Icons.folder_open
-                    : Icons.ios_share_outlined,
+            if (!canExport &&
+                isNew &&
+                !output.integrity.hasMismatch &&
+                !output.needsRecheck &&
+                output.integrity.needsAcknowledgment &&
+                !c.acknowledged)
+              _reviewChecksButton()
+            else
+              TextButton.icon(
+                key: const Key('shareFiles'),
+                onPressed: !canExport
+                    ? null
+                    : needsOptions([current], secondary)
+                    ? () => handoff([current], secondary, options: true)
+                    : () => handoff([current], secondary),
+                icon: Icon(
+                  preferred == Destination.share
+                      ? Icons.folder_open
+                      : Icons.ios_share_outlined,
+                ),
+                label: Text(
+                  preferred == Destination.share
+                      ? 'Export to Files'
+                      : 'Share copy',
+                ),
               ),
-              label: Text(
-                preferred == Destination.share
-                    ? 'Export to Files'
-                    : 'Share copy',
-              ),
-            ),
             TextButton(
               key: const Key('primaryresultAction'),
               onPressed: widget.controller.busy ? null : _returnToEdit,
@@ -322,26 +355,36 @@ extension _EditorControls on _MetadataFormState {
         spacing: 4,
         runSpacing: 0,
         children: [
-          TextButton.icon(
-            key: const Key('shareReadyBatchCopies'),
-            onPressed: canExport
-                ? needsOptions(outputs, secondary)
-                      ? () => handoff(outputs, secondary, options: true)
-                      : () => handoff(outputs, secondary)
-                : null,
-            icon: Icon(
-              preferred == Destination.share
-                  ? Icons.folder_open
-                  : Icons.ios_share_outlined,
+          if (!canExport &&
+              !_acknowledgeBatchExport &&
+              outputs.any(
+                (s) =>
+                    !s.processing!.needsRecheck &&
+                    !s.processing!.integrity.hasMismatch &&
+                    s.processing!.integrity.needsAcknowledgment,
+              ))
+            _reviewChecksButton()
+          else
+            TextButton.icon(
+              key: const Key('shareReadyBatchCopies'),
+              onPressed: canExport
+                  ? needsOptions(outputs, secondary)
+                        ? () => handoff(outputs, secondary, options: true)
+                        : () => handoff(outputs, secondary)
+                  : null,
+              icon: Icon(
+                preferred == Destination.share
+                    ? Icons.folder_open
+                    : Icons.ios_share_outlined,
+              ),
+              label: Text(
+                preferred == Destination.share
+                    ? 'Export to Files'
+                    : count == 0
+                    ? 'Share copies'
+                    : 'Share $copies',
+              ),
             ),
-            label: Text(
-              preferred == Destination.share
-                  ? 'Export to Files'
-                  : count == 0
-                  ? 'Share copies'
-                  : 'Share $copies',
-            ),
-          ),
           TextButton(
             key: const Key('primaryresultAction'),
             onPressed: widget.controller.busy ? null : _returnToEdit,
