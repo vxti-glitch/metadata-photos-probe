@@ -19,11 +19,20 @@ final class PresentationTests: JourneyBase {
             photos.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray))
                 .allElementsBoundByIndex.first { $0.isHittable && $0.isEnabled }
         }
-        if !has("Library"), let start = button(["Continue", "Get Started"]) {
-            moment("intro")
-            start.tap()
-            print("QA_TAP welcome")
+        func dismissIntroduction() {
+            // Photos presents its first-run sheet after showing the grid. During
+            // that transition the library tab still exists behind the sheet.
+            let next = photos.buttons.matching(
+                NSPredicate(format: "label IN[c] %@", ["Continue", "Get Started"] as NSArray)
+            ).firstMatch
+            if next.waitForExistence(timeout: 10), next.isHittable, next.isEnabled {
+                moment("intro")
+                next.tap()
+                print("QA_TAP welcome")
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+            }
         }
+        dismissIntroduction()
         if let library = button(["Library"]) {
             library.tap()
             print("QA_TAP library")
@@ -34,12 +43,29 @@ final class PresentationTests: JourneyBase {
             return XCTFail("Missing video in disposable Photos")
         }
         moment("library")
-        let cells = videos.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.width > 10 }
-        guard let clip = cells.last else {
+        func visibleMovie() -> XCUIElement? {
+            let screen = photos.frame
+            return videos.allElementsBoundByIndex.first {
+                let rect = $0.frame
+                return rect.width > 35 && rect.width < screen.width / 2 &&
+                    rect.height > 35 && screen.contains(CGPoint(x: rect.midX, y: rect.midY))
+            }
+        }
+        if visibleMovie()?.isHittable != true { dismissIntroduction() }
+        guard let clip = visibleMovie() else {
             moment("missing-cell")
             return XCTFail("Cannot select sample")
         }
-        clip.tap()
+        if clip.isHittable {
+            clip.tap()
+        } else {
+            // The same view-service quirk as PHPicker. Derive the point
+            // from the visible video cell and require independent Info proof.
+            let rect = clip.frame
+            photos.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: rect.midX, dy: rect.midY)).tap()
+            print("QA_LIMIT photo-cell-bounds")
+        }
         print("QA_TAP sample")
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         moment("video")

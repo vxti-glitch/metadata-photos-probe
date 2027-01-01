@@ -390,11 +390,14 @@ def verify_lines(row, folder, stages=None):
     expect(
         not row["absentStages"] and set(sources) == stages, "incomplete Runner coverage"
     )
-    for hit, total in sources.values():
+    for stage, (hit, total) in sources.items():
+        # XCUITest opens Photos itself here, not the app under test.
+        minimum = 0 if stage == "gallery" else 1
         expect(
             type(hit) is int
             and type(total) is int
-            and 0 < hit <= summary["covered"]
+            and minimum <= hit <= summary["covered"]
+            and total > 0
             and hit <= total <= summary["lines"],
             "Runner profile counts",
         )

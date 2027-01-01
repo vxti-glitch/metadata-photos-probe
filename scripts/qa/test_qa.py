@@ -152,6 +152,15 @@ class LineReports(unittest.TestCase):
                 self.assertRaises(
                     ValueError, receipts.verify_lines, item | delta, Path(d), {"layout"}
                 )
+            gallery = item | {"sources": {"gallery": [0, 2], "added": [1, 2]}}
+            receipts.verify_lines(gallery, Path(d), {"gallery", "added"})
+            self.assertRaises(
+                ValueError,
+                receipts.verify_lines,
+                gallery | {"sources": {"gallery": [1, 2], "added": [0, 2]}},
+                Path(d),
+                {"gallery", "added"},
+            )
             path.write_text("let ok = true\n")
             self.assertRaises(
                 ValueError, receipts.verify_lines, item, Path(d), {"layout"}
