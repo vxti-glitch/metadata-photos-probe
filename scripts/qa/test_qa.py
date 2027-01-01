@@ -18,6 +18,7 @@ import driven
 import evidence
 import field_checks as f
 import frames
+import line_coverage
 import local
 import numpy as np
 import picker_outputs
@@ -36,6 +37,64 @@ CHECK = dict(
     QA_MODE="Visual",
     QA_LANE="small",
 )
+
+
+class LineReports(unittest.TestCase):
+    def test_archive_ignores_columns_noncode_and_unselected_sources(self):
+        input = (
+            "/a.swift:\n  1: *\n 2: 0\n 3: 10 [\n(1,4,0)\n]\n 4: 0\n/b.swift:\n 1: 20\n"
+        )
+        self.assertEqual(
+            line_coverage.file_index(input, {"/a.swift"}),
+            {"/a.swift": {2: False, 3: True, 4: False}},
+        )
+        detail = "SF:a.swift\nDA:2,0\nDA:3,10\nDA:4,0\nend_of_record\nSF:b.swift\nDA:1,20\nend_of_record\n"
+        self.assertEqual(
+            line_coverage.lcov(detail, {"a.swift"}),
+            {"a.swift": {2: False, 3: True, 4: False}},
+        )
+
+    def test_nested_conditions_and_aggregate_count_production_once(self):
+        code = "func f() {\n#if targetEnvironment(simulator)\nfoo()\n#if EDITOR_REMOTE_QA\nbar()\n#endif\n#else\nrelease()\n#endif\n}\n"
+        with TemporaryDirectory() as td:
+            path = Path(td) / "App.swift"
+            path.write_text(code)
+            files = {str(path): (3, 4)}
+
+            def collect(last):
+                return line_coverage.gather(
+                    files,
+                    {str(path): {1: not last, 3: True, 5: True, 10: last}},
+                    path.parent,
+                    True,
+                )
+
+            a, b = collect(False), collect(True)
+            self.assertEqual(a["omittedSimulatorOnly"], {"App.swift": [3, 5]})
+            self.assertEqual(a["perFile"]["App.swift"]["missing"], [10])
+            c = line_coverage.merge([a, a, b])
+            self.assertEqual((c["lines"], c["covered"]), (2, 2))
+            c["perFile"]["App.swift"]["covered"] = 1
+            with self.assertRaises(ValueError):
+                line_coverage.merge([c])
+            with self.assertRaises(ValueError):
+                line_coverage.excluded("#if OTHER\n#endif")
+
+    def test_known_runner_build_flags_only(self):
+        omitted = {
+            p.name
+            for p in line_coverage.IOS.glob("*.swift")
+            if line_coverage.excluded(p.read_text(encoding="utf-8"))
+        }
+        self.assertEqual(
+            omitted,
+            {
+                "AppDelegate.swift",
+                "ZlarpLicenseService.swift",
+                "WorkspaceDiagnostics.swift",
+                "NativeMediaBridge.swift",
+            },
+        )
 
 
 class DriverEvents(unittest.TestCase):
@@ -171,7 +230,7 @@ class Isolation(Scratch):
         for m in controller.REMOTE_MODES:
             jobs = matrix(m)["include"]
             self.assertTrue(jobs)
-            self.assertEqual(len(set(j["lane"] for j in jobs)), len(jobs))
+            self.assertEqual(len(set((j["lane"], j["host"]) for j in jobs)), len(jobs))
             for j in jobs:
                 self.assertIn(j["host"], ("macos-15", "macos-26"))
                 self.assertLessEqual(j["timeout"], 90)
@@ -181,6 +240,9 @@ class Isolation(Scratch):
             set(j["lane"] for j in matrix("Visual")["include"]),
         )
         self.assertEqual(matrix("All")["include"][-4:], matrix("Visual")["include"])
+        for mode in ("Modern", "Documents"):
+            for job in matrix(mode)["include"]:
+                self.assertIn(job, matrix("All")["include"])
         for m in ("release live", "", "publish"):
             self.assertRaises(ValueError, matrix, m)
             self.assertRaises(ValueError, local.local_plan, m)

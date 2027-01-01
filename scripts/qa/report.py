@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import line_coverage
 import receipts
 from local import TOOLS, load, save
 from remote import REPO
@@ -136,12 +137,18 @@ def compile_results(folder):
             continue
         info = read(d / "inventory.json")
         lane = info.get("QA_LANE", "unknown")
+        job_name = lane + " / " + info.get("QA_HOST", "")
+        if info.get("QA_HOST") == "macos-26" and lane in {
+            "native",
+            "corpus",
+            "interruption",
+            "simulator",
+        }:
+            lane += "-26"
         summary = read(d / "summary.json")
         tests = read(d / "tests.json")
         metrics = read(d / "metrics.json")
-        job = next(
-            (j for j in run.get("jobs", []) if j["name"].split(" / ")[0] == lane), {}
-        )
+        job = next((j for j in run.get("jobs", []) if j["name"] == job_name), {})
         path = relative(folder, d)
         lanes.append(
             dict(
@@ -244,6 +251,17 @@ def compile_results(folder):
                 inspection=relative(folder, idx) if idx.exists() else "",
             )
             clips.append(clip)
+    for prefix in ("Swift · Simulator Runner", "Swift · macOS ProbeCore"):
+        samples = [
+            v
+            for name, v in coverage.items()
+            if name.startswith(prefix)
+            and all(
+                isinstance(r, dict) and "ranges" in r for r in v["perFile"].values()
+            )
+        ]
+        if len(samples) > 1:
+            coverage[prefix + " · union"] = line_coverage.merge(samples)
     totals = {}
     for layer in sorted(set(r["layer"] for r in items)):
         rows = [r for r in items if r["layer"] == layer]
@@ -425,7 +443,7 @@ def markdown(folder, r):
     cov = [
         "# Production line coverage",
         header,
-        "Lines use separate denominators for Flutter LCOV, SwiftPM and Xcode. Instrumented scopes and platforms overlap. Generated Dart files are excluded from the displayed ratio.",
+        "Lines use separate denominators for Flutter LCOV, SwiftPM and Xcode. Instrumented scopes and platforms overlap. Generated Dart files are excluded from the displayed ratio. Swift unions count the same source line once per module, using only recorded executable lines on this revision. The Runner denominator excludes simulator-only arms. Release-only branches need separate checks.",
     ]
     for name, v in r["coverage"].items():
         cov.append("## " + name + " · " + ratio(v))
@@ -438,7 +456,7 @@ def markdown(folder, r):
                     [file, ratio(d), ", ".join(map(str, d.get("missing", []))) or "—"]
                 )
         if data:
-            cov.append(mdtable(["File", "Lines", "Uncovered Dart lines"], data))
+            cov.append(mdtable(["File", "Lines", "Uncovered lines"], data))
         if v.get("absent"):
             cov.append("Absent from trace · " + ", ".join(v["absent"]))
     cov += review.get("coverageNotes", [])

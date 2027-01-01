@@ -89,27 +89,18 @@ if (private / "providers.json").is_file():
 if (private / "process.json").is_file():
     summary["process"] = json.loads((private / "process.json").read_bytes())
 (private / "metrics.json").write_text(json.dumps(summary))
-if read("code-coverage"):
-    files = {}
-    for target in json.loads(read("code-coverage"))["targets"]:
-        for f in target["files"]:
-            if (
-                "/editor/ios/Runner/" in f["path"] or "/Sources/ProbeCore/" in f["path"]
-            ) and f["path"].endswith(".swift"):
-                files[f["path"]] = (int(f["coveredLines"]), int(f["executableLines"]))
-    ios = {}
-    for module in ("Runner", "ProbeCore"):
-        subset = [v for k, v in files.items() if "/" + module + "/" in k]
-        ios[module] = dict(
-            covered=sum(v[0] for v in subset),
-            lines=sum(v[1] for v in subset),
-            files=len(subset),
-            perFile={
-                Path(k).name: list(value)
-                for k, value in files.items()
-                if "/" + module + "/" in k
-            },
-        )
+if os.environ["QA_MODE"] in {
+    "Simulator",
+    "Places",
+    "Documents",
+    "Visual",
+    "Keychain",
+    "Pickers",
+    "Admission",
+}:
+    from line_coverage import simulator
+
+    ios = {"Runner": simulator(private)}
     (private / "ios-coverage.json").write_text(json.dumps(ios))
     if not ios["Runner"]["covered"]:
         raise ValueError("Missing app Swift coverage")

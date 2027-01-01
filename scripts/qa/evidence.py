@@ -166,25 +166,9 @@ def swift_coverage():
     output = subprocess.check_output(
         ["swift", "test", "--show-codecov-path", "--enable-code-coverage"], text=True
     ).strip()
-    files = json.loads(Path(output).read_text())["data"][0]["files"]
-    measured = [
-        f["summary"]["lines"] for f in files if "/Sources/ProbeCore/" in f["filename"]
-    ]
-    if not measured:
-        raise ValueError("Swift coverage was empty")
-    return dict(
-        covered=sum(i["covered"] for i in measured),
-        lines=sum(i["count"] for i in measured),
-        files=len(measured),
-        perFile={
-            Path(f["filename"]).name: [
-                f["summary"]["lines"]["covered"],
-                f["summary"]["lines"]["count"],
-            ]
-            for f in files
-            if "/Sources/ProbeCore/" in f["filename"]
-        },
-    )
+    from line_coverage import swift
+
+    return swift(output)
 
 
 def emit():

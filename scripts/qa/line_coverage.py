@@ -1,0 +1,211 @@
+"""Python 3.12 · line_coverage.py · Reconcile executable Swift lines without publishing profiles."""
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+IOS = ROOT / "editor/ios/Runner"
+MAC = ROOT / "Sources/ProbeCore"
+
+
+def excluded(source):
+    """Return active simulator-only arm lines. Fail if a new conditional needs interpretation."""
+    guards = []
+    omit = set()
+    for line, text in enumerate(source.splitlines(), 1):
+        stripped = text.strip()
+        if stripped.startswith("#if "):
+            if (
+                "targetEnvironment(simulator)" not in stripped
+                and "EDITOR_REMOTE_QA" not in stripped
+            ):
+                raise ValueError("Review new Runner build condition")
+            guards.append(True)
+        elif stripped == "#else":
+            guards[-1] = not guards[-1]
+        elif stripped.startswith("#elseif"):
+            raise ValueError("Review new Runner build alternatives")
+        elif stripped == "#endif":
+            guards.pop()
+        if any(guards):
+            omit.add(line)
+    if guards:
+        raise ValueError("Incomplete Runner conditional")
+    return omit
+
+
+def numbers(block):
+    """The '*' line marker has no executable region. Ignore column subranges."""
+    return {
+        int(n): int(count) > 0
+        for n, count in re.findall(r"^\s*(\d+):\s+(\d+)(?=\s|$)", block, re.M)
+    }
+
+
+def file_index(block, names):
+    found = {}
+    target = None
+    for raw in block.splitlines():
+        line = raw.strip()
+        if line.startswith("/"):
+            file = line.removesuffix(":")
+            target = found.setdefault(file, {}) if file in names else None
+        elif target is not None:
+            target.update(numbers(line))
+    return found
+
+
+def lcov(data, names):
+    result = {}
+    target = None
+    for line in data.splitlines():
+        if line.startswith("SF:"):
+            name = line[3:]
+            target = result.setdefault(name, {}) if name in names else None
+        elif line == "end_of_record":
+            target = None
+        elif target is not None and line.startswith("DA:"):
+            n, count, *_ = line[3:].split(",")
+            target[int(n)] = target.get(int(n), False) or int(count) > 0
+    return result
+
+
+def interval(values):
+    runs = []
+    for value in sorted(values):
+        if runs and runs[-1][-1] + 1 == value:
+            runs[-1][-1] = value
+        else:
+            runs.append([value, value])
+    return runs
+
+
+def summarize(lines):
+    result = {}
+    for name, entries in sorted(lines.items()):
+        result[name] = dict(
+            covered=sum(entries.values()),
+            lines=len(entries),
+            missing=[k for k in sorted(entries) if not entries[k]],
+            ranges=interval(entries),
+        )
+    return dict(
+        covered=sum(v["covered"] for v in result.values()),
+        lines=sum(v["lines"] for v in result.values()),
+        files=len(result),
+        perFile=result,
+    )
+
+
+def merge(reports):
+    aggregate = {}
+    for row in reports:
+        for name, data in row["perFile"].items():
+            misses = set(data["missing"])
+            executable = {n for a, b in data["ranges"] for n in range(a, b + 1)}
+            if (
+                not misses <= executable
+                or len(executable) != data["lines"]
+                or len(executable - misses) != data["covered"]
+            ):
+                raise ValueError("Invalid coverage denominator")
+            target = aggregate.setdefault(name, {})
+            for line in executable:
+                target[line] = target.get(line, False) or line not in misses
+    return summarize(aggregate)
+
+
+def gather(files, counts, folder, clean):
+    result, removed = {}, {}
+    sources = {p.name: p for p in folder.glob("*.swift")}
+    for name, expected in files.items():
+        base = Path(name).name
+        if base in result or base not in sources:
+            raise ValueError("Unrecognized or duplicated production source")
+        entries = counts.get(name, {})
+        if (sum(entries.values()), len(entries)) != expected:
+            print(
+                "QA_MISS counts-" + base.split(".")[0],
+                (sum(entries.values()), len(entries)),
+                expected,
+            )
+            raise ValueError("Line counts differ from instrument report")
+        code = sources[base].read_text(encoding="utf-8")
+        if entries and (min(entries) < 1 or max(entries) > len(code.splitlines())):
+            raise ValueError("Coverage outside source")
+        skip = excluded(code) if clean else set()
+        ignored = set(entries) & skip
+        if ignored:
+            removed[base] = sorted(ignored)
+        result[base] = {k: v for k, v in entries.items() if k not in skip}
+    if set(result) != set(sources):
+        raise ValueError("Some source files absent from coverage")
+    return {**summarize(result), "omittedSimulatorOnly": removed}
+
+
+def tool(*args):
+    return subprocess.check_output(["xcrun", *args], text=True, timeout=90)
+
+
+def swift(output):
+    path = Path(output)
+    files = json.loads(path.read_text())["data"][0]["files"]
+    expected = {
+        f["filename"]: (
+            f["summary"]["lines"]["covered"],
+            f["summary"]["lines"]["count"],
+        )
+        for f in files
+        if "/Sources/ProbeCore/" in f["filename"]
+    }
+    (executable,) = path.parent.parent.glob(
+        "*PackageTests.xctest/Contents/MacOS/*PackageTests"
+    )
+    (profile,) = path.parent.glob("*.profdata")
+    lines = tool(
+        "llvm-cov", "export", "-format=lcov", "-instr-profile", profile, executable
+    )
+    return gather(expected, lcov(lines, expected), MAC, False)
+
+
+def archive(bundle):
+    report = json.loads(tool("xccov", "view", "--report", "--json", bundle))
+    files = {}
+    for t in report["targets"]:
+        for f in t["files"]:
+            if "/editor/ios/Runner/" in f["path"] and f["path"].endswith(".swift"):
+                pair = (int(f["coveredLines"]), int(f["executableLines"]))
+                if files.setdefault(f["path"], pair) != pair:
+                    raise ValueError("Conflicting Runner target lines")
+    if not files:
+        return None
+    data = file_index(tool("xccov", "view", "--archive", bundle), files)
+    for name, expected in files.items():
+        entries = data.get(name, {})
+        if (sum(entries.values()), len(entries)) != expected:
+            data[name] = numbers(
+                tool("xccov", "view", "--archive", "--file", name, bundle)
+            )
+    return gather(files, data, IOS, True)
+
+
+def simulator(folder):
+    rows = {}
+    missing = []
+    for bundle in sorted(folder.glob("*.xcresult")):
+        if not re.fullmatch(r"[a-z-]+", bundle.stem):
+            raise ValueError("Invalid stage")
+        result = archive(bundle)
+        if result:
+            rows[bundle.stem] = result
+        else:
+            missing.append(bundle.stem)
+    if not rows or ("native" in missing):
+        raise ValueError("Missing Runner results")
+    merged = merge(rows.values())
+    merged["sources"] = {name: [d["covered"], d["lines"]] for name, d in rows.items()}
+    merged["omittedSimulatorOnly"] = next(iter(rows.values()))["omittedSimulatorOnly"]
+    merged["absentStages"] = missing
+    return merged

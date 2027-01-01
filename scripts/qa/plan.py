@@ -5,6 +5,10 @@ from pathlib import Path
 
 
 def matrix(mode):
+    if mode == "Coverage":
+        return {
+            "include": [matrix("Quick")["include"][0], *matrix("Layout")["include"]]
+        }
     if mode == "Upgrade":
         return {
             "include": [
@@ -57,6 +61,8 @@ def matrix(mode):
             )
         if mode == "All":
             suite.extend(matrix("Upgrade")["include"])
+            suite.extend(matrix("Modern")["include"])
+            suite.extend(matrix("Documents")["include"])
         suite.extend(matrix("Visual" if mode == "All" else "Layout")["include"])
         return {"include": suite}
     if mode == "ModernMedia":
