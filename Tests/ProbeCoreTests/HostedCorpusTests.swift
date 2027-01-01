@@ -69,38 +69,6 @@ final class HostedCorpusTests: XCTestCase {
         guard CGImageDestinationFinalize(destination) else { throw ProbeError.writeFailed("HEIC encoder") }
     }
 
-    private func pngDiagnostics(_ source: URL, _ output: URL, key: String) throws {
-        // ImageIO synthesizes fields in more than one namespace. Print only
-        // schema tokens and equality flags, never metadata or source keys.
-        func properties(_ url: URL) throws -> [String: Any] {
-            let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
-            return try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any])
-        }
-        let old = try properties(source)
-        let new = try properties(output)
-        for (label, id) in [
-            ("png", kCGImagePropertyPNGDictionary), ("iptc", kCGImagePropertyIPTCDictionary),
-            ("tiff", kCGImagePropertyTIFFDictionary), ("exif", kCGImagePropertyExifDictionary),
-        ] {
-            let left = (old[id as String] as? [String: Any]) ?? [String: Any]()
-            let right = (new[id as String] as? [String: Any]) ?? [String: Any]()
-            let fields = ["Author", "Copyright", "Description", "Title", "CreationTime",
-                          "ModificationTime", "Software", "Comment", "Keywords", "DateTime",
-                          "Artist", "ImageDescription", "Byline", "Caption/Abstract", "CopyrightNotice",
-                          "Rating", "HostComputer", "Time", "DateCreated", "Source", "Disclaimer"]
-            var others = 0
-            for name in Set(left.keys).union(right.keys).sorted() {
-                let a = left[name] as? NSObject, b = right[name] as? NSObject
-                if a == b { continue }
-                if fields.contains(name) {
-                    let code = name.replacingOccurrences(of: "/", with: "")
-                    print("QA_STATE delta-\(key)-\(label)-\(code)")
-                } else { others += 1 }
-            }
-            if others > 0 { print("QA_STATE delta-\(key)-\(label)-other-\(others)") }
-        }
-    }
-
     func testIndividualScreenshotFields() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EDITOR_CI_HOST"] == "github-hosted")
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

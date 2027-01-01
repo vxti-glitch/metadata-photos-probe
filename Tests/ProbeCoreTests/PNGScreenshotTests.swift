@@ -4,6 +4,38 @@ import ImageIO
 import CoreGraphics
 @testable import ProbeCore
 
+func pngDiagnostics(_ source: URL, _ output: URL, key: String) throws {
+    // ImageIO synthesizes fields in more than one namespace. Print only
+    // schema tokens and equality flags, never metadata or source keys.
+    func properties(_ url: URL) throws -> [String: Any] {
+        let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        return try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any])
+    }
+    let old = try properties(source)
+    let new = try properties(output)
+    for (label, id) in [
+        ("png", kCGImagePropertyPNGDictionary), ("iptc", kCGImagePropertyIPTCDictionary),
+        ("tiff", kCGImagePropertyTIFFDictionary), ("exif", kCGImagePropertyExifDictionary),
+    ] {
+        let left = (old[id as String] as? [String: Any]) ?? [String: Any]()
+        let right = (new[id as String] as? [String: Any]) ?? [String: Any]()
+        let fields = ["Author", "Copyright", "Description", "Title", "CreationTime",
+                      "ModificationTime", "Software", "Comment", "Keywords", "DateTime",
+                      "Artist", "ImageDescription", "Byline", "Caption/Abstract", "CopyrightNotice",
+                      "Rating", "HostComputer", "Time", "DateCreated", "Source", "Disclaimer"]
+        var others = 0
+        for name in Set(left.keys).union(right.keys).sorted() {
+            let a = left[name] as? NSObject, b = right[name] as? NSObject
+            if a == b { continue }
+            if fields.contains(name) {
+                let code = name.replacingOccurrences(of: "/", with: "")
+                print("QA_STATE delta-\(key)-\(label)-\(code)")
+            } else { others += 1 }
+        }
+        if others > 0 { print("QA_STATE delta-\(key)-\(label)-other-\(others)") }
+    }
+}
+
 /// Valid, metadata-free PNGs model screenshots instead of camera-origin EXIF.
 /// Compressed scanlines are fixed synthetic RGB/RGBA/indexed pixels. The writer
 /// must retain these bytes, transparency, color and resolution chunks exactly.
@@ -156,6 +188,35 @@ final class PNGScreenshotTests: XCTestCase {
         XCTAssertThrowsError(try StillContainerMetadata.layout(file, kind: .png))
     }
 
+    private func textEdit(_ source: URL, _ output: URL, _ patch: MetadataPatch,
+                          _ action: String, _ policy: IntegrityPolicy = .strict) async throws -> ProcessingResult {
+        do {
+            return try await MetadataEngine.processMetadataPatch(source: source, output: output, patch: patch,
+                                                                 integrityPolicy: policy)
+        } catch ProbeError.integrityMismatch(let names) {
+            // Rebuild a separate test copy after the failed transaction cleaned its own output.
+            try StillContainerMetadata.write(source: source, output: output, kind: .png, patch: patch)
+            let checks = try await MediaIntegrity.compareMetadata(source: source, output: output, patch: patch,
+                                                                 integrityPolicy: policy)
+            for issue in checks.checks where issue.status == .failed {
+                let signal: String
+                switch issue.name {
+                case "ImageIO non-target properties": signal = "properties"
+                case "new EXIF bytes": signal = "new-exif"
+                case "retained embedded metadata": signal = "retained"
+                case "requested metadata": signal = "requested"
+                default: signal = issue.name.hasPrefix("ImageIO target") ? "image-target" : "other"
+                }
+                print("QA_FAIL text-\(action)-\(signal)")
+            }
+            try pngDiagnostics(source, output, key: action)
+            // Keep the test red but allow all independent groups to run.
+            XCTFail("Unexpected PNG result on \(action) \(names)")
+            return ProcessingResult(outputURL: output, sourceInspection: try await MetadataEngine.inspect(source),
+                                    outputInspection: try await MetadataEngine.inspect(output), integrity: checks)
+        }
+    }
+
     func testTextMirrorsAllowSelectedWritesReplacementAndRemoval() async throws {
         let input = folder.appendingPathComponent("base.png")
         let bytes = screenshot(colorType: 6)
@@ -167,16 +228,15 @@ final class PNGScreenshotTests: XCTestCase {
             let removed = folder.appendingPathComponent(UUID().uuidString + ".png")
             var edit = MetadataPatch()
             for name in group { edit.values[name] = .string("First") }
-            let first = try await MetadataEngine.processMetadataPatch(source: input, output: file, patch: edit,
-                                                                      integrityPolicy: .allowAdditionalMetadataChanges)
+            let label = group.count == 1 ? group[0] : "combined"
+            let first = try await textEdit(input, file, edit, "add-\(label)", .allowAdditionalMetadataChanges)
             XCTAssertEqual(first.integrity.status, .verified)
             for name in group {
                 XCTAssertEqual(first.outputInspection.metadata[name], "First")
                 edit.values[name] = .string("Second")
             }
-            let next = try await MetadataEngine.processMetadataPatch(source: file, output: changed, patch: edit)
-            let cleared = try await MetadataEngine.processMetadataPatch(source: changed, output: removed,
-                                                                        patch: MetadataPatch(removals: group))
+            let next = try await textEdit(file, changed, edit, "replace-\(label)")
+            let cleared = try await textEdit(changed, removed, MetadataPatch(removals: group), "clear-\(label)")
             for name in group {
                 XCTAssertEqual(next.outputInspection.metadata[name], "Second")
                 XCTAssertNil(cleared.outputInspection.metadata[name])
