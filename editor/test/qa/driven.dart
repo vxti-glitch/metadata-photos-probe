@@ -1084,6 +1084,18 @@ class _Drive {
     check(!c.busy && c.error == null, 'repeat-dismissed');
     Navigator.of(key('deliverSelection').evaluate().single).pop();
     await waitFor(() => key('saveReady').evaluate().isNotEmpty);
+    await waitFor(
+      () =>
+          find.text('Save options').evaluate().isNotEmpty &&
+          find.textContaining('ZIP archive · Saved').evaluate().isNotEmpty,
+    );
+    check(
+      find
+          .textContaining('Review unchecked details before saving')
+          .evaluate()
+          .isEmpty,
+      'stale-batch-review',
+    );
     event('reviewed-zip');
   }
 

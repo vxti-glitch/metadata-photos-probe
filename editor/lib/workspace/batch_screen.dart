@@ -25,6 +25,67 @@ String _summary(QueueItem item) {
   };
 }
 
+// Processing is separate from delivery. Only a matching manual receipt can
+// replace the review prompt. An automatic copy never counts as an export.
+class _Handoff {
+  const _Handoff(this.label, {this.uncertain = false, this.completed = false});
+  final String label;
+  final bool uncertain;
+  final bool completed;
+
+  static Map<String, _Handoff> fromQueue(
+    EditorController c,
+    Map<String, MediaSession> sessions,
+  ) {
+    if (c.bridge is! DeliveryService) return const {};
+    final history = <String, List<SaveReceipt>>{};
+    for (final r in c.receipts) {
+      if (r.pending || r.destination != Destination.automatic) {
+        (history[r.output] ??= []).add(r);
+      }
+    }
+    final results = <String, _Handoff>{};
+    for (final item in c.queue) {
+      final s = sessions[item.sessionId];
+      if (item.stage != WorkStage.completed ||
+          s == null ||
+          item.processingId == null ||
+          !item.matches(s)) {
+        continue;
+      }
+      final output = s.processing!;
+      final entries = history[output.id] ?? const [];
+      final name = output.outputDisplayName ?? item.reservedName;
+      if (c.receiptIssue ||
+          c.hasUnconfirmedDelivery(output.id) ||
+          entries.any((r) => r.pending)) {
+        results[s.id] = _Handoff(
+          [?name, 'Check destination'].join('\n'),
+          uncertain: true,
+        );
+        continue;
+      }
+      if (entries.isEmpty) continue;
+      final recent = entries.reduce((a, b) => b.time.isAfter(a.time) ? b : a);
+      final completed = entries.any((r) => r.duplicateRisk);
+      final label = [
+        ?name,
+        recent.description,
+        if (completed && !recent.outcome.completed) 'Earlier handoff confirmed',
+        if (output.needsRecheck)
+          'Check before saving again'
+        else ...[
+          if (output.integrity.needsAcknowledgment) 'Partially verified',
+          if (output.integrity.hasAdditionalDetailsWarning)
+            'Other details may have changed',
+        ],
+      ].join('\n');
+      results[s.id] = _Handoff(label, completed: completed);
+    }
+    return results;
+  }
+}
+
 class BatchScreen extends StatelessWidget {
   const BatchScreen({super.key, required this.controller});
   final EditorController controller;
@@ -42,6 +103,18 @@ class BatchScreen extends StatelessWidget {
       final media = {for (final s in c.sessions) s.id: s};
       final rows = c.queue;
       final ready = c.queueCompletedCount;
+      final handoffs = _Handoff.fromQueue(c, media);
+      final review = handoffs.values.any((h) => h.uncertain);
+      final delivered =
+          ready > 0 &&
+          handoffs.values.where((h) => h.completed).length == ready;
+      final mixedFormats =
+          rows
+              .map((r) => media[r.sessionId]?.inspection.kind.isImage)
+              .whereType<bool>()
+              .toSet()
+              .length >
+          1;
       Future<void> exportReady() async {
         if (c.bridge is DeliveryService ||
             c.completedCopies.any(
@@ -94,6 +167,10 @@ class BatchScreen extends StatelessWidget {
           ? 'Resume $waiting ${waiting == 1 ? 'file' : 'files'}'
           : failed > 0
           ? 'Retry $failed failed ${failed == 1 ? 'file' : 'files'}'
+          : ready > 0 && review
+          ? 'Review save history'
+          : delivered
+          ? 'Save options'
           : ready > 0
           ? 'Export $ready ${ready == 1 ? 'copy' : 'copies'}'
           : 'Done';
@@ -249,12 +326,14 @@ class BatchScreen extends StatelessWidget {
                                 icon: CupertinoIcons.shuffle,
                                 title: rows.length == 1
                                     ? 'Saved edits'
+                                    : mixedFormats
+                                    ? 'Batch edits'
                                     : hasOverrides(rows)
                                     ? 'Per-file edits'
                                     : 'Shared edits',
                                 detail: rows.length == 1
                                     ? 'Original file kept'
-                                    : 'Unique filenames · Original files kept',
+                                    : 'Original files kept',
                                 value: 'View',
                                 onTap: () => _readPlan(context, rows),
                               ),
@@ -308,6 +387,10 @@ class BatchScreen extends StatelessWidget {
                                 item: item,
                                 source: media[item.sessionId],
                                 controller: c,
+                                handoff: handoffs[item.sessionId]?.label,
+                                uncertain:
+                                    handoffs[item.sessionId]?.uncertain ??
+                                    false,
                               ),
                             ),
                         ],
@@ -573,11 +656,15 @@ class BatchFileRow extends StatelessWidget {
     required this.source,
     required this.controller,
     this.expanded = false,
+    this.handoff,
+    this.uncertain = false,
   });
   final QueueItem item;
   final MediaSession? source;
   final EditorController controller;
   final bool expanded;
+  final String? handoff;
+  final bool uncertain;
 
   Future<void> _locate(BuildContext context) async {
     final photos = await showCupertinoModalPopup<bool>(
@@ -613,7 +700,9 @@ class BatchFileRow extends StatelessWidget {
     final c = AppTheme.of(context), s = source;
     final ready = item.stage == WorkStage.completed;
     final missing = item.stage == WorkStage.missing;
-    final status = ready
+    final status = uncertain
+        ? CupertinoIcons.exclamationmark_circle
+        : ready
         ? CupertinoIcons.checkmark_circle
         : item.needsHelp
         ? CupertinoIcons.exclamationmark_circle
@@ -655,7 +744,7 @@ class BatchFileRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    _summary(item),
+                    handoff ?? _summary(item),
                     style: TextStyle(color: c.muted, fontSize: 13, height: 1.3),
                   ),
                 ],
@@ -667,9 +756,11 @@ class BatchFileRow extends StatelessWidget {
             else
               Icon(
                 status,
-                semanticLabel: ready ? 'Ready' : null,
+                semanticLabel: ready && !uncertain ? 'Ready' : null,
                 size: 21,
-                color: ready
+                color: uncertain
+                    ? c.warning
+                    : ready
                     ? c.success
                     : item.needsHelp
                     ? c.warning

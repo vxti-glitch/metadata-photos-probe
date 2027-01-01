@@ -383,10 +383,9 @@ extension DeliveryActions on EditorController {
     if (!_current(generation)) return;
     final count = current.length;
     final noun = count == 1 ? 'Copy' : '$count copies';
+    final remaining = count == 1 ? 'copy is' : 'copies are';
     notice = !done
-        ? (where == Destination.share
-              ? 'Share canceled. Your processed copy is still available here.'
-              : 'Export canceled. Your processed copy is still available here.')
+        ? '${where == Destination.share ? "Share" : "Export"} canceled. Your processed $remaining still available here.'
         : switch (where) {
             Destination.photos =>
               '$noun added to Photos. Your originals are unchanged.',
