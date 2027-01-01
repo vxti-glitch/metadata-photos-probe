@@ -328,16 +328,43 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
         list.addAll(items.where((p) => p.brand == brand));
       }
     }
+    final heading = widget.selectOnly
+        ? 'Choose another model'
+        : 'Select Camera Model';
+    final titleStyle =
+        (AppBarTheme.of(context).titleTextStyle ??
+                Theme.of(context).textTheme.titleMedium!)
+            .copyWith(
+              fontSize: 17,
+              fontWeight: MediaQuery.boldTextOf(context)
+                  ? FontWeight.bold
+                  : null,
+            );
+    final screenWidth =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal;
+    final measure = TextPainter(
+      text: TextSpan(text: heading, style: titleStyle),
+      textDirection: Directionality.of(context),
+      // Match the framework's AppBar title limit when measuring wrapped lines.
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.34),
+      locale: Localizations.maybeLocaleOf(context),
+    )..layout(maxWidth: (screenWidth - 144).clamp(1.0, double.infinity));
+    final titleHeight = measure.height.ceilToDouble();
+    measure.dispose();
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: titleHeight > 42 ? titleHeight + 12 : null,
         leading: IconButton(
           tooltip: 'Back',
           onPressed: () => Navigator.pop(context),
           icon: const Icon(CupertinoIcons.chevron_back),
         ),
         title: Text(
-          widget.selectOnly ? 'Choose another model' : 'Select Camera Model',
-          style: const TextStyle(fontSize: 17),
+          heading,
+          maxLines: 3,
+          textAlign: TextAlign.center,
+          style: titleStyle,
         ),
         actions: [
           if (!widget.selectOnly)
@@ -381,7 +408,11 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
                   controller: search,
                   onChanged: (s) => setState(() => query = s),
                   decoration: InputDecoration(
-                    hintText: 'Search models and lenses',
+                    hintText:
+                        MediaQuery.textScalerOf(context).scale(16) * 14 <=
+                            screenWidth - 116
+                        ? 'Search models and lenses'
+                        : 'Search',
                     prefixIcon: const Icon(CupertinoIcons.search),
                     filled: true,
                     fillColor: colors.surface,

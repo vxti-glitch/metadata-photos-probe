@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/camera/profile_browser.dart';
@@ -333,6 +334,91 @@ void main() {
     );
   }
 
+  for (final (width, scale) in [
+    (320, 1.0),
+    (320, 1.45),
+    (320, 2.0),
+    (375, 1.6),
+    (390, 1.0),
+    (430, 2.0),
+  ]) {
+    for (final w in [Workflow.camera, Workflow.correct]) {
+      testWidgets(
+        'Visible selection heading for ${w.name} at $width and $scale',
+        (t) async {
+          await mount(t, width: width, scale: scale);
+          final camera = w == Workflow.camera;
+          if (!camera) {
+            await take(t, 'dateTimeOriginal', prior);
+          }
+          await choose(t, w);
+          final scope = find.byType(camera ? AppBar : DatePickerDialog).last;
+          await snap(t, 'head-${w.name}-$width-$scale');
+          String? label;
+          if (camera) {
+            label = 'Select Camera Model';
+          } else {
+            final dialog = t.widget<DatePickerDialog>(scope);
+            label = dialog.calendarDelegate.formatMediumDate(
+              dialog.initialDate!,
+              MaterialLocalizations.of(t.element(scope)),
+            );
+            expect(label, contains(dialog.initialDate!.day.toString()));
+            expect(find.text('OK').hitTestable(), findsOneWidget);
+            final labelMonth = dialog.calendarDelegate.formatMonthYear(
+              dialog.initialDate!,
+              MaterialLocalizations.of(t.element(scope)),
+            );
+            final month = t.renderObject<RenderParagraph>(
+              find.text(labelMonth),
+            );
+            expect(
+              month.didExceedMaxLines,
+              isFalse,
+              reason: 'Missing year: $labelMonth',
+            );
+            for (final day in ['10', '22', '29']) {
+              final cell = find.descendant(of: scope, matching: find.text(day));
+              expect(cell.hitTestable(), findsOneWidget);
+              final box = t.renderObject<RenderParagraph>(cell);
+              expect(
+                box.size.height,
+                greaterThanOrEqualTo(
+                  box.getMinIntrinsicHeight(box.size.width) - 1,
+                ),
+              );
+              expect(box.didExceedMaxLines, isFalse);
+            }
+          }
+          final heading = find.descendant(
+            of: scope,
+            matching: find.text(label, findRichText: true),
+          );
+          expect(heading, findsOneWidget);
+          final para = t.renderObject<RenderParagraph>(heading);
+          expect(
+            para.didExceedMaxLines,
+            isFalse,
+            reason: 'Clipped heading: $label',
+          );
+          final size = t.getRect(heading);
+          expect(t.getRect(scope).contains(size.center), isTrue);
+          if (camera) {
+            expect(
+              size.height,
+              lessThanOrEqualTo(t.getSize(scope).height + 0.01),
+            );
+          } else {
+            await touch(t, find.text('OK'));
+            expect(find.byType(TimePickerDialog), findsOneWidget);
+            await snap(t, 'clock-$width-$scale');
+            expect(find.text('OK').hitTestable(), findsOneWidget);
+            expect(find.text('Cancel').hitTestable(), findsOneWidget);
+          }
+        },
+      );
+    }
+  }
   for (final (w, route) in <(Workflow, Type)>[
     (Workflow.privacy, RemovalScreen),
     (Workflow.rename, NamingScreen),

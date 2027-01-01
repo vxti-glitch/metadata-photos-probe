@@ -1,6 +1,38 @@
 // Dart · draft_time.dart · Flutter · capture times, related fields and original offsets
 part of '../metadata_form.dart';
 
+// Space for the weekday competes with the calendar's input-mode button.
+// The full localized date remains on the selected day's accessibility label.
+class _CompactCalendar extends GregorianCalendarDelegate {
+  const _CompactCalendar();
+
+  @override
+  String formatMediumDate(DateTime date, MaterialLocalizations localizations) =>
+      localizations.formatShortMonthDay(date);
+
+  @override
+  String formatMonthYear(DateTime date, MaterialLocalizations localizations) {
+    if (localizations is! DefaultMaterialLocalizations) {
+      return super.formatMonthYear(date, localizations);
+    }
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[date.month - 1]} ${localizations.formatYear(date)}';
+  }
+}
+
 extension _DraftTime on _MetadataFormState {
   String get _dateIntent {
     if (_relativeShift != null) return 'custom';
@@ -181,7 +213,30 @@ extension _DraftTime on _MetadataFormState {
     final hasVideo = _sources.any((s) => !s.inspection.kind.isImage);
     final first = DateTime(hasVideo ? 1904 : 1900);
     final last = DateTime(hasVideo ? 2039 : 2100, 12, 31);
+    final size = MediaQuery.sizeOf(context);
+    final compact =
+        size.width < 375 || MediaQuery.textScalerOf(context).scale(16) > 17;
     final date = await showDatePicker(
+      calendarDelegate: compact
+          ? const _CompactCalendar()
+          : const GregorianCalendarDelegate(),
+      builder: (context, child) {
+        if (!compact) return child!;
+        final theme = Theme.of(context);
+        return MediaQuery.withClampedTextScaling(
+          maxScaleFactor: size.width < 360 || size.height < 640 ? 1.4 : 1.65,
+          child: Theme(
+            data: theme.copyWith(
+              datePickerTheme: theme.datePickerTheme.copyWith(
+                headerHeadlineStyle: theme.textTheme.headlineSmall,
+                dayStyle: theme.textTheme.bodyLarge?.copyWith(height: 1.15),
+                weekdayStyle: theme.textTheme.bodyLarge?.copyWith(height: 1.15),
+              ),
+            ),
+            child: child!,
+          ),
+        );
+      },
       context: context,
       initialDate: initial.year >= first.year && initial.year <= last.year
           ? initial
