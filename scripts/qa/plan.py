@@ -54,6 +54,7 @@ def matrix(mode):
         "Diagnostics": ["sanitizers"],
         "Simulator": ["simulator"],
         "Admission": ["simulator"],
+        "Performance": ["profile"],
         "Pickers": ["simulator"],
         "Journeys": ["simulator"],
         "Driven": ["simulator"],
@@ -69,7 +70,7 @@ def matrix(mode):
                 else "macos-15",
                 lane=lane,
                 mode=mode,
-                timeout=50 if lane == "simulator" else 30,
+                timeout=50 if lane in {"simulator", "profile"} else 30,
             )
             for lane in lanes[mode]
         ]

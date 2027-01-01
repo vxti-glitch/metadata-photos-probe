@@ -182,6 +182,42 @@ void checkLens(WidgetTester tester, int width) {
   );
 }
 
+// Real bundles are asynchronous even when a widget test uses fake time.
+// Warm the catalog in setUpAll in both ordinary and visual test modes.
+Future<void> prepareEditorAssets() async {
+  if (Platform.isWindows &&
+      Platform.environment.containsKey('EDITOR_QA_OUTPUT')) {
+    await loadAssets();
+  } else {
+    // Ahem's fixed square glyphs split even short words at large type.
+    // Load the same redistributable Flutter SDK weights on every test host.
+    final base =
+        "${Platform.environment['FLUTTER_ROOT']!}/bin/cache/artifacts/material_fonts";
+    for (final name in const [
+      'Roboto',
+      'CupertinoSystemText',
+      'CupertinoSystemDisplay',
+      'AppleSystemUIFont',
+      '.SF UI Text',
+      '.SF UI Display',
+      '.SF Pro Text',
+      '.SF Pro Display',
+      'sans-serif',
+    ]) {
+      final loader = FontLoader(name);
+      for (final weight in ['regular', 'medium', 'bold']) {
+        loader.addFont(
+          File('$base/roboto-$weight.ttf')
+              .readAsBytes()
+              .then(ByteData.sublistView),
+        );
+      }
+      await loader.load();
+    }
+    await loadCameraProfiles();
+  }
+}
+
 Future<void> loadAssets() async {
   final base =
       "${Platform.environment['FLUTTER_ROOT']!}/bin/cache/artifacts/material_fonts";

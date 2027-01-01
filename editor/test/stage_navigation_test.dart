@@ -9,7 +9,7 @@ import 'package:metadata_editor/media_models.dart';
 
 import 'qa/matrix.dart' show configure, displays, frame, press;
 import 'qa/precision_recovery.dart';
-import 'qa/visual_windows.dart' show loadAssets;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
 
 void main() {
@@ -17,7 +17,7 @@ void main() {
   final render =
       Platform.isWindows &&
       Platform.environment.containsKey('EDITOR_QA_OUTPUT');
-  if (render) setUpAll(loadAssets);
+  setUpAll(prepareEditorAssets);
   for (final index in [0, 1, 8, 10]) {
     testWidgets(
       'The proposal and new result start at the top after scrolling at ${displays[index].$1}',

@@ -29,6 +29,7 @@ def main(lane):
         "checkpoint",
         "restart",
         "workflows",
+        "profile",
     }:
         raise ValueError("Only reviewed UI capture scenarios are allowed")
     incoming = PRIVATE / (lane + ".mov")
@@ -92,7 +93,7 @@ def main(lane):
     ):
         raise ValueError("Capture incomplete")
     item = dict(streams[0], screens=[])
-    if lane in {"checkpoint", "restart", "workflows"}:
+    if lane in {"checkpoint", "restart", "workflows", "profile"}:
         manifest = [
             {
                 "attachments": [

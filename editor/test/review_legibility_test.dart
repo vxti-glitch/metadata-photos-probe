@@ -11,7 +11,7 @@ import 'package:metadata_editor/metadata_patch.dart';
 
 import 'qa/matrix.dart' show configure, displays, frame, press;
 import 'qa/precision_recovery.dart';
-import 'qa/visual_windows.dart' show loadAssets;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
 
 void main() {
@@ -19,7 +19,7 @@ void main() {
   final render =
       Platform.isWindows &&
       Platform.environment.containsKey('EDITOR_QA_OUTPUT');
-  if (render) setUpAll(loadAssets);
+  setUpAll(prepareEditorAssets);
   test(
     'Display exact shutter reciprocals without rounding unrelated values',
     () {

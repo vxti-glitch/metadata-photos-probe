@@ -29,7 +29,11 @@ phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
 entry=test/simulator_flow.dart
 runtime="26.2"
 if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
-if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows ]]; then entry=test/qa/drive_main.dart; fi
+driven=0
+if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performance ]]; then
+  entry=test/qa/drive_main.dart
+  driven=1
+fi
 phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
 if [[ "$QA_MODE" == Visual ]]; then
@@ -72,17 +76,18 @@ ui_run() {
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/$lane.log" 1 "$name" || qa_failed=1
   phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
 }
-if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows ]]; then
+if [[ "$driven" == 1 ]]; then
   stages=(checkpoint restart)
   verify=verify
   if [[ "$QA_MODE" == Workflows ]]; then stages=(workflows); verify=verify-series; fi
+  if [[ "$QA_MODE" == Performance ]]; then stages=(profile); verify=verify; fi
   phase drive-seed python3 "$qa_path/driven.py" "$device" "$qa_app" seed
   for lane in "${stages[@]}"; do
     phase "$lane" python3 "$qa_path/driven.py" "$device" "$qa_app" "$lane" || qa_failed=1
     phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
     if [[ "$qa_failed" == 1 ]]; then break; fi
   done
-  if [[ "$qa_failed" == 0 ]]; then
+  if [[ "$qa_failed" == 0 || ( "$QA_MODE" == Performance && -e "$QA_PRIVATE/process.json" ) ]]; then
     phase independent python3 "$qa_path/driven.py" "$device" "$qa_app" "$verify" || qa_failed=1
   fi
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1

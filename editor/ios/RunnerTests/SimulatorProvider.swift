@@ -8,7 +8,7 @@ import Flutter
 enum SimulatorProvider {
     static func mountFixtures(on media: NativeMediaBridge, messenger: FlutterBinaryMessenger) {
         let args = ProcessInfo.processInfo.arguments
-        guard let phase = ["checkpoint", "restart", "workflows"].first(where: {
+        guard let phase = ["checkpoint", "restart", "workflows", "profile"].first(where: {
             args.contains("--qa-drive-" + $0)
         }) else { return }
         let fm = FileManager.default

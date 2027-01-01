@@ -15,6 +15,7 @@ from collections import Counter
 from pathlib import Path
 from zipfile import ZipFile
 
+import resources
 import verify as v
 
 m = v.m
@@ -133,7 +134,7 @@ def pct(values):
 
 def observe(folder, root):
     report = {}
-    for phase in ("checkpoint", "restart", "workflows"):
+    for phase in ("checkpoint", "restart", "workflows", "profile"):
         events = root / (phase + ".events")
         times = root / (phase + ".times")
         if not events.exists():
@@ -196,9 +197,17 @@ def drive(sim, app, private, root, phase):
             stdout=stream,
             stderr=stream,
         )
+        probe = None
         try:
             time.sleep(0.65)
-            run(*sim, "launch", device, app, mode, "--qa-drive-" + phase, limit=120)
+            launched = run(
+                *sim, "launch", device, app, mode, "--qa-drive-" + phase, limit=120
+            )
+            if phase == "profile":
+                probe = resources.Probe(
+                    device, resources.runner_pid(launched), private, root.parents[2]
+                )
+                probe.begin()
             index = 0
             while time.monotonic() - started < 900:
                 if not events.is_file():
@@ -213,6 +222,22 @@ def drive(sim, app, private, root, phase):
                         re.fullmatch("[a-z-]{1,75}", name),
                         "event outside test vocabulary",
                     )
+                    if name == "leave" and phase == "profile":
+                        require(count == 3, "wrong background point")
+                        run(*sim, "launch", device, "com.apple.Preferences", limit=90)
+                        limit = time.monotonic() + 48
+                        while b'"background"' not in events.read_bytes():
+                            require(time.monotonic() < limit, "no actual iOS pause")
+                            time.sleep(0.2)
+                        time.sleep(1)
+                        active = run(*sim, "launch", device, app, limit=90)
+                        require(
+                            resources.runner_pid(active) == probe.pid,
+                            "expected same process after resume",
+                        )
+                        print("QA_JOURNEY switched-apps")
+                    if name == "continuing" and phase == "profile":
+                        probe.record()
                     if name == "interrupt" and phase == "checkpoint":
                         require(3 <= count < 50, "termination timing")
                         run(*sim, "terminate", device, app, limit=155)
@@ -250,16 +275,27 @@ def drive(sim, app, private, root, phase):
                 recording.send_signal(signal.SIGINT)
             code = recording.wait(timeout=60)
             observe(private, root)
+            if probe is not None:
+                probe.finish()
             require(code == 0, "recording incomplete")
 
 
 def independent(private, root, workspace):
     report = observe(private, root)
-    require(
-        report["checkpoint"]["events"][-1][1] == "interrupt"
-        and report["restart"]["events"][-1][1] == "complete",
-        "missing process change",
-    )
+    if "profile" in report:
+        steps = [e[1] for e in report["profile"]["events"]]
+        required = ["leave", "background", "foreground", "continuing", "complete"]
+        require(
+            [key for key in steps if key in required] == required
+            and steps[-1] == "complete",
+            "incomplete background verification",
+        )
+    else:
+        require(
+            report["checkpoint"]["events"][-1][1] == "interrupt"
+            and report["restart"]["events"][-1][1] == "complete",
+            "missing process change",
+        )
     for phase in report.values():
         require(phase.get("buildUs", {}).get("count", 0) > 5, "no frame timings")
     records = json.loads((root / "plans.json").read_bytes())
@@ -481,7 +517,8 @@ if __name__ == "__main__":
     require(
         os.environ.get("EDITOR_CI_HOST") == "github-hosted"
         and os.environ.get("EDITOR_REMOTE_QA") == "1"
-        and os.environ.get("QA_LANE") in ("simulator", "series", "interruption"),
+        and os.environ.get("QA_LANE")
+        in ("simulator", "series", "interruption", "profile"),
         "disposable Simulator only",
     )
     sim = ["xcrun", "simctl"]
@@ -516,7 +553,7 @@ if __name__ == "__main__":
         independent(private, root, base / "MediaWorkspace2")
     elif step == "verify-series":
         verify_series(private, root, base / "MediaWorkspace2")
-    elif step in {"checkpoint", "restart", "workflows"}:
+    elif step in {"checkpoint", "restart", "workflows", "profile"}:
         drive(sim, app, private, root, step)
     else:
         raise ValueError("Unknown stage")

@@ -40,9 +40,9 @@ Future<void> driveDisposableApp(String phase, String root) async {
 
 // Hold one real native reply after the durable commit. This forces the
 // termination into the lost-reply window even when simctl takes 45s.
-class _LostReply extends NativeMediaBridge {
+class _DelayedReply extends NativeMediaBridge {
   int committed = 0;
-  void Function()? onHeld;
+  Future<void> Function()? onHeld;
   @override
   Future<MediaSession> executePlan({
     required String sessionId,
@@ -63,9 +63,7 @@ class _LostReply extends NativeMediaBridge {
       automaticSave: automaticSave,
     );
     if (++committed == 4) {
-      onHeld!();
-      await Future<void>.delayed(const Duration(seconds: 210));
-      throw TimeoutException('Lost reply test was not interrupted');
+      await onHeld!();
     }
     return receipt;
   }
@@ -75,7 +73,9 @@ class _Drive {
   _Drive(this.driver, this.phase, this.root);
   final LiveWidgetController driver;
   late final c = EditorController(
-    phase == 'checkpoint' ? _LostReply() : NativeMediaBridge(),
+    phase == 'checkpoint' || phase == 'profile'
+        ? _DelayedReply()
+        : NativeMediaBridge(),
   );
   final String phase;
   final String root;
@@ -168,7 +168,7 @@ class _Drive {
     while (watch.elapsedMilliseconds < limit) {
       await driver
           .pump(const Duration(milliseconds: 85))
-          .timeout(const Duration(seconds: 45));
+          .timeout(Duration(seconds: phase == 'profile' ? 205 : 45));
       if (uiIssue ||
           c.statePersistenceError != null ||
           (!errors && c.error != null)) {
@@ -230,7 +230,7 @@ class _Drive {
         ),
       ),
     );
-    if (phase == 'checkpoint' || phase == 'workflows') {
+    if (phase != 'restart') {
       await waitFor(() => find.byType(EditableText).evaluate().length == 1);
       await shot('welcome');
       await tap('enter', finder: find.byType(EditableText));
@@ -255,6 +255,7 @@ class _Drive {
     check((await const NativeLicenseBridge().status()).allowed, 'access');
     await shot('home');
     switch (phase) {
+      case 'profile':
       case 'checkpoint':
         await checkpoint();
       case 'restart':
@@ -557,8 +558,12 @@ class _Drive {
     await tap('primaryeditAction');
     await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
     await shot('review');
+    if (phase == 'profile') {
+      await foregroundBatch();
+      return;
+    }
     var notified = false;
-    (c.bridge as _LostReply).onHeld = () {
+    (c.bridge as _DelayedReply).onHeld = () async {
       if (!notified && c.queueCompletedCount >= 3 && c.queueRunningCount == 1) {
         notified = true;
         file('plan.json').writeAsStringSync(
@@ -567,6 +572,8 @@ class _Drive {
         );
         event('interrupt', c.queueCompletedCount);
       }
+      await Future<void>.delayed(const Duration(seconds: 210));
+      throw TimeoutException('Lost reply test was not interrupted');
     };
     await tap('primaryreviewAction');
     stage('begin-writes');
@@ -640,6 +647,87 @@ class _Drive {
       'processed-all',
     );
     frozen('after');
+    await exportBatch();
+  }
+
+  // Use a real simulator background/foreground cycle while the fourth write
+  // is outstanding. Keep the post-commit reply pending until iOS has paused.
+  Future<void> foregroundBatch() async {
+    var left = false;
+    var returned = false;
+    final observer = AppLifecycleListener(
+      onPause: () {
+        left = true;
+        event('background', c.queueCompletedCount);
+      },
+      onResume: () {
+        if (left) {
+          returned = true;
+          event('foreground', c.queueCompletedCount);
+        }
+      },
+    );
+    try {
+      (c.bridge as _DelayedReply).onHeld = () async {
+        check(
+          c.queueCompletedCount == 3 && c.queueRunningCount == 1,
+          'left-mid-batch',
+        );
+        file('plan.json').writeAsStringSync(
+          jsonEncode(c.queue.map((r) => r.toMap()).toList()),
+          flush: true,
+        );
+        event('leave', c.queueCompletedCount);
+        final deadline = watch.elapsedMilliseconds + 180000;
+        while (!returned && watch.elapsedMilliseconds < deadline) {
+          await Future<void>.delayed(const Duration(milliseconds: 110));
+        }
+        check(left && returned, 'real-lifecycle');
+      };
+      await tap('primaryreviewAction');
+      await waitFor(() => !c.busy && returned, seconds: 260);
+      check(
+        c.queueCompletedCount == 4 &&
+            c.queueWaitingCount == 46 &&
+            !c.pauseRequested &&
+            c.queueFailedCount == 0,
+        'paused-background',
+      );
+      await waitFor(() => key('retryUnfinishedBatch').evaluate().length == 1);
+      await shot('interrupted');
+      await tap('retryUnfinishedBatch');
+      event('continuing', c.queueCompletedCount);
+      var completed = c.queueCompletedCount;
+      final limit = watch.elapsedMilliseconds + 540000;
+      while ((c.busy || completed < 50) && watch.elapsedMilliseconds < limit) {
+        await driver.pump(const Duration(milliseconds: 110));
+        if (c.queueCompletedCount != completed) {
+          check(
+            completed < c.queueCompletedCount && c.queueFailedCount == 0,
+            'monotonic',
+          );
+          completed = c.queueCompletedCount;
+          event('durable', completed);
+        }
+        if (uiIssue || c.error != null || c.statePersistenceError != null) {
+          throw StateError('Resuming');
+        }
+      }
+      check(
+        !c.busy &&
+            c.queueCompletedCount == 50 &&
+            !c.hasWorkToResume &&
+            c.queue.every((q) => q.attempt == 1),
+        'single-attempt',
+      );
+      await shot('completed');
+      await exportBatch();
+    } finally {
+      observer.dispose();
+    }
+  }
+
+  Future<void> exportBatch() async {
     stage('recheck');
     final pending = c.sessions
         .where((s) => s.processing?.needsRecheck == true)

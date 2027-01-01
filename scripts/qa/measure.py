@@ -55,6 +55,8 @@ summary = {
         )
     ],
 }
+if (private / "process.json").is_file():
+    summary["process"] = json.loads((private / "process.json").read_bytes())
 (private / "metrics.json").write_text(json.dumps(summary))
 if read("code-coverage"):
     files = {}
@@ -71,12 +73,18 @@ if read("code-coverage"):
             covered=sum(v[0] for v in subset),
             lines=sum(v[1] for v in subset),
             files=len(subset),
+            perFile={
+                Path(k).name: list(value)
+                for k, value in files.items()
+                if "/" + module + "/" in k
+            },
         )
     (private / "ios-coverage.json").write_text(json.dumps(ios))
     if not ios["Runner"]["covered"]:
         raise ValueError("Missing app Swift coverage")
 if (
-    os.environ["QA_MODE"] not in ("Admission", "Driven", "Workflows", "Visual")
+    os.environ["QA_MODE"]
+    not in ("Admission", "Driven", "Workflows", "Visual", "Performance")
     and not summary["launchProbe"]
 ) or not summary["codeSign"]["identity"]:
     raise ValueError("Missing simulator proof")

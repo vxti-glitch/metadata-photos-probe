@@ -11,7 +11,7 @@ import 'package:metadata_editor/license_gate.dart';
 import 'fake_media_bridge.dart';
 import 'license_gate_test.dart' show FakeLicenseBridge, active;
 import 'qa/matrix.dart' show frame, configure, displays;
-import 'qa/visual_windows.dart' show loadAssets;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
 
 class _SlowPhone extends FakeMediaBridge {
@@ -24,10 +24,11 @@ class _SlowPhone extends FakeMediaBridge {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final render =
       Platform.isWindows &&
       Platform.environment.containsKey('EDITOR_QA_OUTPUT');
-  if (render) setUpAll(loadAssets);
+  setUpAll(prepareEditorAssets);
   for (final i in [1, 8]) {
     testWidgets(
       'Activation uses the same cover as initialization on device $i',

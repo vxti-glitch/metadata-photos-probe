@@ -11,7 +11,7 @@ import 'package:metadata_editor/workspace/save_screen.dart';
 
 import 'delivery_test.dart' show DeliveryLab;
 import 'qa/matrix.dart' show configure, displays, frame, press;
-import 'qa/visual_windows.dart' show loadAssets;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
 
 void main() {
@@ -32,7 +32,7 @@ void main() {
   final render =
       Platform.isWindows &&
       Platform.environment.containsKey('EDITOR_QA_OUTPUT');
-  if (render) setUpAll(loadAssets);
+  setUpAll(prepareEditorAssets);
   for (final (i, count, result) in [
     (1, 1, 'saved'),
     (8, 1, 'sent'),
