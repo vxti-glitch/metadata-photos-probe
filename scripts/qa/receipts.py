@@ -371,7 +371,11 @@ def verify_lines(row, folder, stages=None):
     expect(set(omitted) <= names, "unknown Swift source")
     for name, data in summary["perFile"].items():
         code = (folder / name).read_text(encoding="utf-8")
-        skip = line_coverage.excluded(code) if stages is not None else set()
+        skip = (
+            line_coverage.excluded(code)
+            if stages is not None and folder != line_coverage.MAC
+            else set()
+        )
         limit = len(code.splitlines())
         ignore = omitted.get(name, [])
         expect(
@@ -509,6 +513,11 @@ def verify(directory, job, summary):
             line_coverage.IOS,
             set(UI[mode].split()) | extras.get(mode, set()),
         )
+    if mode in {"Workflows", "Driven", "Performance"}:
+        phases = {"restart"} if lane == "upgrade" else set(UI[mode].split())
+        modules = read("coverage")["ios"]
+        verify_lines(modules["Runner"], line_coverage.IOS, phases)
+        verify_lines(modules["ProbeCore"], line_coverage.MAC, phases)
     metrics = read("metrics")
     expect(
         metrics["codeSign"]["identity"]

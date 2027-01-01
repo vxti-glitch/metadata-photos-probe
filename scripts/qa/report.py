@@ -251,7 +251,11 @@ def compile_results(folder):
                 inspection=relative(folder, idx) if idx.exists() else "",
             )
             clips.append(clip)
-    for prefix in ("Swift · Simulator Runner", "Swift · macOS ProbeCore"):
+    for prefix in (
+        "Swift · Simulator Runner",
+        "Swift · Simulator ProbeCore",
+        "Swift · macOS ProbeCore",
+    ):
         samples = [
             v
             for name, v in coverage.items()

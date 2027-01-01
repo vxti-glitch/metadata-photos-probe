@@ -100,6 +100,7 @@ ui_run() {
   phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
 }
 if [[ "$driven" == 1 ]]; then
+  export QA_DEVICE_APP="$app_path"
   stages=(checkpoint restart)
   verify=verify
   if [[ "$QA_MODE" == Workflows ]]; then stages=(workflows); verify=verify-series; fi

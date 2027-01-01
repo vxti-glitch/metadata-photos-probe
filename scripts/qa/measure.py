@@ -89,7 +89,26 @@ if (private / "providers.json").is_file():
 if (private / "process.json").is_file():
     summary["process"] = json.loads((private / "process.json").read_bytes())
 (private / "metrics.json").write_text(json.dumps(summary))
-if os.environ["QA_MODE"] in {
+if os.environ["QA_MODE"] in {"Driven", "Workflows", "Performance"}:
+    from line_coverage import driven_coverage
+
+    directory = Path(os.environ["QA_DEVICE_APP"])
+    binary = directory / "Runner.debug.dylib"
+    if not binary.is_file():
+        binary = directory / "Runner"
+    lanes = {
+        "Driven": ["checkpoint", "restart"],
+        "Performance": ["profile"],
+        "Workflows": ["workflows"],
+    }
+    stages = (
+        ["restart"]
+        if os.environ["QA_LANE"] == "upgrade"
+        else lanes[os.environ["QA_MODE"]]
+    )
+    ios = driven_coverage(private, binary, stages)
+    (private / "ios-coverage.json").write_text(json.dumps(ios))
+elif os.environ["QA_MODE"] in {
     "Simulator",
     "Places",
     "Presentation",

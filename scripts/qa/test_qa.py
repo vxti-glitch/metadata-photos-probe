@@ -111,6 +111,58 @@ class LineReports(unittest.TestCase):
             with self.assertRaises(ValueError):
                 line_coverage.excluded("#if OTHER\n#endif")
 
+    def test_direct_simulator_counters_split_modules_and_reject_missing_phase(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder)
+            ui, core = base / "Runner", base / "ProbeCore"
+            ui.mkdir()
+            core.mkdir()
+            (ui / "A.swift").write_text(
+                "f()\n#if EDITOR_REMOTE_QA\nfixture()\n#endif\n"
+            )
+            (core / "A.swift").write_text("g()\nh()\n")
+            trace = []
+            entries = []
+            for p, other in [(ui, 3), (core, 2)]:
+                path = (p / "A.swift").as_posix()
+                trace.append(
+                    f"SF:{path}\nDA:1,1\nDA:{other},2\nLH:2\nLF:2\nend_of_record\n"
+                )
+                entries.append(
+                    {"filename": path, "summary": {"lines": {"covered": 2, "count": 2}}}
+                )
+
+            def mock(*args):
+                if args[0] == "llvm-profdata":
+                    return ""
+                if "-summary-only" in args:
+                    return json.dumps({"data": [{"files": entries}]})
+                return "".join(trace)
+
+            with (
+                patch.object(line_coverage, "IOS", ui),
+                patch.object(line_coverage, "MAC", core),
+                patch.object(line_coverage, "tool", side_effect=mock),
+            ):
+                (base / "profile-restart").mkdir()
+                (base / "profile-restart/run.profraw").touch()
+                result = line_coverage.driven_coverage(base, "binary", ["restart"])
+                self.assertEqual(result["Runner"]["covered"], 1)
+                self.assertEqual(
+                    result["Runner"]["omittedSimulatorOnly"], {"A.swift": [3]}
+                )
+                self.assertEqual(result["ProbeCore"]["covered"], 2)
+                self.assertRaises(
+                    ValueError,
+                    line_coverage.driven_coverage,
+                    base,
+                    "binary",
+                    ["checkpoint", "restart"],
+                )
+                self.assertRaises(
+                    ValueError, line_coverage.driven_coverage, base, "binary", []
+                )
+
     def test_reject_contradictory_swift_receipt(self):
         baseline = line_coverage.summarize({"File.swift": {1: True, 3: False, 4: True}})
         variants = [dict(lines=5), dict(files=4), dict(covered=1), dict(covered=True)]

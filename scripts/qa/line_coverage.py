@@ -172,7 +172,7 @@ def tool(*args):
     return subprocess.check_output(["xcrun", *args], text=True, timeout=90)
 
 
-def probe_rows(lines, expected, folder=MAC):
+def probe_rows(lines, expected, folder=MAC, *, clean=False):
     # LLVM aggregates LF and LH per function. Closures and nested functions
     # share source lines, so reconcile LF/LH with the JSON summary separately.
     fields = {}
@@ -193,7 +193,7 @@ def probe_rows(lines, expected, folder=MAC):
         total and not distinct[k][1] for k, (_, total) in expected.items()
     ):
         raise ValueError("Missing Swift line records")
-    row = gather(distinct, samples, folder, False)
+    row = gather(distinct, samples, folder, clean)
     row["functionLineTotals"] = {Path(k).name: list(v) for k, v in summaries.items()}
     return row
 
@@ -323,11 +323,55 @@ def simulator(folder):
             missing.append(bundle.stem)
     if not rows or ("native" in missing):
         raise ValueError("Missing Runner results")
+    return combined(rows, missing)
+
+
+def driven_coverage(folder, binary, stages):
+    """Read only this run's continuous Simulator profiles, never the prior upgrade build."""
+    modules = {"Runner": IOS, "ProbeCore": MAC}
+    reports = {name: {} for name in modules}
+    for stage in stages:
+        sources = sorted((folder / ("profile-" + stage)).glob("*.profraw"))
+        if not sources:
+            raise ValueError("Missing continuous Simulator counters")
+        profile = folder / (stage + ".profdata")
+        tool("llvm-profdata", "merge", "-sparse", *sources, "-o", profile)
+        args = ("-instr-profile", profile, binary)
+        summary = json.loads(tool("llvm-cov", "export", "-summary-only", *args))
+        trace = tool("llvm-cov", "export", "-format=lcov", *args)
+        for name, root in modules.items():
+            files = {
+                f["filename"]: (
+                    f["summary"]["lines"]["covered"],
+                    f["summary"]["lines"]["count"],
+                )
+                for f in summary["data"][0]["files"]
+                if Path(f["filename"]).parent.resolve() == root.resolve()
+            }
+            result = probe_rows(trace, files, root, clean=name == "Runner")
+            if result["covered"] <= 0:
+                raise ValueError("No covered lines in driven " + name)
+            print(
+                "QA_CHECK driven-lines-" + name + "-" + stage,
+                result["covered"],
+                result["lines"],
+            )
+            reports[name][stage] = result
+    return {name: combined(rows) for name, rows in reports.items()}
+
+
+def combined(rows, missing=()):
+    if not rows:
+        raise ValueError("Missing coverage records")
     merged = merge(rows.values())
     merged["sources"] = {name: [d["covered"], d["lines"]] for name, d in rows.items()}
-    merged["omittedSimulatorOnly"] = next(iter(rows.values()))["omittedSimulatorOnly"]
+    merged["omittedSimulatorOnly"] = {}
+    for stage in rows.values():
+        for source, excluded_lines in stage["omittedSimulatorOnly"].items():
+            summary = merged["omittedSimulatorOnly"]
+            summary[source] = sorted(set(summary.get(source, [])) | set(excluded_lines))
     merged["reportDifferences"] = {
-        k: v["reportDifferences"] for k, v in rows.items() if v["reportDifferences"]
+        k: v["reportDifferences"] for k, v in rows.items() if v.get("reportDifferences")
     }
-    merged["absentStages"] = missing
+    merged["absentStages"] = list(missing)
     return merged

@@ -228,10 +228,28 @@ def drive(sim, app, private, root, phase):
             stderr=stream,
         )
         probe = None
+        profile = False
         try:
             time.sleep(0.65)
+            # The initial run in the upgrade test uses the old uninstrumented
+            # app. Never count its statements towards the new source revision.
+            profile = phase != "checkpoint" or os.environ["QA_LANE"] != "upgrade"
+            environment = os.environ.copy()
+            if profile:
+                destination = root / ("profile-" + phase)
+                destination.mkdir()
+                environment["SIMCTL_CHILD_LLVM_PROFILE_FILE"] = str(
+                    destination / "%m-%c.profraw"
+                )
             launched = run(
-                *sim, "launch", device, app, mode, "--qa-drive-" + phase, limit=120
+                *sim,
+                "launch",
+                device,
+                app,
+                mode,
+                "--qa-drive-" + phase,
+                limit=120,
+                env=environment,
             )
             if phase == "profile":
                 probe = resources.Probe(
@@ -308,6 +326,18 @@ def drive(sim, app, private, root, phase):
             if probe is not None:
                 probe.finish()
             require(code == 0, "recording incomplete")
+            if profile:
+                files = sorted(destination.glob("*.profraw"))
+                for path in files:
+                    require(
+                        path.is_file() and not path.is_symlink(), "invalid counters"
+                    )
+                require(files, "no Simulator profile")
+                shutil.copytree(
+                    destination,
+                    private / destination.name,
+                    ignore=shutil.ignore_patterns("*.tmp"),
+                )
 
 
 def verify_delivery_groups(outputs, rows):
