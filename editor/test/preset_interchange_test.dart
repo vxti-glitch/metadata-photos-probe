@@ -14,7 +14,7 @@ import 'package:metadata_editor/workspace/presets.dart';
 
 import 'fake_media_bridge.dart';
 import 'qa/matrix.dart' show frame;
-import 'qa/visual_windows.dart' show loadAssets;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
 
 class _Deferred extends FakeMediaBridge {
   final chosen = Completer<Map<String, Object?>?>();
@@ -163,7 +163,7 @@ class _Shelf {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  if (_capture) setUpAll(loadAssets);
+  setUpAll(prepareEditorAssets);
   testWidgets(
     'delayed successful retry keeps the preset after the progress rebuild',
     (t) async {

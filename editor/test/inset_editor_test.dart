@@ -12,7 +12,7 @@ import 'package:metadata_editor/workspace/acquisition.dart';
 import 'acquisition_test.dart' show ImportLab;
 import 'fake_media_bridge.dart';
 import 'qa/matrix.dart' show configure, displays, frame, press;
-import 'qa/visual_windows.dart' show loadAssets;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' show idFor;
 
 final _capture =
@@ -48,7 +48,7 @@ Future<(EditorController, GlobalKey)> _open(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  if (_capture) setUpAll(loadAssets);
+  setUpAll(prepareEditorAssets);
   for (final index in [2, 3, 4, 5, 6, 7, 8]) {
     for (final count in [1, 2]) {
       final width = displays[index].$1;
