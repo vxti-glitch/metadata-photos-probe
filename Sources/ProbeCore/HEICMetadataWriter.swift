@@ -165,8 +165,7 @@ public enum HEICMetadataWriter {
         // non-Exif image, thumbnail, auxiliary and opaque items, not merely mdat bytes.
         let before = try inventory(source), after = try inventory(temporary)
         guard before == after else { throw ProbeError.writeFailed("HEIC item payload or graph changed unexpectedly") }
-        // Destination is exclusive; move never replaces a source/provider/existing file.
-        try FileManager.default.moveItem(at: temporary, to: output)
+        try ExclusiveOutput.publish(temporary, to: output)
     }
 }
 

@@ -109,12 +109,18 @@ public enum MetadataEngine {
         guard !FileManager.default.fileExists(atPath: output.path) else { throw ProbeError.outputExists }
         let before = try await inspect(source)
         guard patch.targetedKeys.isSubset(of: Set(MetadataPatch.supportedKeys(for: before.kind))) else { throw ProbeError.unsupported("One or more selected fields are unavailable for this format") }
-        var completed = false; defer {
-            if !completed, FileManager.default.fileExists(atPath: output.path) { try? FileManager.default.removeItem(at: output) }
+        if patch.targetedKeys.isEmpty {
+            let input = try FileHandle(forReadingFrom: source)
+            defer { try? input.close() }
+            try ExclusiveOutput.copy(input, size: UInt64(before.byteCount), to: output)
+        } else if before.kind.isImage {
+            try StillContainerMetadata.write(source: source, output: output, kind: before.kind, patch: patch)
+        } else {
+            _ = try await VideoMetadataWriter.write(source: source, output: output, patch: patch)
         }
-        if patch.targetedKeys.isEmpty { try FileManager.default.copyItem(at: source, to: output) }
-        else if before.kind.isImage { try StillContainerMetadata.write(source: source, output: output, kind: before.kind, patch: patch) }
-        else { _ = try await VideoMetadataWriter.write(source: source, output: output, patch: patch) }
+        // Only a successful writer owns this path. An earlier name check is insufficient.
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: output) } }
         let after = try await inspect(output)
         guard after.kind == before.kind else { throw ProbeError.readbackFailed("Container format changed") }
         try patch.validateReadback(after)
@@ -132,10 +138,10 @@ public enum MetadataEngine {
         guard source.standardizedFileURL.resolvingSymlinksInPath() != output.standardizedFileURL.resolvingSymlinksInPath() else { throw ProbeError.sameFile }
         guard !FileManager.default.fileExists(atPath: output.path) else { throw ProbeError.outputExists }
         let sourceInspection = try await inspect(source)
-        var completed = false
-        defer { if !completed { try? FileManager.default.removeItem(at: output) } }
         if sourceInspection.kind.isImage { try writeImage(source: source, output: output, patch: patch) }
         else { try await writeVideo(source: source, output: output, kind: sourceInspection.kind, patch: patch) }
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: output) } }
         let outputInspection = try await inspect(output)
         guard outputInspection.kind == sourceInspection.kind else { throw ProbeError.readbackFailed("Container format changed") }
         guard outputInspection.metadata["make"] == patch.make, outputInspection.metadata["model"] == patch.model else {
@@ -169,6 +175,11 @@ public enum MetadataEngine {
                 return
             }
         }
+        // The legacy JPEG route hands a URL to ImageIO. Claim it before use.
+        let reserved = try ExclusiveOutput.create(output)
+        var written = false
+        defer { if !written { try? FileManager.default.removeItem(at: output) } }
+        try reserved.close()
         guard let image = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let type = CGImageSourceGetType(image),
               let destination = CGImageDestinationCreateWithURL(output as CFURL, type, 1, nil) else {
@@ -197,6 +208,7 @@ public enum MetadataEngine {
         if type as String == UTType.jpeg.identifier {
             try JPEGMetadataPreserver.restoreOriginalAPP13(source: source, output: output)
         }
+        written = true
     }
 
     private static func writeVideo(source: URL, output: URL, kind: MediaKind, patch: CameraPatch) async throws {

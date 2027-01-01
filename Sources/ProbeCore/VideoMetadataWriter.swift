@@ -159,31 +159,12 @@ public enum VideoMetadataWriter {
         let newMovie = try VideoBMFF.atom("moov", rebuilt)
         guard newMovie.count <= Int(VideoBMFF.maxMovieBytes) else { throw ProbeError.unsupported("Edited movie header exceeds 16 MiB budget") }
         try Task.checkCancellation()
+        try ExclusiveOutput.copy(input, size: count, to: output)
         var complete = false
         defer { if !complete { try? FileManager.default.removeItem(at: output) } }
-        var didClone = false
-        if (try? FileManager.default.copyItem(at: source, to: output)) != nil {
-            didClone = true
-        }
-        let destination: FileHandle
-        if didClone {
-            // Imported sources are read-only. copyItem preserves those mode
-            // bits, so grant write access only to this new, separate output
-            // before opening it for the metadata rewrite.
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: output.path)
-            destination = try FileHandle(forUpdating: output)
-        } else {
-            guard FileManager.default.createFile(atPath: output.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw ProbeError.writeFailed("Cannot create staged movie") }
-            destination = try FileHandle(forWritingTo: output)
-            try input.seek(toOffset: 0)
-            var copied: UInt64 = 0
-            while let bytes = try input.read(upToCount: 2_097_152), !bytes.isEmpty {
-                try Task.checkCancellation()
-                try destination.write(contentsOf: bytes)
-                copied += UInt64(bytes.count)
-            }
-            guard copied == count else { throw ProbeError.writeFailed("Source changed while being copied") }
-        }
+        // A clone can inherit read-only permissions. Adjust only the new copy.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: output.path)
+        let destination = try FileHandle(forUpdating: output)
         defer { try? destination.close() }
         // Retire the old movie atom without moving any media. Zero its retired payload
         // so stale camera values are not left in free space. The original stays immutable.

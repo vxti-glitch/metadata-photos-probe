@@ -117,8 +117,8 @@ enum StillContainerMetadata {
         let sourceHash = try WholeFileDigest.sha256(source)
         let input = try FileHandle(forReadingFrom: source); defer { try? input.close() }
         let size = try input.seekToEnd()
-        guard FileManager.default.createFile(atPath: output.path, contents: nil) else { throw ProbeError.writeFailed("Cannot create staged image") }
-        let destination = try FileHandle(forWritingTo: output); defer { try? destination.close() }
+        let destination = try ExclusiveOutput.create(output)
+        defer { try? destination.close() }
         var completed = false; defer { if !completed { try? FileManager.default.removeItem(at: output) } }
         var cursor: UInt64 = 0
         func copy(to end: UInt64) throws {
