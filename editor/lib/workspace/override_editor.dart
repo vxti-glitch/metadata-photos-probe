@@ -284,11 +284,10 @@ class _OverrideEditorState extends State<OverrideEditor> {
                     if (mode == null) return;
                     setState(() {
                       if (!widget.source.inspection.kind.isImage) {
-                        for (final peer in movieDatePeers(
-                          k,
-                        ).where((p) => p != k)) {
-                          if (widget.allowed.contains(peer))
-                            modes[peer] = 'shared';
+                        final peers = movieDatePeers(k)
+                            .intersection(widget.allowed);
+                        for (final peer in peers) {
+                          if (peer != k) modes[peer] = 'shared';
                         }
                       }
                       for (final key
