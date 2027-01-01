@@ -59,7 +59,7 @@ case "$QA_LANE" in
    phase mirrors swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter PNGScreenshotTests/testTextMirrors || failed=1
    require_tests mirrors 2 || failed=1
    phase transactions swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter HostedCorpusTests || failed=1
-   python3 scripts/qa/require_tests.py "$QA_PRIVATE/transactions.log" 3 testIndividualScreenshotFields testFileTransactionsAcrossIndependentFormats testEveryDeclaredFieldThroughRepeatedFileTransactions || failed=1
+   python3 scripts/qa/require_tests.py "$QA_PRIVATE/transactions.log" 4 testNumericAndTextBoundariesOnUnmodifiedSources testIndividualScreenshotFields testFileTransactionsAcrossIndependentFormats testEveryDeclaredFieldThroughRepeatedFileTransactions || failed=1
    phase readback python3 scripts/qa/transactions.py || failed=1
    exit "$failed"
    ;;

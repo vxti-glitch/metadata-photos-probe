@@ -253,7 +253,7 @@ def required(job):
         counts.update(address=55, thread=55)
     elif lane == "corpus":
         stages.update("controls inputs readback requests".split())
-        counts.update(directories=3, mirrors=2, simultaneous=2, transactions=3)
+        counts.update(directories=3, mirrors=2, simultaneous=2, transactions=4)
     elif lane == "native":
         stages.update("policy packaging".split())
     else:
@@ -376,7 +376,10 @@ def verify(directory, job, summary):
             and c["allFields"]["retained"] == 271
             and c["allFields"]["writes"] == 183
             and c["allFields"]["removals"] == 158
-            and c["allFields"]["failures"] == 0,
+            and c["allFields"]["failures"] == 0
+            and c["edges"]["transactions"] == 20
+            and c["edges"]["writes"] == 224
+            and c["edges"]["failures"] == 0,
             "corpus",
         )
     if lane == "native" or mode == "Simulator":

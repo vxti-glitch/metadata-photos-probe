@@ -108,6 +108,7 @@ def inspect(root):
     report = dict(
         cases=stages,
         allFields=field_checks.inspect(root, files),
+        edges=field_checks.inspect(root, files, boundaries=True),
         counts=dict(counts),
         originals=len(files),
         negativeControls=7,
@@ -122,6 +123,7 @@ def inspect(root):
         "partial copy",
     )
     m.require(report["allFields"]["failures"] == 0, "full field sequence failed")
+    m.require(report["edges"]["failures"] == 0, "boundary failed")
     print("QA_CHECK corpus-verified")
 
 

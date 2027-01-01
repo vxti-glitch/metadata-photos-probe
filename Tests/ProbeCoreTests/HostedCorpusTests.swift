@@ -112,17 +112,26 @@ final class HostedCorpusTests: XCTestCase {
     }
 
     func testEveryDeclaredFieldThroughRepeatedFileTransactions() async throws {
+        try await verifyTransactions(boundaries: false)
+    }
+
+    func testNumericAndTextBoundariesOnUnmodifiedSources() async throws {
+        try await verifyTransactions(boundaries: true)
+    }
+
+    private func verifyTransactions(boundaries: Bool) async throws {
+        let label = boundaries ? "edge" : "full"
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EDITOR_CI_HOST"] == "github-hosted")
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("build/qa-private")
         let folder = root.appendingPathComponent("fixtures")
-        let files = root.appendingPathComponent("field-edits")
+        let files = root.appendingPathComponent(boundaries ? "edge-edits" : "field-edits")
         let fm = FileManager.default
         try fm.createDirectory(at: files, withIntermediateDirectories: false)
         let nativePhoto = files.appendingPathComponent("chart.heif")
         try makePhoto(nativePhoto)
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
-        let table = try JSONDecoder().decode([FieldCase].self, from: Data(contentsOf: root.appendingPathComponent("requests.json")))
+        let table = try JSONDecoder().decode([FieldCase].self, from: Data(contentsOf: root.appendingPathComponent(boundaries ? "edge-requests.json" : "requests.json")))
         XCTAssertEqual(table.count, 5)
         var reports: [Report] = []
         for entry in table {
@@ -139,9 +148,20 @@ final class HostedCorpusTests: XCTestCase {
             let before = try await MetadataEngine.inspect(input)
             let allowed = Set(MetadataPatch.supportedKeys(for: before.kind))
             XCTAssertEqual(before.kind.rawValue, entry.kind)
-            XCTAssertEqual(Set(entry.edits.flatMap { $0.values.keys }), allowed, entry.id)
-            XCTAssertEqual(Set(entry.edits.flatMap(\.removals)), allowed, entry.id)
-            XCTAssertEqual(entry.edits.count, 4)
+            guard entry.edits.count == 4 else { return XCTFail("Wrong transaction count") }
+            if boundaries {
+                let numeric = allowed.intersection(MetadataPatch.numericRanges.keys)
+                for field in numeric {
+                    let limits = try XCTUnwrap(MetadataPatch.numericRanges[field])
+                    XCTAssertEqual(entry.edits[0].values[field]?.number, limits.lowerBound, field)
+                    XCTAssertEqual(entry.edits[1].values[field]?.number, limits.upperBound, field)
+                    XCTAssertNotNil(entry.edits[2].values[field]?.number, field)
+                }
+                XCTAssertEqual(entry.edits[3].values["comments"]?.text.utf8.count, 1024)
+            } else {
+                XCTAssertEqual(Set(entry.edits.flatMap { $0.values.keys }), allowed, entry.id)
+                XCTAssertEqual(Set(entry.edits.flatMap(\.removals)), allowed, entry.id)
+            }
             for (step, patch) in entry.edits.enumerated() {
                 let id = "\(entry.id)-\(step)"
                 let hash = try WholeFileDigest.sha256(source)
@@ -162,22 +182,40 @@ final class HostedCorpusTests: XCTestCase {
                     reports.append(Report(id: id, outcome: edit.integrity.status.rawValue, source: hash,
                                           output: outputHash, kind: entry.kind, patch: patch,
                                           elapsedMS: Double(d.seconds)*1000 + Double(d.attoseconds)/1e15))
-                    print("QA_CHECK full-\(id)-\(edit.integrity.status.rawValue)")
-                    source = out
+                    print("QA_CHECK \(label)-\(id)-\(edit.integrity.status.rawValue)")
+                    if !boundaries { source = out }
                 } catch {
                     let reason = category(error)
-                    print("QA_STATE full-\(id)-\(reason)")
+                    print("QA_STATE \(label)-\(id)-\(reason)")
                     // Only field names from the static schema are eligible for diagnostic evidence.
                     let message = String(describing: error)
                     for key in allowed.sorted() where message.contains(key) { print("QA_STATE field-\(key)") }
                     XCTFail("Field transaction \(id) failed at \(reason)")
                     XCTAssertFalse(fm.fileExists(atPath: out.path), id)
-                    break
+                    guard boundaries else { break }
+                    var visitedLocation = false
+                    let location: Set<String> = ["latitude", "longitude", "altitude"]
+                    for key in patch.values.keys.sorted() {
+                        let isLocation = location.contains(key)
+                        if isLocation && visitedLocation { continue }
+                        if isLocation { visitedLocation = true }
+                        let selected = isLocation ? location : Set([key])
+                        let single = MetadataPatch(values: patch.values.filter { selected.contains($0.key) })
+                        let sample = root.appendingPathComponent("unit-\(id)-\(key).\(entry.kind)")
+                        do {
+                            let isolated = try await MetadataEngine.processMetadataPatch(
+                                source: input, output: sample, patch: single,
+                                integrityPolicy: .allowAdditionalMetadataChanges)
+                            try single.validateReadback(isolated.outputInspection)
+                        } catch {
+                            print("QA_STATE isolated-\(id)-\(key)-\(category(error))")
+                        }
+                    }
                 }
             }
             XCTAssertEqual(try WholeFileDigest.sha256(input), initialHash)
         }
-        try JSONEncoder().encode(reports).write(to: root.appendingPathComponent("field-results.json"), options: .withoutOverwriting)
+        try JSONEncoder().encode(reports).write(to: root.appendingPathComponent(boundaries ? "edge-results.json" : "field-results.json"), options: .withoutOverwriting)
         XCTAssertEqual(reports.count, 20)
     }
 

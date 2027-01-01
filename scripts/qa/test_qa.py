@@ -677,6 +677,28 @@ class FieldControlTests(unittest.TestCase):
         )
         self.assertEqual(len(f.requests()), 5)
 
+    def test_boundary_plans_cover_every_numeric_field(self):
+        cases = f.boundary_requests()
+        self.assertEqual({p["kind"] for p in cases}, set(f.FORMATS))
+        count = 0
+        for p in cases:
+            registry = f.CLIP if p["kind"] in ("mov", "mp4") else f.STILL
+            numbers = {k for k, v in registry.items() if isinstance(v, (int, float))}
+            self.assertEqual(len(p["edits"]), 4)
+            for i, edit in enumerate(p["edits"]):
+                values = edit["values"]
+                count += len(values)
+                self.assertFalse(edit["removals"])
+                self.assertTrue(values.keys() <= registry.keys())
+                if i < 3:
+                    self.assertEqual(set(values), numbers)
+                    for k, v in values.items():
+                        lo, hi, _ = f.NUMERIC[k]
+                        self.assertTrue(lo <= v <= hi)
+                else:
+                    self.assertEqual(len(values["comments"].encode()), 1024)
+        self.assertEqual(count, 224)
+
     def test_signed_altitude_and_bearing(self):
         tags = {
             "GPS:GPSAltitudeRef": 1,
