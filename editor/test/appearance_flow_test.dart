@@ -84,6 +84,109 @@ void main() {
       variant: ios,
     );
   }
+  for (final dark in [false, true]) {
+    testWidgets(
+      'Submit, retry and first project load keep the visible activation palette (dark=$dark)',
+      (t) async {
+        configure(
+          t,
+          displays[3],
+          dark: dark,
+          scale: 1.1,
+          reduce: false,
+          bold: false,
+          index: 3,
+        );
+        final lab = _Slow();
+        final bridge = FakeLicenseBridge();
+        final c = EditorController(lab);
+        addTearDown(c.dispose);
+        final key = GlobalKey();
+        final palette = dark ? 'dark' : 'light';
+        Future<void> snap(String stage) async {
+          if (capture) await frame(t, key, '$palette-$stage', folder: 'submit');
+        }
+
+        final panels = <Color>[], tops = <Brightness?>[];
+        void observe() {
+          final layer = find
+              .descendant(
+                of: find.byType(LaunchCover),
+                matching: find.byType(ColoredBox),
+              )
+              .first;
+          panels.add(t.widget<ColoredBox>(layer).color);
+          tops.add(
+            t.binding.renderViews.single.debugLayer
+                ?.find<SystemUiOverlayStyle>(
+                  Offset(t.view.physicalSize.width / 2, 4),
+                )
+                ?.statusBarBrightness,
+          );
+          expect(find.byType(TextField), findsNothing);
+        }
+
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MetadataEditorApp(
+              controller: c,
+              applicationBuilder: (_, child) =>
+                  ZlarpLicenseGate(bridge: bridge, child: child!),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await snap('a-activate');
+        Future<Offset> submit(String stage) async {
+          final field = find.byType(TextField).first;
+          await t.enterText(field, 'sample');
+          bridge.pending = Completer<LicenseAccess>();
+          t.view.viewInsets = const FakeViewPadding(bottom: 292);
+          await t.pump();
+          await t.testTextInput.receiveAction(TextInputAction.done);
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 100));
+          observe();
+          final position = t.getCenter(find.byType(MetadataMark));
+          await snap(stage);
+          t.view.resetViewInsets();
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 166));
+          return position;
+        }
+
+        final withKeyboard = await submit('b-check');
+        final withoutKeyboard = t.getCenter(find.byType(MetadataMark));
+        await snap('c-hidden');
+        bridge.pending!.complete(
+          const LicenseAccess(allowed: false, reason: 'invalid_key'),
+        );
+        await t.pumpAndSettle();
+        await submit('d-retry');
+        bridge.pending!.complete(active());
+        await t.pump();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 70));
+        observe();
+        await snap('e-opening');
+        lab.read.complete();
+        lab.engine.complete();
+        await t.pumpAndSettle();
+        expect(find.text('Select photos or videos'), findsOneWidget);
+        await snap('f-ready');
+        await t.pumpWidget(const SizedBox());
+        expect(tops, everyElement(dark ? Brightness.dark : Brightness.light));
+        expect(
+          panels,
+          everyElement((dark ? AppTheme.dark : AppTheme.light).background),
+        );
+        expect(withKeyboard, withoutKeyboard);
+      },
+      variant: ios,
+    );
+  }
+
   for (final (index, scale) in [(0, 2.0), (1, 1.0), (3, 1.7), (8, 2.0)]) {
     testWidgets(
       'Diagnostics protects the error label and copy action at ${displays[index].$1} x $scale',

@@ -131,6 +131,12 @@ class ZlarpLicenseGate extends StatefulWidget {
   static LicenseAccess? current(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_AccessStatus>()?.access;
 
+  static bool openedFromActivation(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_AccessStatus>()
+          ?.fromActivation ??
+      false;
+
   static Future<void> restore(BuildContext context) async {
     final gate = context.findAncestorStateOfType<_ZlarpLicenseGateState>();
     if (gate != null) await gate._check(forceRefresh: true);
@@ -146,11 +152,16 @@ class ZlarpLicenseGate extends StatefulWidget {
 }
 
 class _AccessStatus extends InheritedWidget {
-  const _AccessStatus({required this.access, required super.child});
+  const _AccessStatus({
+    required this.access,
+    required this.fromActivation,
+    required super.child,
+  });
+  final bool fromActivation;
   final LicenseAccess? access;
   @override
   bool updateShouldNotify(_AccessStatus oldWidget) =>
-      access != oldWidget.access;
+      access != oldWidget.access || fromActivation != oldWidget.fromActivation;
 }
 
 class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
@@ -179,6 +190,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   bool _suspended = false;
   bool _reveal = false;
   bool _hasOpened = false;
+  bool _fromActivation = false;
   int _epoch = 0;
 
   bool get _allowed =>
@@ -280,8 +292,9 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
           _hasOpened = true;
           _remaining = 0;
           _key.clear();
-        } else if (result.hasStoredKey) {
-          _key.clear();
+        } else {
+          _fromActivation = true;
+          if (result.hasStoredKey) _key.clear();
         }
       });
       _schedule();
@@ -353,6 +366,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
       _newKey = true;
       _reveal = false;
       _lastRefresh = null;
+      _fromActivation = true;
       _covered = false;
       _busy = false;
     });
@@ -647,6 +661,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                 excluding: !allowed,
                 child: _AccessStatus(
                   access: _access,
+                  fromActivation: _fromActivation,
                   child: TickerMode(enabled: allowed, child: widget.child),
                 ),
               ),
@@ -654,10 +669,14 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
           if (!allowed)
             BlockSemantics(
               child: Scaffold(
+                resizeToAvoidBottomInset: !_suspended && !_busy,
                 body: _suspended
-                    ? const LaunchCover()
+                    ? LaunchCover(themed: _access != null)
                     : _busy
-                    ? const LaunchCover(message: 'Checking your license…')
+                    ? LaunchCover(
+                        message: 'Checking your license…',
+                        themed: _access != null,
+                      )
                     : AnnotatedRegion<SystemUiOverlayStyle>(
                         value: Theme.of(context).brightness == Brightness.dark
                             ? SystemUiOverlayStyle.light

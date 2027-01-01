@@ -7,6 +7,7 @@ import 'workspace/home.dart';
 import 'workspace/import_feedback.dart';
 import 'app_theme.dart';
 import 'editor_controller.dart';
+import 'license_gate.dart';
 import 'media_bridge.dart';
 
 import 'metadata_form.dart';
@@ -231,11 +232,13 @@ class _EditorHomeState extends State<EditorHome> {
     // Don't assume the system theme while reading an existing preference.
     // Keep Settings reachable during delayed loads or after a read failure.
     if (controller.awaitingAppearance && _selectedTabIndex == 0) {
+      final themed = ZlarpLicenseGate.openedFromActivation(context);
       return Scaffold(
+        resizeToAvoidBottomInset: false,
         body: Stack(
           fit: StackFit.expand,
           children: [
-            const LaunchCover(message: 'Opening your projects…'),
+            LaunchCover(message: 'Opening your projects…', themed: themed),
             SafeArea(
               child: Align(
                 alignment: Alignment.topRight,
@@ -244,7 +247,7 @@ class _EditorHomeState extends State<EditorHome> {
                   child: IconButton(
                     key: const Key('openSettings'),
                     tooltip: 'Settings',
-                    color: Colors.white,
+                    color: themed ? AppTheme.of(context).text : Colors.white,
                     icon: const Icon(Icons.tune_rounded),
                     onPressed: () => setState(() => _selectedTabIndex = 1),
                   ),
