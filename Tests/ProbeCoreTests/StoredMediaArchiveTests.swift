@@ -64,6 +64,60 @@ final class StoredMediaArchiveTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: zip),original)
     }
 
+    func testChangedArchiveSourceWithIdenticalPrefixIsRefused() throws {
+        let bytes = Data([4, 3, 2, 1])
+        let item = try sample("member.png", bytes)
+        XCTAssertEqual(try item.file.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes.count)
+        try (bytes + Data([7])).write(to: item.file)
+        XCTAssertThrowsError(try StoredMediaArchive.write([item], to: zip))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: zip.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 1)
+    }
+
+    func testCurrentArchiveInputReplacesEarlierSizeAtSameURL() throws {
+        let url = folder.appendingPathComponent("member")
+        try Data([0]).write(to: url)
+        XCTAssertEqual(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, 1)
+        let bytes = Data([1, 3, 2, 8])
+        try bytes.write(to: url)
+        let item = try StoredMediaArchive.Item(file: url, name: "member.png", size: Int64(bytes.count),
+                                               digest: WholeFileDigest.sha256(url))
+        try StoredMediaArchive.write([item], to: zip)
+        XCTAssertEqual(try Data(contentsOf: zip).count, Int(try StoredMediaArchive.size([item])))
+        let rejected = folder.appendingPathComponent("refused.zip")
+        try (bytes + Data([7])).write(to: url)
+        XCTAssertThrowsError(try StoredMediaArchive.write([item], to: rejected))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rejected.path))
+    }
+
+    func testConcurrentArchiveWritersPublishOnceWithoutPartialFiles() async throws {
+        let item = try sample("member.png", Data(repeating: 0x42, count: 512_000))
+        let dest = zip
+        let outcomes = await withTaskGroup(of: String.self) { group in
+            for _ in 0..<12 {
+                group.addTask {
+                    do {
+                        try StoredMediaArchive.write([item], to: dest)
+                        return "saved"
+                    } catch ProbeError.outputExists {
+                        return "occupied"
+                    } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                        return "occupied"
+                    } catch {
+                        return "unexpected"
+                    }
+                }
+            }
+            var all = [String]()
+            for await status in group { all.append(status) }
+            return all
+        }
+        XCTAssertEqual(outcomes.filter { $0 == "saved" }.count, 1)
+        XCTAssertEqual(outcomes.filter { $0 == "occupied" }.count, 11)
+        XCTAssertEqual(try Data(contentsOf: dest).count, Int(try StoredMediaArchive.size([item])))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+    }
+
     func testCancellationDoesNotPublishPartialArchive() async throws {
         let file = try sample("Grève.HEIC", Data([1,2,3,4]))
         let target = zip

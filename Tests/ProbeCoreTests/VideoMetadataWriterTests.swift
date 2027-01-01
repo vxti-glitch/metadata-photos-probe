@@ -645,6 +645,38 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: duplicateSource), duplicateBytes)
     }
 
+    func testConcurrentMovieWritersRefuseTheOtherOwnersDestination() async throws {
+        let source = directory.appendingPathComponent("original.mov")
+        let output = directory.appendingPathComponent("single.mov")
+        let bytes = structuralMovie(userData: Data()) + box("free", Data(repeating: 0, count: 2_097_152))
+        try bytes.write(to: source)
+        let labels = await withTaskGroup(of: String.self) { group in
+            for index in 0..<16 {
+                group.addTask {
+                    let value = "Lab \(index)"
+                    do {
+                        _ = try await VideoMetadataWriter.write(source: source, output: output,
+                            patch: MetadataPatch(values: ["model": .string(value)]))
+                        return value
+                    } catch ProbeError.outputExists {
+                        return "occupied"
+                    } catch {
+                        return "unexpected"
+                    }
+                }
+            }
+            var labels = [String]()
+            for await label in group { labels.append(label) }
+            return labels
+        }
+        let winners = labels.filter { $0.hasPrefix("Lab ") }
+        XCTAssertEqual(winners.count, 1)
+        XCTAssertEqual(labels.filter { $0 == "occupied" }.count, 15)
+        XCTAssertEqual(try VideoMetadataWriter.inspect(output)["model"], winners.first)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), ["original.mov", "single.mov"])
+    }
+
     func testWriterUsesOpenedFileLengthWhenURLHasStaleCachedSize() async throws {
         let source = directory.appendingPathComponent("stale-size-source.mov")
         let output = directory.appendingPathComponent("stale-size-output.mov")

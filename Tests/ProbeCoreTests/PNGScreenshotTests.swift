@@ -105,7 +105,9 @@ final class PNGScreenshotTests: XCTestCase {
     func testConcurrentEditorsProduceExactlyOneVerifiedCopy() async throws {
         let input = folder.appendingPathComponent("original.png")
         let output = folder.appendingPathComponent("only-one.png")
-        let original = screenshot(colorType: 6)
+        // A large private ancillary chunk makes reads overlap even on a two-core host.
+        var original = screenshot(colorType: 6)
+        original.insert(contentsOf: StillContainerMetadata.pngChunk("qaTs", Data(repeating: 0, count: 262144)), at: 33)
         try original.write(to: input)
         let results = await withTaskGroup(of: String.self) { group in
             for index in 0..<16 {
