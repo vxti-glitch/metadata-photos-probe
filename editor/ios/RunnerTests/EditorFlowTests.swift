@@ -24,28 +24,14 @@ final class EditorFlowTests: XCTestCase {
 
     func testEditorThroughPlatformChannels() async throws {
         let bundle = Bundle(for: Self.self)
-        guard bundle.url(forResource: "png-source", withExtension: "png") != nil else {
+        guard bundle.url(forResource: "fixture-checksums", withExtension: "txt") != nil else {
             throw XCTSkip("Use build-editor-macos.sh to supply synthetic media and the simulator target.")
         }
-        let manifest = try XCTUnwrap(bundle.url(forResource: "fixture-checksums", withExtension: "txt"))
-        let expected = try String(contentsOf: manifest, encoding: .utf8).split(separator: "\n")
-        #if EDITOR_DISPOSABLE_PHOTOS
-        XCTAssertEqual(expected.count, 12)
-        #endif
-        for line in expected {
-            let parts = line.components(separatedBy: "  ")
-            let name = try XCTUnwrap(parts.last)
-            let url = try XCTUnwrap(bundle.resourceURL).appendingPathComponent(name)
-            let hash = try WholeFileDigest.sha256(url)
-            guard parts.count == 2, hash == parts[0] else {
-                return XCTFail("Fixture bytes changed before editing: \(name)")
-            }
-        }
-        print("EDITOR_FIXTURES_OK \(expected.count)")
         let fileManager = FileManager.default
         directory = fileManager.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: directory) }
+        let inputs = try EditorTestInputs.load(bundle, into: directory)
         let engine = FlutterEngine(name: "editor-journey")
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive })
@@ -86,7 +72,7 @@ final class EditorFlowTests: XCTestCase {
                        autoExportRoot: root.appendingPathComponent("Processed Media", isDirectory: true))
                     let media = NativeMediaBridge(messenger: engine.binaryMessenger, store: store, license: service)
                     bridge = media
-                    samples = try files(for: name, bundle: bundle)
+                    samples = try files(for: name, inputs: inputs)
                     let count = samples.count
                     media.selectDocuments = { [weak self] in
                         guard let self else { return [] }
@@ -153,10 +139,10 @@ final class EditorFlowTests: XCTestCase {
         await fulfillment(of: [done], timeout: 240)
     }
 
-    private func files(for name: String, bundle: Bundle) throws -> [URL] {
+    private func files(for name: String, inputs: [String: URL]) throws -> [URL] {
         if name == "resume" { return [] }
         if name == "single" {
-            if let url = bundle.url(forResource: "screen-source", withExtension: "png") {
+            if let url = inputs["screen-source.png"] {
                 sourcePNG = try Data(contentsOf: url)
                 let image = try XCTUnwrap(UIImage(data: sourcePNG)?.cgImage)
                 XCTAssertEqual(image.width, 1125)
@@ -179,10 +165,10 @@ final class EditorFlowTests: XCTestCase {
             return [path]
         }
         let kinds = ["mp4", "jpeg", "heic", "png", "mov"]
-        var result = try kinds.map { try XCTUnwrap(bundle.url(forResource: $0 + "-source", withExtension: $0)) }
+        var result = try kinds.map { try XCTUnwrap(inputs[$0 + "-source." + $0]) }
         for (sample, ext) in [("portrait20","mp4"), ("variable44","mp4"), ("two-tracks","mp4"),
                               ("pq10","mov"), ("prores","mov"), ("audio-first","mp4")] {
-            if let url = bundle.url(forResource: sample + "-source", withExtension: ext) {
+            if let url = inputs[sample + "-source." + ext] {
                 result.append(url)
             }
         }

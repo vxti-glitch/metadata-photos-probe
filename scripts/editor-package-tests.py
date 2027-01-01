@@ -494,6 +494,29 @@ class EditorPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Simulator test control"):
             self.inspect()
 
+    def test_simulator_photo_permission_controls_cannot_ship(self):
+        binary = self.app / "Runner"
+        original = binary.read_bytes()
+        for marker in (b"--editor-qa-photos", b"editor.library."):
+            with self.subTest(marker=marker):
+                binary.write_bytes(original + marker)
+                with self.assertRaisesRegex(ValueError, "Simulator test control"):
+                    self.inspect()
+
+    def test_disposable_library_is_simulator_only_and_required_on_hosted_ci(self):
+        root = package.ROOT
+        builder = (root / "scripts/build-editor-macos.sh").read_text(encoding="utf-8")
+        delegate = (root / "editor/ios/Runner/AppDelegate.swift").read_text(encoding="utf-8")
+        self.assertIn('"${EDITOR_CI_HOST:-}" == github-hosted', builder)
+        self.assertIn("testDisposableLibraryAccess.*passed", builder)
+        self.assertIn("testDisposablePhotosOriginalEditSaveAndReimport.*passed", builder)
+        self.assertIn("EDITOR_FIXTURES_OK 12", builder)
+        for segment in delegate.split("#if targetEnvironment(simulator) && EDITOR_DISPOSABLE_PHOTOS"):
+            if "#endif" in segment:
+                segment = segment.split("#endif", 1)[1]
+            self.assertNotIn("PHPhotoLibrary", segment)
+            self.assertNotIn("--editor-qa-photos", segment)
+
     def test_ui_tests_never_ship_and_os_floor_stays_compatible(self):
         bundle = self.app / "PlugIns/RunnerUITests.xctest"
         bundle.mkdir(parents=True)

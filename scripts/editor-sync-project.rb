@@ -2,6 +2,7 @@
 # Canonical engine stays in the root Swift package; never copy engine sources.
 require 'pathname'
 require 'digest'
+require 'fileutils'
 gem 'xcodeproj', '= 1.28.1'
 require 'xcodeproj'
 
@@ -22,6 +23,8 @@ unless package
   project.root_object.package_references << package
 end
 
+disposable_photos = ENV['EDITOR_DISPOSABLE_PHOTOS'] == '1' && ENV['GITHUB_ACTIONS'] == 'true' &&
+                    ENV['EDITOR_CI_HOST'] == 'github-hosted'
 [[runner, 'Runner'], [tests, 'RunnerTests']].each do |target, directory|
   group = project.main_group.groups.find { |entry| entry.path == directory }
   abort "Missing #{directory} source group." unless group
@@ -40,7 +43,12 @@ end
       sample = root.join('build/editor/evidence/readback', "#{name}-source.#{ext}")
       next unless sample.file?
       checksums << "#{Digest::SHA256.file(sample).hexdigest}  #{sample.basename}"
-      relative = sample.relative_path_from(ios.join(directory)).to_s
+      # Xcode rewrites PNGs into CgBI even with compression disabled on
+      # some SDKs. Bundle opaque, checksum-bound bytes in the test target.
+      packaged = root.join('build/editor/test-resources', "#{sample.basename}.bin")
+      FileUtils.mkdir_p(packaged.dirname)
+      FileUtils.copy_file(sample.to_s, packaged.to_s)
+      relative = packaged.relative_path_from(ios.join(directory)).to_s
       reference = group.files.find { |entry| entry.path == relative } || group.new_file(relative)
       unless target.resources_build_phase.files_references.include?(reference)
         target.resources_build_phase.add_file_reference(reference)
@@ -78,11 +86,9 @@ end
   target.build_configurations.each do |configuration|
     configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
     configuration.build_settings['SWIFT_VERSION'] = '5.0'
-    # Keep the exact PNG IDAT stream. Xcode otherwise converts PNG into CgBI.
-    configuration.build_settings['COMPRESS_PNG_FILES'] = 'NO' if directory == 'RunnerTests'
-    if directory == 'RunnerTests' && ENV['EDITOR_DISPOSABLE_PHOTOS'] == '1' &&
-       ENV['GITHUB_ACTIONS'] == 'true' && ENV['EDITOR_CI_HOST'] == 'github-hosted'
-      configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
+    if disposable_photos && configuration.name == 'Debug'
+      configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]'] =
+        '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
     end
     configuration.build_settings['ENABLE_USER_SCRIPT_SANDBOXING'] = 'NO'
     configuration.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = directory == 'Runner' ?
@@ -102,6 +108,9 @@ unless ui
   ui.source_build_phase.add_file_reference(group.new_file('LaunchTests.swift'))
 end
 ui.build_configurations.each do |configuration|
+  if disposable_photos && configuration.name == 'Debug'
+    configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) EDITOR_DISPOSABLE_PHOTOS'
+  end
   configuration.build_settings.merge!(
     'IPHONEOS_DEPLOYMENT_TARGET' => '17.0',
     'SUPPORTED_PLATFORMS' => 'iphonesimulator',

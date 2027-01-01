@@ -44,13 +44,13 @@ final class PhotosFlowTests: XCTestCase {
                 guard service.allowsAccess else { throw NativeMediaError.invalidArgument }
             }
         }, root: folder.appendingPathComponent("workspace"), previousRoot: folder.appendingPathComponent("prior"))
-        let bundle = Bundle(for: Self.self)
+        let inputs = try EditorTestInputs.load(Bundle(for: Self.self), into: folder)
         let fixtures = [("screen", "png"), ("jpeg", "jpeg"), ("heic", "heic"),
                         ("portrait20", "mp4"), ("variable44", "mp4"), ("audio-first", "mp4"), ("mov", "mov")]
         var roundTrips = 0
         for (sample, ext) in fixtures {
             print("EDITOR_PHOTOS \(sample) start")
-            let source = try XCTUnwrap(bundle.url(forResource: sample + "-source", withExtension: ext))
+            let source = try XCTUnwrap(inputs[sample + "-source." + ext])
             let input = folder.appendingPathComponent("Test_\(UUID().uuidString).\(ext.uppercased())")
             try fm.copyItem(at: source, to: input)
             let video = ext == "mp4" || ext == "mov"

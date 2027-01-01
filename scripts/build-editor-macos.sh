@@ -106,12 +106,21 @@ task_xcode=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configu
   -destination "$task_destination" -derivedDataPath "$task_build/DerivedData" -parallel-testing-enabled NO
   FLUTTER_TARGET=test/simulator_flow.dart CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
 task_test_action=test
+task_access_status=0
 if [[ "${EDITOR_DISPOSABLE_PHOTOS:-}" == 1 ]]; then
   "${task_xcode[@]}" build-for-testing 2>&1 | tee "$task_build/evidence/native-compile.log"
   xcrun simctl bootstatus "$task_simulator_id" -b
   xcrun simctl install "$task_simulator_id" "$task_simulator_app"
-  xcrun simctl privacy "$task_simulator_id" grant photos-add com.vxtiglitch.metadataeditor
-  xcrun simctl privacy "$task_simulator_id" grant photos com.vxtiglitch.metadataeditor
+  # Respond to the expected PhotoKit prompt on the throwaway simulator. A
+  # successful simctl grant can still leave readWrite undetermined on iOS 26.
+  task_access_test=RunnerUITests/LaunchTests/testDisposableLibraryAccess
+  set +e
+  "${task_xcode[@]}" "-only-testing:$task_access_test" test-without-building \
+    2>&1 | tee "$task_build/evidence/permission-tests.log"
+  task_access_status=${PIPESTATUS[0]}
+  set -e
+  # Still collect all the other test evidence on an access failure.
+  task_xcode+=("-skip-testing:$task_access_test")
   task_test_action=test-without-building
 fi
 set +e
@@ -124,6 +133,14 @@ python3 "$task_root/scripts/editor-test-results.py" --result "$task_build/Native
   --evidence "$task_build/evidence" 2>&1 | tee "$task_build/evidence/native-test-diagnostics.txt" || true
 [[ "$task_native_status" == 0 ]] || exit "$task_native_status"
 if [[ "${EDITOR_DISPOSABLE_PHOTOS:-}" == 1 ]]; then
+  [[ "$task_access_status" == 0 ]] && grep -Eq 'testDisposableLibraryAccess.*passed' "$task_build/evidence/permission-tests.log" || {
+    printf '%s\n' 'Simulator library access test did not pass.' >&2
+    exit 1
+  }
+  grep -Fq 'EDITOR_FIXTURES_OK 12' "$task_build/evidence/native-tests.log" || {
+    printf '%s\n' 'Synthetic fixture readback did not pass.' >&2
+    exit 1
+  }
   [[ -s "$task_build/evidence/editor-flow.json" ]] || { printf '%s\n' 'Missing exported editor test data.' >&2; exit 1; }
 fi
 # Never ship an archive if the actual Flutter-to-native customer journey was skipped.
