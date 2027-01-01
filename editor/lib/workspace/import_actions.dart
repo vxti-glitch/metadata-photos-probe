@@ -171,13 +171,26 @@ extension ImportActions on EditorController {
         .where((s) => s.processing == null)
         .map((s) => s.id)
         .toSet();
+    // Include the case where the store committed a deletion but its
+    // reply was lost. Reconciliation has already loaded the durable rows.
+    final deleting = operation == EditorOperation.deleting;
+    if (deleting && _sessions.isEmpty) {
+      pendingImport = null;
+      return;
+    }
     if (pending.ids.every(valid.contains)) return;
+    final remaining = pending.ids.where(valid.contains);
+    if (deleting && remaining.isEmpty) {
+      pendingImport = null;
+      return;
+    }
     pendingImport = PendingImport(
       pending.source,
-      pending.ids.where(valid.contains),
+      remaining,
       [
         ...pending.errors,
-        'A prepared item is no longer available. Select it again.',
+        if (!deleting)
+          'A prepared item is no longer available. Select it again.',
       ],
       canceled: pending.canceled,
       additional: pending.additional,

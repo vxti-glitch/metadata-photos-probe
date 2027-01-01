@@ -127,6 +127,114 @@ void main() {
     },
   );
 
+  for (final dark in [false, true]) {
+    testWidgets(
+      'clearing all projects also clears a partial selection • $dark',
+      (t) async {
+        final size = dark ? const Size(320, 568) : const Size(430, 932);
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = size;
+        addTearDown(t.view.reset);
+        final b = ImportLab()..replies.add(_items(930, 2, partial: true));
+        final c = EditorController(b);
+        addTearDown(c.dispose);
+        final key = GlobalKey();
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MetadataEditorApp(controller: c),
+          ),
+        );
+        await t.pumpAndSettle();
+        await c.setAppearance(dark ? 'dark' : 'light');
+        await c.importSelection(ImportSource.files);
+        await t.pumpAndSettle();
+        final earlier = c.pendingImport!;
+        expect(earlier.ids, hasLength(2));
+        Future<void> press(String id) async {
+          final target = find.byKey(Key(id));
+          await Scrollable.ensureVisible(t.element(target), alignment: .5);
+          await t.pumpAndSettle();
+          await t.tap(target);
+          await t.pumpAndSettle();
+        }
+
+        await press('openSettings');
+        await press('localProjectsRow');
+        await press('clearCacheButton');
+        await press('confirmClearCacheButton');
+        expect(b.clears, 1);
+        await press('settingsDestinationBack');
+        await press('settingsBackButton');
+        expect(c.sessions, isEmpty);
+        expect(t.takeException(), isNull);
+        if (_capture)
+          await frame(
+            t,
+            key,
+            'emptied-${size.width.round()}',
+            folder: 'commit',
+          );
+        expect(find.byKey(const Key('incompleteImport')), findsNothing);
+        expect(c.pendingImport, isNull);
+        await c.openPrepared(earlier);
+        expect(c.selected, isNull);
+        expect(c.error, isNull);
+      },
+    );
+  }
+
+  test('deleting one prepared project retains only the available files and original picker intent', () async {
+    final b = ImportLab()..replies.add(_items(850, 3, partial: true));
+    final c = await _start(b);
+    await c.importSelection(
+      ImportSource.files,
+      intent: const ImportIntent.saved('specific'),
+    );
+    final earlier = c.pendingImport!;
+    await c.delete(c.sessions[1]);
+    final current = c.pendingImport!;
+    expect(current, isNot(same(earlier)));
+    expect(current.ids, [idFor(850), idFor(852)]);
+    expect(current.intent?.preset, 'specific');
+    expect(current.errors, earlier.errors);
+    await c.openPrepared(earlier);
+    expect(c.selected, isNull);
+    expect(c.pendingImport, same(current));
+    await c.openPrepared(current);
+    expect(c.batchSelection.toList(), current.ids);
+    expect(c.error, isNull);
+  });
+
+  test('a clear committed before a lost reply does not keep an empty pending import', () async {
+    final b = ImportLab()..replies.add(_items(820, 2, partial: true));
+    final c = await _start(b);
+    await c.importSelection(ImportSource.files);
+    b.clearAfterCommitError = const FormatException('Cleanup interrupted');
+    await c.clear();
+    expect(c.sessions, isEmpty);
+    expect(c.error, contains('Cleanup interrupted'));
+    expect(c.pendingImport, isNull);
+  });
+
+  test(
+    'removing the last prepared item leaves an unrelated project alone',
+    () async {
+      final b = ImportLab()
+        ..replies.addAll([_items(810, 1), _items(820, 1, partial: true)]);
+      final c = await _start(b);
+      await c.importSelection(ImportSource.original);
+      final first = c.selected!.id;
+      await c.importSelection(ImportSource.files);
+      final pending = c.pendingImport!;
+      await c.delete(c.sessions.singleWhere((s) => s.id == pending.ids.single));
+      expect(c.sessions.single.id, first);
+      expect(c.selected!.id, first);
+      expect(c.pendingImport, isNull);
+      expect(c.error, isNull);
+    },
+  );
+
   for (final prior in [0, 1, 2]) {
     test(
       'storage refusal retains the existing $prior selection and offers reopen',
