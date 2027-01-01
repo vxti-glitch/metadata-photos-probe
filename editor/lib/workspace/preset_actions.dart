@@ -130,16 +130,27 @@ extension PresetActions on EditorController {
         );
       });
 
+  void showPresetIssue(String message) {
+    if (_disposed) return;
+    notice = null;
+    error = message;
+    recordError(message);
+  }
+
   Future<List<SavedPreset>> readPresetFile() async {
     List<SavedPreset> incoming = [];
-    await _run(EditorOperation.importing, (_) async {
+    int? request;
+    await _run(EditorOperation.importing, (generation) async {
+      request = generation;
       final api = bridge;
       final raw = api is DocumentExchange
           ? await (api as DocumentExchange).importDocument(DocumentKind.presets)
           : await api.importPreset();
-      if (raw != null) incoming = PresetBundle.read(raw);
+      if (raw != null && _current(generation)) {
+        incoming = PresetBundle.read(raw);
+      }
     });
-    return incoming;
+    return request != null && _current(request!) ? incoming : const [];
   }
 
   Future<void> sendPresets(List<SavedPreset> items, {required bool share}) =>

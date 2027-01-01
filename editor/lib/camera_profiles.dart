@@ -429,7 +429,7 @@ class SavedPreset {
     }
     return SavedPreset(
       identifier(m, 'id'),
-      name,
+      name.trim(),
       MetadataPatch.decode(m['patch']),
       recipe: m['recipe'] == null ? null : ProfileRecipe.decode(m['recipe']),
       folder: folder.trim(),

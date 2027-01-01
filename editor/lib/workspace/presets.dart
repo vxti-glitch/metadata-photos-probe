@@ -142,7 +142,7 @@ class PresetBundle {
       throw const FormatException('You can keep up to 500 saved presets.');
     }
     final ids = existing.map((e) => e.id.toLowerCase()).toSet();
-    final names = existing.map((e) => e.name.toLowerCase()).toSet();
+    final names = existing.map((e) => e.name.trim().toLowerCase()).toSet();
     final result = List.of(existing);
     for (final p in incoming) {
       var id = p.id;
@@ -209,9 +209,16 @@ class PresetBundle {
       );
     }
     final rec = first.recipe;
-    if (rec != null &&
-        (extra.intersection(rec.keepFields).isNotEmpty ||
-            extra.intersection(base).isNotEmpty)) {
+    // Recipes can specify edits which were absent in their sample file.
+    // A merge must not silently overwrite these or combine different pins.
+    final dependencies = {
+      ...base,
+      ...?rec?.keepFields,
+      ...?rec?.overrides?.values.keys,
+      ...?rec?.overrides?.removals,
+      if (rec?.settings.latitude != null) ...linkedLocationFields,
+    };
+    if (rec != null && !extra.isDisjointFrom(dependencies)) {
       throw const FormatException(
         'This field already depends on the camera recipe.',
       );
@@ -221,7 +228,7 @@ class PresetBundle {
       linkedDateFields,
       linkedCameraFields,
     ]) {
-      if (!base.isDisjointFrom(pair) &&
+      if (!dependencies.isDisjointFrom(pair) &&
           !extra.isDisjointFrom(pair) &&
           !base.containsAll(extra.intersection(pair))) {
         throw const FormatException(

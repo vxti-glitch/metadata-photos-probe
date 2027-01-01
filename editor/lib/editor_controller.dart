@@ -1139,14 +1139,18 @@ class EditorController extends ChangeNotifier {
         );
       });
 
-  Future<void> importPreset() => _run(EditorOperation.importing, (_) async {
-    final raw = await bridge.importPreset();
-    if (raw == null) return;
-    await _commitPresets(
-      PresetBundle.append(presets, [PresetBundle.entry(raw)]),
-      'Preset imported.',
-    );
-  });
+  Future<void> importPreset() =>
+      _run(EditorOperation.importing, (generation) async {
+        final raw = await bridge.importPreset();
+        if (raw == null || !_current(generation)) return;
+        // Once accepted, finish the same atomic save as other library writes.
+        operation = EditorOperation.presets;
+        _emit();
+        await _commitPresets(
+          PresetBundle.append(presets, [PresetBundle.entry(raw)]),
+          'Preset imported.',
+        );
+      });
 
   Future<void> exportPreset(SavedPreset preset) =>
       _run(EditorOperation.exporting, (_) async {

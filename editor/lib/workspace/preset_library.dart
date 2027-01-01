@@ -34,6 +34,7 @@ class PresetPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final recipe = item.recipe;
+    final fixed = recipe?.overrides;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -45,7 +46,7 @@ class PresetPreview extends StatelessWidget {
           const SectionLabel('Camera recipe'),
           Text('${recipe.profileId} · ${recipe.cameraId}'),
           Footnote(
-            '${recipe.settings.randomizeDates ? "Generates new dates. " : ""}${recipe.settings.randomizeExposure ? "Generates exposure. " : ""}The values below show the saved example. Review the new draft before processing.',
+            '${recipe.settings.randomizeDates ? "Generates new dates. " : ""}${recipe.settings.randomizeExposure ? "Generates exposure. " : ""}Review the new draft before processing.',
           ),
           if (recipe.keepFields.isNotEmpty)
             Footnote(
@@ -56,7 +57,19 @@ class PresetPreview extends StatelessWidget {
               '${recipe.settings.latitude}, ${recipe.settings.longitude} · ${recipe.settings.locationRadiusMeters} m',
             ),
         ],
-        const SectionLabel('Changes'),
+        if (fixed != null) ...[
+          const SectionLabel('Fixed edits'),
+          for (final e in fixed.values.entries)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(fieldName(e.key)),
+              subtitle: Text(e.value.toString()),
+            ),
+          if (fixed.removals.isNotEmpty)
+            Text('Remove · ${fixed.removals.map(fieldName).join(', ')}'),
+        ],
+        SectionLabel(recipe == null ? 'Changes' : 'Saved example'),
         for (final e in item.patch.values.entries)
           ListTile(
             dense: true,
@@ -131,14 +144,28 @@ Future<bool> confirmPresetFile(
   return await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(
-            items.length == 1 ? items.first.name : '${items.length} presets',
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 20,
           ),
+          contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
           content: SizedBox(
             width: 400,
             child: ListView(
               shrinkWrap: true,
               children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    items.length == 1
+                        ? items.first.name
+                        : '${items.length} presets',
+                    style: items.length == 1 && items.first.name.length > 32
+                        ? Theme.of(ctx).textTheme.titleMedium
+                        : Theme.of(ctx).textTheme.titleLarge,
+                  ),
+                ),
+                const SizedBox(height: 12),
                 if (detail != null) Footnote(detail),
                 if (items.length == 1)
                   PresetPreview(item: items.single)
@@ -178,7 +205,7 @@ Future<void> importPresetFile(
   final items = await controller.readPresetFile();
   if (items.isEmpty || !context.mounted) return;
   if (replaceDamaged != null && items.length != 1) {
-    controller.recordError(
+    controller.showPresetIssue(
       'Choose a single saved preset to recover this item.',
     );
     return;
@@ -271,7 +298,7 @@ class _PresetLibraryState extends State<PresetLibrary> {
       awaiting = null;
     }
     if (c.selected?.processing != null || c.hasWorkToResume) {
-      c.recordError(
+      c.showPresetIssue(
         'Finish the current work or start a new edit before applying a preset.',
       );
       return;
@@ -428,7 +455,7 @@ class _PresetLibraryState extends State<PresetLibrary> {
           );
       }
     } on FormatException catch (e) {
-      if (mounted) c.recordError(e.message);
+      if (mounted) c.showPresetIssue(e.message);
     }
   }
 
