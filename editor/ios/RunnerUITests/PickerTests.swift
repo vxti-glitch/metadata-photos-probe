@@ -198,11 +198,16 @@ final class PickerTests: JourneyBase {
         // is false for every thumbnail despite valid accessible bounds.
         let assets = photo.allElementsBoundByIndex
         let screen = app.frame
-        let rectangles = assets.map(\.frame).filter {
-            $0.width > 35 && $0.width < screen.width * 0.5 &&
-                $0.height > 35 && screen.contains($0.centerPoint)
-        }.sorted { a, b in
-            abs(a.minY - b.minY) < 1 ? a.minX < b.minX : a.minY < b.minY
+        var rectangles: [CGRect] = []
+        for element in assets {
+            let bounds: CGRect = element.frame
+            guard bounds.width > 35, bounds.width < screen.width / 2,
+                  bounds.height > 35, screen.contains(bounds.centerPoint) else { continue }
+            rectangles.append(bounds)
+        }
+        rectangles.sort { (a: CGRect, b: CGRect) -> Bool in
+            if a.minY == b.minY { return a.minX < b.minX }
+            return a.minY < b.minY
         }
         let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
         let header = item("Photos", exact: true)
@@ -220,7 +225,8 @@ final class PickerTests: JourneyBase {
             }
             print("QA_LIMIT header-relative-grid")
             let w = screen.width / 3
-            taps = [0.5, 1.5].map { CGPoint(x: w * $0, y: header.frame.maxY + 12 + w / 2) }
+            let y = header.frame.maxY + 12 + w / 2
+            taps = [CGPoint(x: w / 2, y: y), CGPoint(x: w * 1.5, y: y)]
         }
         for point in taps {
             origin.withOffset(CGVector(dx: point.x, dy: point.y)).tap()

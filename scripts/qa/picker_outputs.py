@@ -35,6 +35,7 @@ def inspect(data, lab, phase):
         expected.update({("Photos original", "png"): 1, ("Photos original", "mp4"): 1})
     require(origins == expected, "missing or extra picker results")
     outputs = set()
+    automatic = set()
     from_album = []
     checked = 0
     counts = Counter()
@@ -46,7 +47,7 @@ def inspect(data, lab, phase):
             "processing count",
         )
         result = rec["processing"]
-        require(result["planID"] and result.get("autoExportFolder"), "missing delivery")
+        require(result["planID"], "missing delivery plan")
         source = m.local(store / k, rec["sourceName"], rec["sourceSHA256"])
         edited = m.local(store / k, result["outputName"], result["outputSHA256"])
         require(
@@ -56,7 +57,16 @@ def inspect(data, lab, phase):
         name = result["outputDisplayName"]
         require(name not in outputs, "overwritten auto copy")
         outputs.add(name)
-        m.local(docs / "Processed Media", name, m.digest(edited))
+        if result["integrity"]["status"] == "verified":
+            require(bool(result.get("autoExportFolder")), "missing verified copy")
+            m.local(docs / "Processed Media", name, m.digest(edited))
+            automatic.add(name)
+        else:
+            require(
+                not result.get("autoExportFolder")
+                and not (docs / "Processed Media" / name).exists(),
+                "premature publication",
+            )
         if rec["origin"] == "Files":
             m.local(docs, name, m.digest(edited))
         proof = result["integrity"]
@@ -98,12 +108,16 @@ def inspect(data, lab, phase):
         checked += len(checks["fields"])
     if phase == "photos":
         require(len(from_album) == 2 and from_album[0] == from_album[1], "mixed plan")
+    require(
+        {p.name for p in (docs / "Processed Media").glob("IMG_*")} == automatic,
+        "unexpected publication",
+    )
     return dict(
         imports=len(sessions),
         fromLibrary=len(from_album),
         fields=checked,
         manualFiles=1,
-        automatic=len(outputs),
+        automatic=len(automatic),
         verifiedOriginals=len(sessions),
         status=dict(counts),
     )
