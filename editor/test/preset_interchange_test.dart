@@ -8,6 +8,7 @@ import 'package:metadata_editor/camera_profiles.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/metadata_patch.dart';
+import 'package:metadata_editor/workspace/acquisition.dart';
 import 'package:metadata_editor/workspace/documents.dart';
 import 'package:metadata_editor/workspace/presets.dart';
 
@@ -29,6 +30,15 @@ class _Documents extends _Deferred
   final delivered = <Map<String, Object?>>[];
   final shared = <Map<String, Object?>>[];
   bool allow = true;
+  final replies = <BatchImport>[];
+  Completer<BatchImport>? defer;
+  @override
+  Future<BatchImport> importBatch({required bool photos}) async {
+    final result = defer == null ? replies.removeAt(0) : await defer!.future;
+    sessions = [...result.sessions, ...sessions];
+    return result;
+  }
+
   @override
   Future<List<InspectedTag>> inspectTags(String id) =>
       throw StateError('Preset handoff must not read a project');
@@ -154,6 +164,145 @@ class _Shelf {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   if (_capture) setUpAll(loadAssets);
+  testWidgets(
+    'delayed successful retry keeps the preset after the progress rebuild',
+    (t) async {
+      final api = _Documents();
+      final shelf = _Shelf(t, api);
+      await shelf.start();
+      final seen = <String>{};
+      shelf.c.addListener(() {
+        if (shelf.c.pendingPreset case final p?) seen.add(p.id);
+      });
+      api.replies.add(
+        BatchImport([fixture(id: nextOutputId)], ['Try again'], false),
+      );
+      await shelf.press('settingsPreset_$sourceId');
+      await shelf.press('usePreset');
+      await shelf.text('Choose from Photos');
+      api.defer = Completer<BatchImport>();
+      await shelf.press('incompleteImport');
+      await shelf.show(find.byKey(const Key('retryAsFiles')));
+      await t.tap(find.byKey(const Key('retryAsFiles')));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      expect(shelf.c.busy, isTrue);
+      await shelf.snap('during-late-retry');
+      api.defer!.complete(BatchImport([fixture(id: outputId)], [], false));
+      await t.pumpAndSettle();
+      await shelf.snap('after-late-retry');
+      expect(shelf.c.pendingImport, isNull);
+      expect(seen, {sourceId});
+      expect(shelf.c.presetRevision, 1);
+    },
+  );
+  for (final hide in [true, false]) {
+    testWidgets(
+      'partial workflow import honors current visibility hide=$hide',
+      (t) async {
+        final api = _Documents();
+        final shelf = _Shelf(t, api);
+        await shelf.start();
+        if (hide) {
+          t.platformDispatcher.accessibilityFeaturesTestValue =
+              const FakeAccessibilityFeatures(disableAnimations: true);
+          addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+          await t.pumpAndSettle();
+        }
+        final seen = <Workflow>{};
+        shelf.c.addListener(() {
+          if (shelf.c.pendingWorkflow case final flow?) seen.add(flow);
+        });
+        api.replies.add(
+          BatchImport([fixture(id: nextOutputId)], ['Try again'], false),
+        );
+        await shelf.press('workflow_credit');
+        await shelf.text('Choose from Photos');
+        final prepared = shelf.c.pendingImport!;
+        await shelf.snap('workflow-$hide');
+        expect(
+          find.byKey(const Key('incompleteImport')).hitTestable(),
+          findsOneWidget,
+        );
+        if (hide) {
+          await shelf.c.workflows({'credit'});
+          await t.pumpAndSettle();
+          expect(find.byKey(const Key('incompleteImport')), findsNothing);
+          expect(shelf.c.selected, isNull);
+          expect(seen, isEmpty);
+          expect(shelf.c.pendingImport, same(prepared));
+          await shelf.c.workflows({});
+          await t.pumpAndSettle();
+        }
+        await shelf.press('incompleteImport');
+        await shelf.press('openPrepared');
+        expect(seen, {Workflow.credit});
+        expect(shelf.c.pendingImport, isNull);
+      },
+    );
+  }
+  for (final route in ['cancel', 'original', 'retry', 'removed']) {
+    testWidgets(
+      'preset partial selection stays bound to the first choice after $route',
+      (t) async {
+        final api = _Documents();
+        final shelf = _Shelf(t, api);
+        await shelf.start();
+        final seen = <String>{};
+        shelf.c.addListener(() {
+          if (shelf.c.pendingPreset case final p?) seen.add(p.id);
+        });
+        api.replies.add(
+          BatchImport([fixture(id: nextOutputId)], ['Try again'], false),
+        );
+        Future<void> choose(String id) async {
+          await shelf.press('settingsPreset_$id');
+          await shelf.press('usePreset');
+          await shelf.text('Choose from Photos');
+        }
+
+        await choose(sourceId);
+        final old = shelf.c.pendingImport;
+        expect(old?.ids, [nextOutputId]);
+        if (route == 'cancel') {
+          api.replies.add(const BatchImport([], [], true));
+          await choose(outputId);
+          expect(shelf.c.pendingImport, same(old));
+        }
+        if (route == 'retry') {
+          api.replies.add(
+            BatchImport([fixture(id: outputId)], ['Check again'], false),
+          );
+          await shelf.press('incompleteImport');
+          await shelf.press('retryAsFiles');
+        }
+        if (route == 'removed') {
+          await shelf.c.deletePreset(
+            shelf.c.presets.firstWhere((p) => p.id == sourceId),
+          );
+          await t.pumpAndSettle();
+          expect(shelf.c.presets.where((p) => p.id == sourceId), isEmpty);
+        }
+        await shelf.snap('before-open-$route');
+        if (route == 'removed') {
+          expect(find.byKey(const Key('incompleteImport')), findsNothing);
+          expect(shelf.c.selected, isNull);
+          expect(seen, isEmpty);
+          return;
+        }
+        await shelf.press('incompleteImport');
+        await shelf.press('openPrepared');
+        await shelf.snap('opened-$route');
+        expect(shelf.c.pendingImport, isNull);
+        expect(shelf.c.batchSelection, {
+          nextOutputId,
+          if (route == 'retry') outputId,
+        });
+        expect(seen, {sourceId});
+        expect(shelf.c.presetRevision, 1);
+      },
+    );
+  }
   for (final action in ['import', 'preview', 'collection']) {
     for (final reason in ['cancel', 'dispose']) {
       test(

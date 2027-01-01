@@ -68,7 +68,10 @@ extension ActivityActions on EditorController {
     final recipe = run.reusable!;
     if (photos != null) {
       final initial = sessions.map((s) => s.id).toSet();
-      await importBatch(photos: photos);
+      await importSelection(
+        photos ? ImportSource.original : ImportSource.files,
+        intent: ImportIntent.history(run.id),
+      );
       if (selected == null || initial.contains(selected!.id)) return;
     }
     if (_disposed ||

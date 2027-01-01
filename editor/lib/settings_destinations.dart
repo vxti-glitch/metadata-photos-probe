@@ -17,9 +17,11 @@ class SettingsDestination extends StatelessWidget {
     required this.builder,
     this.actions,
     this.localError,
+    this.listKey,
   });
   final String title;
   final EditorController controller;
+  final Key? listKey;
   final List<Widget> Function(BuildContext context) builder;
   final List<Widget>? actions;
   final String? localError;
@@ -52,6 +54,7 @@ class SettingsDestination extends StatelessWidget {
               child: PreferenceProgress(
                 controller: controller,
                 child: ListView(
+                  key: listKey,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
                   children: [
                     if (localError != null ||

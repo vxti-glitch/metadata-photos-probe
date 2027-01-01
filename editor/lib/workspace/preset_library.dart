@@ -2,6 +2,7 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
+import 'acquisition.dart';
 import 'filenames.dart';
 import 'import_feedback.dart';
 import '../camera_profiles.dart';
@@ -244,6 +245,7 @@ class _PresetLibraryState extends State<PresetLibrary> {
   EditorController get c => widget.controller;
   bool get enabled => c.ready && !c.busy;
   final search = TextEditingController();
+  Key? _listing;
 
   @override
   void dispose() {
@@ -253,10 +255,26 @@ class _PresetLibraryState extends State<PresetLibrary> {
 
   String? folder;
   bool favorites = false;
-  PresetChoice? awaiting;
+  PresetChoice? get waitingChoice {
+    if (widget.picking || widget.onOpenEditor == null || c.selected != null) {
+      return null;
+    }
+    final intent = c.pendingImport?.intent;
+    if (intent?.preset case final id?) {
+      final current = c.presets.where((item) => item.id == id).firstOrNull;
+      if (current != null) return PresetChoice.saved(current);
+    }
+    if (intent?.workflow case final name?) {
+      final flow = Workflow.values.where((w) => w.name == name).firstOrNull;
+      if (flow != null && !c.disabledWorkflows.contains(name)) {
+        return PresetChoice.builtIn(flow);
+      }
+    }
+    return null;
+  }
 
   Future<void> apply(PresetChoice choice) async {
-    if (!enabled) return;
+    if (!mounted || !enabled) return;
     if (widget.picking) {
       Navigator.pop(context, choice);
       return;
@@ -287,15 +305,24 @@ class _PresetLibraryState extends State<PresetLibrary> {
         ),
       );
       if (!mounted || photos == null || !enabled) return;
-      awaiting = choice;
-      await c.importBatch(photos: photos);
+      final previous = c.pendingImport;
+      await c.importSelection(
+        photos ? ImportSource.original : ImportSource.files,
+        intent: choice.preset == null
+            ? ImportIntent.builtIn(choice.workflow!.name)
+            : ImportIntent.saved(choice.preset!.id),
+      );
+      // A partial selection adds an action at the top. A fresh list starts
+      // there even when the workflow was below the fold or motion is off.
+      if (mounted && c.pendingImport != previous && waitingChoice != null) {
+        setState(() => _listing = UniqueKey());
+      }
       if (!mounted ||
           c.selected == null ||
           !enabled ||
           c.pendingImport != null) {
         return;
       }
-      awaiting = null;
     }
     if (c.selected?.processing != null || c.hasWorkToResume) {
       c.showPresetIssue(
@@ -569,6 +596,7 @@ class _PresetLibraryState extends State<PresetLibrary> {
   Widget build(BuildContext context) => SettingsDestination(
     title: 'Saved presets',
     controller: c,
+    listKey: _listing,
     builder: (ctx) {
       final folders =
           c.presets
@@ -600,14 +628,11 @@ class _PresetLibraryState extends State<PresetLibrary> {
           )
           .toList();
       return [
-        if (awaiting != null && c.pendingImport != null)
+        if (waitingChoice case final choice?)
           ImportFeedback(
             controller: c,
-            onOpened: () {
-              final p = awaiting;
-              awaiting = null;
-              if (p != null) apply(p);
-            },
+            actionLabel: choice.preset?.name ?? choice.workflow!.title,
+            onOpened: () => apply(choice),
           ),
         if (c.damagedPresets > 0)
           for (var i = 0; i < c.damagedPresets; i++) damaged(i),

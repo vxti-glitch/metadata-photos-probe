@@ -109,15 +109,35 @@ abstract interface class MediaAcquisition {
   );
 }
 
+// Keep the initiating action only for this in-memory selection. Resolve
+// the ID against the live library rather than retaining deleted edits.
+class ImportIntent {
+  const ImportIntent.history(String id)
+    : run = id,
+      preset = null,
+      workflow = null;
+  const ImportIntent.saved(String id)
+    : preset = id,
+      run = null,
+      workflow = null;
+  const ImportIntent.builtIn(String name)
+    : workflow = name,
+      run = null,
+      preset = null;
+  final String? run, preset, workflow;
+}
+
 class PendingImport {
   PendingImport(
     this.source,
     Iterable<String> prepared,
     Iterable<String> failures, {
     this.canceled = false,
+    this.intent,
   }) : ids = List.unmodifiable(prepared),
        errors = List.unmodifiable(failures);
   final ImportSource source;
+  final ImportIntent? intent;
   final List<String> ids, errors;
   final bool canceled;
   String get summary {

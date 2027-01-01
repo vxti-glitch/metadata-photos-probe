@@ -298,7 +298,7 @@ class RunDetails extends StatelessWidget {
             if (labels.contains(s.id)) s.id: s,
         };
         return [
-          if (c.pendingImport != null &&
+          if (c.pendingImport?.intent?.run == entry.id &&
               c.selected == null &&
               entry.reusable != null)
             ImportFeedback(

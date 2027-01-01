@@ -24,6 +24,8 @@ class _Copies extends HistoryLab {
   _Copies() : super(1);
   final inspections = <(String, String)>[];
   Completer<void>? waitFor;
+  Completer<BatchImport>? lateSelection;
+  BatchImport? partial;
   bool? photos;
   @override
   Future<OutputReview> inspectOutput(
@@ -50,6 +52,12 @@ class _Copies extends HistoryLab {
   @override
   Future<BatchImport> importBatch({required bool photos}) {
     this.photos = photos;
+    if (lateSelection case final reply?) return reply.future;
+    if (partial case final reply?) {
+      sessions = [...reply.sessions, ...sessions];
+      partial = null;
+      return Future.value(reply);
+    }
     return super.importBatch(photos: photos);
   }
 }
@@ -178,6 +186,73 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('unrelated partial import is never assigned to a history entry', (
+    t,
+  ) async {
+    await history(t);
+    store.partial = BatchImport([source(8)], ['Unsupported file'], false);
+    await c.importBatch(photos: true);
+    await t.pumpAndSettle();
+    expect(c.pendingImport?.ids, [idFor(8)]);
+    await press(t, 'run_$firstRun');
+    await snap(t, 'different-selection');
+    expect(find.byKey(const Key('incompleteImport')), findsNothing);
+    expect(c.selected, isNull);
+  });
+  for (final move in [true, false]) {
+    testWidgets(
+      'delayed history retry respects its owner route after leaving=$move',
+      (t) async {
+        await history(t);
+        store.partial = BatchImport([source(8)], ['Bad photo'], false);
+        await press(t, 'run_$firstRun');
+        await press(t, 'reuseRun');
+        await press(t, 'reusePhotos');
+        store.lateSelection = Completer();
+        await press(t, 'incompleteImport');
+        await t.tap(find.byKey(const Key('retryAsFiles')));
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        expect(c.busy, isTrue);
+        if (move) {
+          await t.binding.handlePopRoute();
+          await t.pump();
+          await t.pump(const Duration(seconds: 1));
+        }
+        store.lateSelection!.complete(BatchImport([source(7)], [], false));
+        await t.pumpAndSettle();
+        await snap(t, 'late-history-$move');
+        expect(c.batchSelection, {idFor(7), idFor(8)});
+        expect(c.pendingPreset?.patch.values, move ? null : patch.values);
+        expect(opened, move ? 0 : 1);
+      },
+    );
+  }
+  for (final again in [false, true]) {
+    testWidgets(
+      'partial history reuse keeps the intended recipe through retry=$again',
+      (t) async {
+        await history(t);
+        store.partial = BatchImport([source(8)], ['Can’t open'], false);
+        await press(t, 'run_$firstRun');
+        await press(t, 'reuseRun');
+        await press(t, 'reusePhotos');
+        if (again) {
+          store.partial = BatchImport([source(7)], ['Another issue'], false);
+          await press(t, 'incompleteImport');
+          await press(t, 'retryAsFiles');
+          expect(store.photos, isFalse);
+        }
+        await snap(t, 'partial-reuse-$again');
+        await press(t, 'incompleteImport');
+        await press(t, 'openPrepared');
+        expect(c.pendingPreset?.patch.values, patch.values);
+        expect(c.batchSelection, {idFor(8), if (again) idFor(7)});
+        expect(c.pendingImport, isNull);
+        expect(opened, 1);
+      },
+    );
+  }
   for (final input in ['Photos', 'Files', 'Current']) {
     testWidgets(
       'stage reusable history on $input and leave originals untouched',

@@ -40,6 +40,7 @@ extension ImportActions on EditorController {
   Future<void> importSelection(
     ImportSource source, {
     PendingImport? retry,
+    ImportIntent? intent,
   }) => _run(EditorOperation.importing, (generation) async {
     if (retry != null && retry != pendingImport) return;
     final sourceIds = _sessions.map((s) => s.id).toSet();
@@ -74,6 +75,7 @@ extension ImportActions on EditorController {
             {...earlier, ...result.sessions.map((s) => s.id)},
             result.errors,
             canceled: true,
+            intent: retry?.intent ?? intent,
           );
         }
         return;
@@ -95,6 +97,7 @@ extension ImportActions on EditorController {
           ids,
           result.errors,
           canceled: result.canceled,
+          intent: retry?.intent ?? intent,
         );
         return;
       }
@@ -164,6 +167,7 @@ extension ImportActions on EditorController {
         'A prepared item is no longer available. Select it again.',
       ],
       canceled: pending.canceled,
+      intent: pending.intent,
     );
   }
 }

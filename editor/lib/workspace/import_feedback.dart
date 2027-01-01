@@ -82,14 +82,19 @@ class ImportFeedback extends StatelessWidget {
     super.key,
     required this.controller,
     this.onOpened,
+    this.actionLabel,
     this.protectDraft = false,
   });
   final bool protectDraft;
   final EditorController controller;
   final VoidCallback? onOpened;
+  final String? actionLabel;
 
   Future<void> _show(BuildContext context, PendingImport pending) async {
     final c = controller;
+    // Progress can remove this list tile during a retry. Its containing
+    // page still owns the action unless navigation has left that route.
+    final owner = ModalRoute.of(context);
     final result = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -108,6 +113,10 @@ class ImportFeedback extends StatelessWidget {
                   fontSize: 21,
                 ),
               ),
+              if (actionLabel != null) ...[
+                const SizedBox(height: 6),
+                Text('Apply $actionLabel to the prepared files.'),
+              ],
               const SizedBox(height: 8),
               Text(
                 pending.ids.isEmpty ? 'Select files again to retry.' : 'Your prepared files are safe. Select only the remaining items to add them to this selection.',
@@ -190,6 +199,7 @@ class ImportFeedback extends StatelessWidget {
         return;
       }
     }
+    final before = c.batchEditorRevision;
     if (result == 'open') {
       await c.openPrepared(pending);
     } else {
@@ -199,7 +209,11 @@ class ImportFeedback extends StatelessWidget {
         _ => pending.source,
       }, retry: pending);
     }
-    if (context.mounted && c.pendingImport == null && c.selected != null) {
+    if ((owner?.isCurrent ?? context.mounted) &&
+        c.ready &&
+        c.batchEditorRevision != before &&
+        c.pendingImport == null &&
+        c.selected != null) {
       onOpened?.call();
     }
   }
@@ -239,7 +253,9 @@ class ImportFeedback extends StatelessWidget {
                       Text(
                         pending.ids.isEmpty
                             ? 'See why and retry'
-                            : 'Review import',
+                            : actionLabel == null
+                            ? 'Review import'
+                            : 'Review import · $actionLabel',
                         style: TextStyle(color: colors.accent),
                       ),
                     ],
