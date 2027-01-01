@@ -326,6 +326,34 @@ def simulator(folder):
     return combined(rows, missing)
 
 
+def instrument(package):
+    """Scope explicit SwiftPM instrumentation to this disposable Debug simulator build."""
+    source = package.read_bytes()
+    target = b'.target(name: "ProbeCore")'
+    if source.count(target) != 1:
+        raise ValueError("ProbeCore target changed")
+    package.write_bytes(
+        source.replace(
+            target,
+            b'.target(name: "ProbeCore", swiftSettings: ['
+            b'.unsafeFlags(["-profile-generate", "-profile-coverage-mapping"], '
+            b".when(platforms: [.iOS], configuration: .debug))])",
+        )
+    )
+    return source
+
+
+def profile_objects(binary):
+    # Debug packages can be linked into the application or separately embedded.
+    result = []
+    folder = Path(binary).parent / "Frameworks"
+    for item in sorted(folder.glob("*ProbeCore*")):
+        candidate = item / item.stem if item.suffix == ".framework" else item
+        if candidate.is_file() and not candidate.is_symlink():
+            result.extend(["-object", candidate])
+    return result
+
+
 def linked_swift(entries, root):
     """A Runner image also maps Objective-C plugin registration and compiler records."""
     source_dir = root.resolve()
@@ -358,11 +386,17 @@ def driven_coverage(folder, binary, stages):
             raise ValueError("Missing continuous Simulator counters")
         profile = folder / (stage + ".profdata")
         tool("llvm-profdata", "merge", "-sparse", *sources, "-o", profile)
-        args = ("-instr-profile", profile, binary)
+        extra = profile_objects(binary)
+        print("QA_PROFILE linked-images-" + str(1 + len(extra) // 2))
+        args = ("-instr-profile", profile, binary, *extra)
         summary = json.loads(tool("llvm-cov", "export", "-summary-only", *args))
         trace = tool("llvm-cov", "export", "-format=lcov", *args)
         for name, root in modules.items():
-            files = linked_swift(summary["data"][0]["files"], root)
+            entries = summary["data"][0]["files"]
+            names = {p.name for p in root.glob("*.swift")}
+            by_name = sum(Path(e["filename"]).name in names for e in entries)
+            print("QA_PROFILE mapped-" + name + "-" + str(by_name))
+            files = linked_swift(entries, root)
             result = probe_rows(trace, files, root, clean=name == "Runner")
             if result["covered"] <= 0:
                 raise ValueError("No covered lines in driven " + name)

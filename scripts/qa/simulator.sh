@@ -55,7 +55,19 @@ app_path="$qa_derived/Build/Products/Debug-iphonesimulator/Runner.app"
 target=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug
   -destination "$destination" -derivedDataPath "$qa_derived" -parallel-testing-enabled NO
   -enableCodeCoverage YES FLUTTER_TARGET="$entry" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
-phase compile "${target[@]}" build-for-testing
+# Xcode's scheme instruments Runner but can leave a local Swift package out.
+# No package changes leave the isolated compile step, including on failure.
+if [[ "$driven" == 1 ]]; then
+  (
+    cp "$QA_ROOT/Package.swift" "$QA_PRIVATE/manifest.before"
+    trap 'cp "$QA_PRIVATE/manifest.before" "$QA_ROOT/Package.swift"' EXIT
+    PYTHONPATH="$qa_path" python3 -c 'import line_coverage as c; c.instrument(c.ROOT / "Package.swift")'
+    phase compile "${target[@]}" build-for-testing
+  )
+  cmp "$QA_PRIVATE/manifest.before" "$QA_ROOT/Package.swift"
+else
+  phase compile "${target[@]}" build-for-testing
+fi
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 phase boot xcrun simctl bootstatus "$device" -b
 if [[ "$QA_LANE" == upgrade ]]; then

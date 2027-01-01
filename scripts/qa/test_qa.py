@@ -111,6 +111,30 @@ class LineReports(unittest.TestCase):
             with self.assertRaises(ValueError):
                 line_coverage.excluded("#if OTHER\n#endif")
 
+    def test_disposable_probe_flags_and_only_linked_engine_objects(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder)
+            target = base / "Package.swift"
+            package = (line_coverage.ROOT / "Package.swift").read_bytes()
+            target.write_bytes(package)
+            original = line_coverage.instrument(target)
+            self.assertEqual(original, package)
+            self.assertEqual(target.read_bytes().count(b"-profile-coverage-mapping"), 1)
+            self.assertIn(
+                b".when(platforms: [.iOS], configuration: .debug)", target.read_bytes()
+            )
+            self.assertRaises(ValueError, line_coverage.instrument, target)
+            binary = base / "Runner.debug.dylib"
+            self.assertEqual(line_coverage.profile_objects(binary), [])
+            for name in ("ProbeCore", "Flutter"):
+                framework = base / "Frameworks" / (name + ".framework")
+                framework.mkdir(parents=True)
+                (framework / name).touch()
+            self.assertEqual(
+                line_coverage.profile_objects(binary),
+                ["-object", base / "Frameworks/ProbeCore.framework/ProbeCore"],
+            )
+
     def test_counter_file_admission_includes_only_production_swift(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
