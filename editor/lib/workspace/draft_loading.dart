@@ -52,12 +52,7 @@ extension _DraftLoading on _MetadataFormState {
   }
 
   Future<void> _prepareAutomaticDraft(List<CameraProfile> profiles) async {
-    Map<String, String>? host;
-    try {
-      host = await widget.controller.getHostDevice();
-    } catch (_) {
-      // An unknown phone never becomes an invented camera profile.
-    }
+    final host = await widget.controller.getHostDevice();
     if (!mounted) return;
     final matched = profiles
         .where((p) => p.id == host?['profileId'])

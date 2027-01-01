@@ -65,32 +65,38 @@ extension _FieldPanels on _MetadataFormState {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: AppTheme.of(context).border),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  Icons.schedule_rounded,
-                  color: AppTheme.of(context).accent,
-                  size: 18,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Timestamp Spacing',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.of(context).text,
+                Row(
+                  children: [
+                    Icon(
+                      Icons.schedule_rounded,
+                      color: AppTheme.of(context).accent,
+                      size: 18,
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Timestamp Spacing',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.of(context).text,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 DropdownButton<int>(
                   key: const Key('batchTimestampStagger'),
+                  isExpanded: true,
                   value: _batchStaggerSeconds,
                   dropdownColor: AppTheme.of(context).surface,
                   underline: const SizedBox(),
-                  style: TextStyle(
+                  style: DefaultTextStyle.of(context).style.copyWith(
                     color: AppTheme.of(context).accent,
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
                   items: const [
@@ -120,8 +126,7 @@ extension _FieldPanels on _MetadataFormState {
             style: TextStyle(color: AppTheme.of(context).muted),
           ),
           const SizedBox(height: 12),
-          if (!widget.fillAvailableSpace)
-            _buildMediaInspectorHUD(context, source),
+          _buildMediaInspectorHUD(context, source),
         ],
         if (formError != null)
           Container(
@@ -183,128 +188,38 @@ extension _FieldPanels on _MetadataFormState {
             ),
           ),
         const SizedBox(height: 20),
-        if (widget.fillAvailableSpace) ...[
-          ExpansionTile(
-            key: const Key('profilesAndPresets'),
-            title: const Text('Profiles & presets'),
-            subtitle: const Text('Optional camera profile and saved recipes'),
-            children: [_presets(context)],
-          ),
-          _manual(context),
-        ] else ...[
-          TabBar(
-            controller: _tabController,
-            onTap: (index) {
-              if (_tabIndex != index) {
-                _updateDraft(() => _tabIndex = index);
-              }
-            },
-            indicatorColor: AppTheme.of(context).accent,
-            labelColor: AppTheme.of(context).accent,
-            unselectedLabelColor: AppTheme.of(context).muted,
-            tabs: const [
-              Tab(text: 'Profile & presets'),
-              Tab(text: 'Edit'),
-            ],
-          ),
-          const SizedBox(height: 16),
-          _tabIndex == 0 ? _presets(context) : _manual(context),
-        ],
-        const SizedBox(height: 16),
-        if (!widget.fillAvailableSpace)
-          FilledButton.icon(
-            key: const Key('process'),
-            onPressed: controller.busy ? null : _process,
-            icon: const Icon(Icons.auto_fix_high_outlined),
-            label: Text(
-              widget.batch
-                  ? 'Process ${controller.batchSelection.length} selected files'
-                  : 'Process file',
+        TabBar(
+          controller: _tabController,
+          indicatorColor: AppTheme.of(context).accent,
+          labelColor: AppTheme.of(context).accent,
+          unselectedLabelColor: AppTheme.of(context).muted,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+          tabs: [
+            Tab(
+              text: MediaQuery.textScalerOf(context).scale(14) > 17
+                  ? 'Presets'
+                  : 'Profile & presets',
             ),
-          ),
-        if (!widget.batch && output != null && !widget.fillAvailableSpace)
-          _buildProcessingResults(context, output),
-        const SizedBox(height: 12),
-        ExpansionTile(
-          title: const Text('Details'),
-          children: [
-            const ListTile(title: Text('Original metadata')),
-            for (final e in {
-              ...source.inspection.metadata,
-              ...source.inspection.structure,
-              ...source.details,
-            }.entries)
-              ListTile(
-                dense: true,
-                title: Text(e.key),
-                subtitle: SelectableText(e.value),
-              ),
-            for (final note in [...source.notes, ...source.inspection.notes])
-              Padding(padding: const EdgeInsets.all(8), child: Text(note)),
-            if (output != null) ...[
-              const Divider(),
-              const ListTile(title: Text('Requested changes')),
-              for (final e
-                  in (output.metadataPatch?.values ??
-                          <String, Object>{
-                            'make': output.patch.make,
-                            'model': output.patch.model,
-                            if (output.patch.lens != null)
-                              'lensModel': output.patch.lens!,
-                          })
-                      .entries)
-                ListTile(
-                  dense: true,
-                  title: Text('Requested · ${e.key}'),
-                  subtitle: SelectableText(e.value.toString()),
-                ),
-              for (final key in output.metadataPatch?.removals ?? <String>{})
-                ListTile(dense: true, title: Text('Removed · $key')),
-              const ListTile(title: Text('Processed metadata read back')),
-              for (final e in output.inspection.metadata.entries)
-                ListTile(
-                  dense: true,
-                  title: Text('Read back · ${e.key}'),
-                  subtitle: SelectableText(e.value),
-                ),
-              for (final e in output.inspection.structure.entries)
-                ListTile(
-                  dense: true,
-                  title: Text('Processed structure · ${e.key}'),
-                  subtitle: SelectableText(e.value),
-                ),
-              for (final check in output.integrity.checks)
-                ListTile(
-                  dense: true,
-                  title: Text('${check.consumerName}: ${check.status}'),
-                  subtitle: Text(check.detail),
-                ),
-              for (final limitation in output.integrity.limitations)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(limitation),
-                ),
-              TextButton(
-                onPressed: controller.busy ? null : controller.verifyOriginal,
-                child: const Text('Verify downloaded iCloud original'),
-              ),
-            ],
-            if (profile != null && camera != null) ...[
-              const ListTile(title: Text('Camera profile evidence')),
-              for (final e in camera!.evidence.entries)
-                ListTile(
-                  dense: true,
-                  title: Text(e.key),
-                  subtitle: Text(e.value),
-                ),
-              for (final url in profile!.sources)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: SelectableText(url),
-                ),
-            ],
+            const Tab(text: 'Edit'),
           ],
         ),
+        const SizedBox(height: 16),
+        _tabIndex == 0 ? _presets(context) : _manual(context),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          key: const Key('process'),
+          onPressed: controller.busy ? null : _process,
+          icon: const Icon(Icons.auto_fix_high_outlined),
+          label: Text(
+            widget.batch
+                ? 'Process ${controller.batchSelection.length} selected files'
+                : 'Process file',
+          ),
+        ),
+        if (!widget.batch && output != null)
+          _buildProcessingResults(context, output),
+        const SizedBox(height: 12),
+        _metadataDetails(context),
       ],
     );
   }

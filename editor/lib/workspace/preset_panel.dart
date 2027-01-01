@@ -2,6 +2,56 @@
 part of '../metadata_form.dart';
 
 extension _PresetPanel on _MetadataFormState {
+  Future<void> _matchDevice(List<CameraProfile> profiles) async {
+    final c = widget.controller;
+    final token = ++_matchRequest;
+    final previous = (brand, _draftSignature(), widget.session.id);
+    final host = await c.getHostDevice();
+    if (!mounted ||
+        !identical(c, widget.controller) ||
+        token != _matchRequest ||
+        c.busy ||
+        !c.ready ||
+        _stage != _FormStage.edit ||
+        _tabIndex != 0 ||
+        previous != (brand, _draftSignature(), widget.session.id)) {
+      return;
+    }
+    final matched = profiles
+        .where((p) => p.id == host?['profileId'])
+        .firstOrNull;
+    if (matched == null || matched.cameras.isEmpty) {
+      _updateDraft(() => _matchUnavailable = true);
+      return;
+    }
+    final next = matched.cameras.first;
+    final old = (brand, profile, camera);
+    try {
+      _updateDraft(() {
+        brand = matched.brand;
+        profile = matched;
+        camera = next;
+        _applySelectedProfile();
+        _autoMatched = true;
+        _matchUnavailable = false;
+        _appliedFeedback = false;
+      });
+    } on FormatException catch (error) {
+      _updateDraft(() {
+        brand = old.$1;
+        profile = old.$2;
+        camera = old.$3;
+        formError = error.message;
+      });
+      return;
+    }
+    await c.rememberSelectedProfile(
+      brand: matched.brand,
+      profileId: matched.id,
+      cameraId: next.id,
+    );
+  }
+
   Widget _presets(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -58,36 +108,7 @@ extension _PresetPanel on _MetadataFormState {
                         ),
                         onPressed: widget.controller.busy
                             ? null
-                            : () async {
-                                final host = await widget.controller
-                                    .getHostDevice();
-                                if (!mounted) return;
-                                if (host != null && host['profileId'] != null) {
-                                  final matched = profiles
-                                      .where((p) => p.id == host['profileId'])
-                                      .firstOrNull;
-                                  if (matched != null) {
-                                    _updateDraft(() {
-                                      brand = matched.brand;
-                                      profile = matched;
-                                      camera = matched.cameras.firstOrNull;
-                                      profileBaseline = null;
-                                      _appliedFeedback = false;
-                                      if (camera != null) {
-                                        _apply(
-                                          _profilePatch(widget.session),
-                                          fromProfile: true,
-                                        );
-                                      }
-                                    });
-                                    widget.controller.rememberSelectedProfile(
-                                      brand: matched.brand,
-                                      profileId: matched.id,
-                                      cameraId: camera?.id,
-                                    );
-                                  }
-                                }
-                              },
+                            : () => _matchDevice(profiles),
                         icon: const Icon(Icons.phone_iphone_rounded, size: 15),
                         label: const Text(
                           'Match iPhone',
@@ -99,6 +120,14 @@ extension _PresetPanel on _MetadataFormState {
                       ),
                     ],
                   ),
+                  if (_matchUnavailable)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        'Couldn’t match this phone. Choose a brand and model below.',
+                        style: TextStyle(color: AppTheme.of(context).muted),
+                      ),
+                    ),
                   const SizedBox(height: 6),
                   _buildSelectorField(
                     key: const Key('profileBrand'),
@@ -346,7 +375,8 @@ extension _PresetPanel on _MetadataFormState {
             color: AppTheme.of(context).surface,
             child: Column(
               children: [
-                for (var i = 0; i < widget.controller.presets.length; i++) ...[
+                for (final (i, preset)
+                    in widget.controller.presets.indexed) ...[
                   if (i > 0)
                     Divider(
                       height: 1,
@@ -355,6 +385,7 @@ extension _PresetPanel on _MetadataFormState {
                       indent: 52,
                     ),
                   ListTile(
+                    key: ValueKey(preset.id),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 2,
@@ -363,31 +394,31 @@ extension _PresetPanel on _MetadataFormState {
                       width: 32,
                       height: 32,
                       decoration: BoxDecoration(
-                        color: widget.controller.presets[i].recipe == null
+                        color: preset.recipe == null
                             ? AppTheme.of(context).border
                             : AppTheme.of(context).accent
                                   .withValues(alpha: 0.10),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Icon(
-                        widget.controller.presets[i].recipe == null
+                        preset.recipe == null
                             ? Icons.tune_rounded
                             : Icons.auto_awesome_rounded,
                         size: 16,
-                        color: widget.controller.presets[i].recipe == null
+                        color: preset.recipe == null
                             ? AppTheme.of(context).muted
                             : AppTheme.of(context).accent,
                       ),
                     ),
                     title: Text(
-                      widget.controller.presets[i].name,
+                      preset.name,
                       style: const TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
                       ),
                     ),
                     subtitle: Text(
-                      widget.controller.presets[i].recipe == null
+                      preset.recipe == null
                           ? 'Fixed metadata values'
                           : 'Camera & randomization recipe',
                       style: TextStyle(
@@ -397,23 +428,29 @@ extension _PresetPanel on _MetadataFormState {
                     ),
                     onTap: widget.controller.busy
                         ? null
-                        : () => _loadPreset(widget.controller.presets[i]),
+                        : () => _loadPreset(preset),
                     trailing: PopupMenuButton<String>(
+                      enabled:
+                          !widget.controller.busy && widget.controller.ready,
                       onSelected: (v) {
+                        final c = widget.controller;
+                        if (c.busy || !c.ready || !c.presets.contains(preset)) {
+                          return;
+                        }
                         if (v == 'export') {
-                          widget.controller.exportPreset(
-                            widget.controller.presets[i],
-                          );
+                          widget.controller.exportPreset(preset);
                         } else {
-                          final preset = widget.controller.presets[i];
                           confirmSettingsAction(
                             context,
                             widget.controller,
                             title: 'Delete Preset?',
-                            body: 'Remove this preset from this phone?',
+                            body: 'Remove “${preset.name}” from this phone?',
                             action: 'Delete preset',
-                            onConfirm: () =>
-                                widget.controller.deletePreset(preset),
+                            onConfirm: () async {
+                              if (c.presets.contains(preset)) {
+                                await c.deletePreset(preset);
+                              }
+                            },
                           );
                         }
                       },

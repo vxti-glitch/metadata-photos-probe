@@ -25,6 +25,7 @@ extension _CameraChoices on _MetadataFormState {
           (!widget.fillAvailableSpace && profileBaseline == null)) {
         _updateDraft(() {
           brand = selected.brand;
+          _matchUnavailable = false;
           profile = selected;
           _autoMatched = false;
           camera = profile!.cameras.first;
@@ -61,6 +62,7 @@ extension _CameraChoices on _MetadataFormState {
     if (selected != null && mounted) {
       _updateDraft(() {
         brand = selected;
+        _matchUnavailable = false;
         _autoMatched = false;
         profile = null;
         camera = null;

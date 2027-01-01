@@ -202,6 +202,8 @@ class _MetadataFormState extends State<MetadataForm>
   final _expandedReviews = <String>{};
   int _visibleReviews = 10;
   bool _appliedFeedback = false;
+  int _matchRequest = 0;
+  bool _matchUnavailable = false;
   Timer? _appliedTimer;
   @override
   void initState() {

@@ -1781,18 +1781,21 @@ class EditorController extends ChangeNotifier {
     }
   }
 
-  Future<Map<String, String>?> getHostDevice() => bridge.getHostDevice();
+  // Device recognition is optional, including for bridge implementations
+  // that throw instead of returning an unknown model.
+  Future<Map<String, String>?> getHostDevice() async {
+    try {
+      return await bridge.getHostDevice();
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> matchHostDevice() async {
     if (!_canStoreChoices) return;
     final generation = _generation;
     final revision = ++_profileRevision;
-    Map<String, String>? host;
-    try {
-      host = await getHostDevice();
-    } catch (_) {
-      return;
-    }
+    final host = await getHostDevice();
     if (!_current(generation) ||
         revision != _profileRevision ||
         host == null ||
