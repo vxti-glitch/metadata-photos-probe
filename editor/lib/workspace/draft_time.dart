@@ -245,6 +245,7 @@ extension _DraftTime on _MetadataFormState {
     );
     if (date == null || !mounted || widget.controller.busy) return false;
     final time = await showTimePicker(
+      builder: AppTheme.clockDialog,
       context: context,
       initialTime: TimeOfDay.fromDateTime(initial),
     );

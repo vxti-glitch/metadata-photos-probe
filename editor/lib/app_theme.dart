@@ -74,6 +74,40 @@ class AppTheme {
   static AppTheme of(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? dark : light;
 
+  // The Material keyboard clock needs 280 points plus insets in 12-hour mode.
+  // Resize only the empty space around it so AM/PM and OK stay on screen.
+  static Widget clockDialog(BuildContext context, Widget? child) {
+    final width =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal;
+    final inset = ((width - 312) / 2).clamp(4.0, 24.0);
+    final colors = of(context);
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        timePickerTheme: theme.timePickerTheme.copyWith(
+          padding: EdgeInsets.symmetric(horizontal: inset, vertical: 24),
+          // The day-period segment is fixed at 52 by 36 even with large text.
+          dayPeriodTextStyle: theme.textTheme.labelLarge?.copyWith(
+            fontSize: MediaQuery.textScalerOf(context).scale(14) > 24 ? 12 : 14,
+            height: 1.15,
+          ),
+          dayPeriodColor: WidgetStateColor.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? colors.button
+                : Colors.transparent,
+          ),
+          dayPeriodTextColor: WidgetStateColor.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? Colors.white
+                : colors.text,
+          ),
+        ),
+      ),
+      child: child!,
+    );
+  }
+
   static ThemeData lightTheme() => _data(Brightness.light, light);
   static ThemeData darkTheme() => _data(Brightness.dark, dark);
 

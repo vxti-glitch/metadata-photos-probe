@@ -414,6 +414,43 @@ void main() {
             await snap(t, 'clock-$width-$scale');
             expect(find.text('OK').hitTestable(), findsOneWidget);
             expect(find.text('Cancel').hitTestable(), findsOneWidget);
+            final loc = MaterialLocalizations.of(
+              t.element(find.byType(TimePickerDialog)),
+            );
+            await touch(t, find.byTooltip(loc.inputTimeModeButtonLabel));
+            await snap(t, 'clock-input-$width-$scale');
+            expect(find.text('OK').hitTestable(), findsOneWidget);
+            expect(
+              find.text(loc.postMeridiemAbbreviation).hitTestable(),
+              findsOneWidget,
+            );
+            for (final period in [
+              loc.anteMeridiemAbbreviation,
+              loc.postMeridiemAbbreviation,
+            ]) {
+              final text = find.text(period);
+              final button = find
+                  .ancestor(of: text, matching: find.byType(InkWell))
+                  .first;
+              final style = t.widget<Text>(text);
+              final painter = TextPainter(
+                text: TextSpan(text: period, style: style.style),
+                textDirection: TextDirection.ltr,
+                textScaler: style.textScaler!,
+              )..layout();
+              final box = t.getSize(button);
+              expect(
+                painter.width,
+                lessThanOrEqualTo(box.width - 4),
+                reason: period,
+              );
+              expect(
+                painter.height,
+                lessThanOrEqualTo(box.height - 2),
+                reason: period,
+              );
+              painter.dispose();
+            }
           }
         },
       );

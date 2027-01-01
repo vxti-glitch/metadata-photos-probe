@@ -24,11 +24,11 @@ class CaptureWindow {
   String? validate() {
     if (start.year < 1900 ||
         end.year > 2100 ||
-        _day(start).isAfter(_day(end)) ||
-        firstMinute < 0 ||
-        lastMinute > 1439 ||
-        lastMinute < firstMinute) {
-      return 'Choose a date range in 1900–2100 and an end time after the start time.';
+        _day(start).isAfter(_day(end))) {
+      return 'Choose dates in order between 1900 and 2100.';
+    }
+    if (firstMinute < 0 || lastMinute > 1439 || lastMinute < firstMinute) {
+      return 'Choose an end time at or after the start time.';
     }
     return null;
   }

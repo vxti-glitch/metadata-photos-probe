@@ -12,6 +12,21 @@ import '../metadata_patch.dart';
 import 'generation.dart';
 import 'generator.dart';
 
+// Match the editable date fields and preserve both years on narrow screens.
+class _RangeCalendar extends GregorianCalendarDelegate {
+  const _RangeCalendar();
+
+  @override
+  String formatShortMonthDay(
+    DateTime date,
+    MaterialLocalizations localizations,
+  ) => localizations.formatCompactDate(date);
+
+  @override
+  String formatShortDate(DateTime date, MaterialLocalizations localizations) =>
+      localizations.formatCompactDate(date);
+}
+
 class GenerationScreen extends StatefulWidget {
   const GenerationScreen({
     super.key,
@@ -353,6 +368,35 @@ class _GenerationScreenState extends State<GenerationScreen> {
 
   Future<void> datesRange() async {
     final range = await showDateRangePicker(
+      calendarDelegate: const _RangeCalendar(),
+      builder: (context, child) {
+        final theme = Theme.of(context);
+        // Each Material date input shares a fixed-width dialog with its peer.
+        final small = MediaQuery.sizeOf(context).width < 360;
+        return Theme(
+          data: theme.copyWith(
+            inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 6,
+                vertical: 14,
+              ),
+            ),
+            textTheme: theme.textTheme.copyWith(
+              bodyLarge: theme.textTheme.bodyLarge?.copyWith(
+                fontSize: small ? 13 : 14,
+              ),
+            ),
+            datePickerTheme: theme.datePickerTheme.copyWith(
+              headerHeadlineStyle: theme.textTheme.titleSmall?.copyWith(
+                fontSize: small ? 12 : 14,
+              ),
+              rangePickerHeaderHeadlineStyle: theme.textTheme.titleMedium
+                  ?.copyWith(fontSize: small ? 13 : 15),
+            ),
+          ),
+          child: child!,
+        );
+      },
       context: context,
       firstDate: DateTime(1900),
       lastDate: DateTime(2100, 12, 31),
@@ -377,6 +421,7 @@ class _GenerationScreenState extends State<GenerationScreen> {
   Future<void> changeTime(bool first) async {
     final v = window!, minute = first ? v.firstMinute : v.lastMinute;
     final time = await showTimePicker(
+      builder: AppTheme.clockDialog,
       context: context,
       initialTime: TimeOfDay(hour: minute ~/ 60, minute: minute % 60),
     );
@@ -612,9 +657,11 @@ class _GenerationScreenState extends State<GenerationScreen> {
                       ActionRow(
                         icon: CupertinoIcons.camera,
                         title: 'Choose lenses',
-                        detail: pool.isEmpty
-                            ? 'Current lens only'
-                            : '${pool.length} choices',
+                        detail: switch (pool.length) {
+                          0 => 'Current lens only',
+                          1 => '1 choice',
+                          final n => '$n choices',
+                        },
                         onTap: cameras,
                       ),
                     ],
