@@ -20,6 +20,10 @@ def main(lane):
         "startup",
         "admission",
         "library",
+        "denied",
+        "documents",
+        "photos",
+        "renewal",
     }:
         raise ValueError("Only reviewed UI capture scenarios are allowed")
     incoming = PRIVATE / (lane + ".mov")
@@ -29,7 +33,7 @@ def main(lane):
     for folder in clips, shots:
         folder.mkdir(parents=True, exist_ok=True)
     # Enrollment uses only masked dummy input and a local ephemeral test service.
-    # These scenarios end before any media picker, file, location or personal data.
+    # Picker scenarios have no signed-in user, private media, location or supplied credentials.
     video = clips / (lane + ".mp4")
     execute(
         "ffmpeg",

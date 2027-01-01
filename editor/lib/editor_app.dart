@@ -319,7 +319,7 @@ class _EditorHomeState extends State<EditorHome> {
                                 ),
                               ),
                             ),
-                          if (controller.busy)
+                          if (controller.busy || controller.starting)
                             _Progress(controller: controller),
                         ],
                       ),
@@ -327,7 +327,9 @@ class _EditorHomeState extends State<EditorHome> {
                   ),
                 ),
                 Expanded(
-                  child: !controller.ready
+                  child: controller.starting
+                      ? const SizedBox.shrink()
+                      : !controller.ready
                       ? ListView(
                           padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                           children: [

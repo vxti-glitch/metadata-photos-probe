@@ -3,24 +3,24 @@ import XCTest
 
 #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
 @MainActor
-final class JourneyTests: XCTestCase {
-    private let app = XCUIApplication()
-    private let home = "Select photos or videos"
+class JourneyBase: XCTestCase {
+    let app = XCUIApplication()
+    let home = "Select photos or videos"
 
-    private func launch(_ options: String...) {
+    func launch(_ options: String...) {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + options
         app.launch()
         print("QA_ACT launch")
     }
 
-    private func item(_ text: String, exact: Bool = false) -> XCUIElement {
+    func item(_ text: String, exact: Bool = false) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(
             format: exact ? "label ==[c] %@" : "label CONTAINS[c] %@", text
         )).firstMatch
     }
 
-    private func moment(_ name: String) {
+    func moment(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "qa-" + name
         shot.lifetime = .keepAlways
@@ -29,7 +29,7 @@ final class JourneyTests: XCTestCase {
     }
 
     @discardableResult
-    private func see(_ label: String, _ name: String, exact: Bool = false,
+    func see(_ label: String, _ name: String, exact: Bool = false,
                      timeout: TimeInterval = 14) -> XCUIElement {
         let view = item(label, exact: exact)
         if !view.waitForExistence(timeout: timeout) {
@@ -41,7 +41,7 @@ final class JourneyTests: XCTestCase {
         return view
     }
 
-    private func tap(_ label: String, _ name: String, exact: Bool = false) {
+    func tap(_ label: String, _ name: String, exact: Bool = false) {
         let target = see(label, name, exact: exact)
         if !target.isHittable {
             app.swipeUp()
@@ -52,7 +52,19 @@ final class JourneyTests: XCTestCase {
         print("QA_TAP \(name)")
     }
 
-    private func enter(_ value: String, capture: Bool = false) {
+    func goBack(_ label: String, name: String, destination: String) {
+        let anchor = see(label, name, exact: true)
+        // iOS can leave a tooltip up when the hosted simulator stalls during a press.
+        anchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05)
+        if !item(destination).waitForExistence(timeout: 5), anchor.exists && anchor.isHittable {
+            print("QA_LIMIT repeated-\(name)")
+            moment("held-" + name)
+            anchor.tap()
+        }
+        see(destination, "after-" + name)
+    }
+
+    func enter(_ value: String, capture: Bool = false) {
         // Flutter may expose the obscured input as a generic accessibility node
         // before keyboard focus. Use its semantic frame, never the key value.
         let control = app.descendants(matching: .any).matching(
@@ -83,13 +95,17 @@ final class JourneyTests: XCTestCase {
         print("QA_ACT submit")
     }
 
-    private func activate() {
+    func activate() {
         launch("--qa-reset")
         see("Activate Metadata Editor", "fresh", timeout: 25)
         enter("sample")
         see(home, "home", timeout: 25)
     }
 
+}
+
+@MainActor
+final class JourneyTests: JourneyBase {
     func testAdmissionAndAppearance() {
         launch("--qa-reset")
         defer { app.terminate() }
@@ -112,16 +128,15 @@ final class JourneyTests: XCTestCase {
         see("Dark", "dark-choice", exact: true)
         moment("appearance")
         tap("Dark", "dark", exact: true)
-        tap("Back to Settings", "close-appearance")
-        see("History & storage", "dark-settings")
+        moment("dark-appearance")
+        goBack("Back to Settings", name: "close-appearance", destination: "Editing & saving")
         moment("settings-dark")
-        tap("Back to Home", "back-home")
-        see(home, "dark-home")
+        goBack("Back to Home", name: "back-home", destination: home)
         moment("home-dark")
         tap(home, "select")
         see("Choose a source", "sources")
         moment("source-sheet")
-        tap("Cancel", "dismiss-sources")
+        tap("Cancel", "dismiss-sources", exact: true)
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                                 object: item("Choose a source"))
         wait(for: [hidden], timeout: 5)

@@ -221,7 +221,10 @@ def movies(path, kind):
     require(
         (kind == "heic" and major in ("heic", "heix", "mif1"))
         or (kind == "mov" and major == "qt")
-        or (kind == "mp4" and major in ("isom", "iso2", "mp41", "mp42", "avc1", "M4V")),
+        or (
+            kind == "mp4"
+            and major in ("isom", "iso2", "iso5", "mp41", "mp42", "avc1", "M4V")
+        ),
         "container brand disagrees with declared fixture type " + major,
     )
     streams = doc.get("streams") or []

@@ -10,8 +10,12 @@ if ! gem list --local --installed xcodeproj --version 1.28.1 >/dev/null; then
   phase xcodeproj gem install xcodeproj --version 1.28.1 --no-document --user-install
 fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
-if [[ "$QA_MODE" != Admission ]]; then swift_controls; fi
-if [[ "$QA_MODE" == Admission ]]; then
+native_suite=1
+case "$QA_MODE" in
+  Admission|Pickers|Journeys|Visual|Video|Keychain|Performance) native_suite=0 ;;
+esac
+if [[ "$native_suite" == 1 ]]; then swift_controls; fi
+if [[ "$native_suite" == 0 ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
   phase independent-tools brew install --quiet ffmpeg
 else
@@ -56,11 +60,21 @@ ui_run() {
   phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
 }
 if [[ "$QA_MODE" != Admission ]]; then
+  phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
+  ui_run denied PickerTests testDenyThenOpenFiles
+  phase reset xcrun simctl privacy "$device" reset photos "$qa_app"
   ui_run library LaunchTests testDisposableLibraryAccess
-  ui_run startup LaunchTests testActivationAfterColdRelaunchAndResume
 fi
-ui_run admission JourneyTests testAdmissionAndAppearance
+if [[ "$QA_MODE" != Pickers ]]; then
+  if [[ "$QA_MODE" != Admission ]]; then ui_run startup LaunchTests testActivationAfterColdRelaunchAndResume; fi
+  ui_run admission JourneyTests testAdmissionAndAppearance
+fi
 if [[ "$QA_MODE" != Admission ]]; then
+  ui_run documents PickerTests testDocumentEditHandoffs
+  ui_run photos PickerTests testPickPhotosBatch
+  ui_run renewal PickerTests testInterruptedActivationAndRevocation
+fi
+if [[ "$native_suite" == 1 ]]; then
   bundle="$QA_PRIVATE/native.xcresult"
   phase native-tests "${target[@]}" -only-testing:RunnerTests -resultBundlePath "$bundle" test-without-building || qa_failed=1
   phase results python3 "$QA_ROOT/scripts/editor-test-results.py" --result "$bundle" --evidence "$QA_LAB" || qa_failed=1

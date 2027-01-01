@@ -120,7 +120,24 @@ def extract(file, output, step=1500, extra=None):
         # FFmpeg is used for lossless extraction. The selector works on frame
         # numbers, so gaps in simctl presentation times remain visible.
         indices = [r["index"] for r in selected]
-        filt = "select=" + "+".join(f"eq(n\\,{n})" for n in indices)
+
+        # FFmpeg limits expression recursion, so split a long union into a
+        # balanced tree and use one interval for each adjacent run.
+        def balanced(parts):
+            if len(parts) == 1:
+                return parts[0]
+            k = len(parts) // 2
+            return f"({balanced(parts[:k])}+{balanced(parts[k:])})"
+
+        groups = []
+        for n in indices:
+            if not groups or groups[-1][1] + 1 != n:
+                groups.append([n, n])
+            else:
+                groups[-1][1] = n
+        filt = "select=" + balanced(
+            [f"between(n\\,{a}\\,{b})" if b > a else f"eq(n\\,{a})" for a, b in groups]
+        )
         selector = output / "selection.filter"
         selector.write_text(filt + "\n", encoding="ascii")
         command = [

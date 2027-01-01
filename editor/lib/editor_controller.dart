@@ -335,6 +335,16 @@ class EditorController extends ChangeNotifier {
   int _generation = 0;
   bool get busy => operation != null;
   bool get ready => capabilities != null;
+
+  // EditorHome schedules the first load after its first layout. No recovery
+  // action is appropriate before the engine has returned a failure. Keep the
+  // existing blocked state when a selected project loses its engine.
+  bool _startupAttempted = false;
+  bool get starting =>
+      !ready &&
+      selected == null &&
+      !isBatchMode &&
+      (!_startupAttempted || operation == EditorOperation.loading);
   bool get acknowledged =>
       selected?.processing != null &&
       acknowledgedProcessingId == selected!.processing!.id;
@@ -365,7 +375,7 @@ class EditorController extends ChangeNotifier {
       EditorOperation.storage => 'Checking storage…',
       EditorOperation.cleaning => 'Clearing temporary files…',
       EditorOperation.restoring => 'Checking the earlier copy…',
-      EditorOperation.loading => 'Recovering your local projects…',
+      EditorOperation.loading => 'Opening your projects…',
       EditorOperation.importing =>
         _importProgress?.label ??
             switch (_acquiringFrom) {
@@ -386,7 +396,7 @@ class EditorController extends ChangeNotifier {
       EditorOperation.openingBrowser => 'Opening iCloud Photos…',
       EditorOperation.openingWebsite => 'Opening the Zlarp website…',
       EditorOperation.openingEmail => 'Opening your email app…',
-      null => '',
+      null => starting ? 'Opening your projects…' : '',
     };
   }
 
@@ -697,6 +707,7 @@ class EditorController extends ChangeNotifier {
     if (busy || _disposed || (needsReady && !ready)) return;
     final generation = ++_generation;
     final selectedId = selected?.id;
+    if (next == EditorOperation.loading) _startupAttempted = true;
     operation = next;
     _lastFailure = null;
     error = null;

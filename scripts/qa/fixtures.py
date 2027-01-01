@@ -1,9 +1,10 @@
-# Python 3.12 · generate_fixtures.py · local Windows QA only
+# Python 3.12 · fixtures.py · local Windows QA only
 """Deterministic engineering inputs generated offline. Never reads a camera roll."""
 
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -13,6 +14,7 @@ from zlib import crc32
 
 import imageio_ffmpeg
 import piexif
+from PIL import ImageCms
 
 ENGINE_SHA = "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec"
 FF = Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve()
@@ -30,7 +32,7 @@ def generate(directory):
             "Review the local FFmpeg dependency before generating inputs."
         )
     base = Path(directory) / run
-    base.mkdir(exist_ok=False)
+    base.mkdir(parents=True, exist_ok=False)
     index = []
 
     def add(case, rel, role, note):
@@ -79,10 +81,15 @@ def generate(directory):
         )
         if vfr:
             video += ",select='not(eq(mod(n,5),2))'"
+        video += (
+            ",setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+        )
         enc = {
             "avc": [
                 "-c:v",
                 "libx264",
+                "-x264-params",
+                "colorprim=bt709:transfer=bt709:colormatrix=bt709",
                 "-crf",
                 "28",
                 "-preset",
@@ -104,7 +111,7 @@ def generate(directory):
                 "-preset",
                 "ultrafast",
                 "-x265-params",
-                "log-level=error:pools=2:frame-threads=2",
+                "log-level=error:pools=2:frame-threads=2:colorprim=bt709:transfer=bt709:colormatrix=bt709",
                 "-pix_fmt",
                 "yuv420p10le",
             ],
@@ -394,6 +401,156 @@ def generate(directory):
         ),
     )
     add("CX0", "invalid/empty.mov", "reject", "Zero bytes, no session").touch()
+    # Test the boundary between readable metadata, render-critical segments and unknown APP blocks.
+    extra_sources = [
+        (
+            "S11",
+            "inputs/pixel.png",
+            "1x1 PNG boundary",
+            "color=c=blue:s=2x2:r=1:d=1,format=rgba,crop=1:1",
+        ),
+        (
+            "SAA",
+            "inputs/alpha.png",
+            "Three independent alpha levels",
+            "color=c=red@0.0:s=320x232:r=1:d=1,format=rgba,drawbox=x=70:y=0:w=140:h=232:c=blue@0.5:t=fill:replace=1,drawbox=x=230:y=0:w=90:h=232:c=green:t=fill:replace=1",
+        ),
+        (
+            "S25",
+            "inputs/spaces and dots..v2.PNG",
+            "1125x2436 RGB screenshot",
+            "testsrc=s=1125x2436:r=1:d=1",
+        ),
+    ]
+    for code, path, note, input_spec in extra_sources:
+        ff(
+            add(code, path, "photo", note),
+            "-f",
+            "lavfi",
+            "-i",
+            input_spec,
+            "-frames:v",
+            "1",
+            "-threads:v",
+            "1",
+            "-c:v",
+            "png",
+            "-update",
+            "1",
+        )
+    ff(
+        add(
+            "W01",
+            "inspect/tile.webp",
+            "inspect",
+            "WebP lossless • unsupported for editing",
+        ),
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=s=150x120:r=1:d=1",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "libwebp",
+        "-lossless",
+        "1",
+    )
+    thumbnail = add("JTH", "inputs/thumb.jpg", "photo", "EXIF thumbnail source, 96x64")
+    chart(thumbnail, "96x64", "mjpeg", "yuvj420p")
+    rich = add(
+        "JRX",
+        "inputs/container.jpg",
+        "photo",
+        "Thumbnail, ICC, GPS, IFD0 rotation, unknown APP15, IPTC and competing XMP dates with Unicode",
+    )
+    icc = base / "generated.icc"
+    icc.write_bytes(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    (base / "description.txt").write_text("Chrome Ω 写真", encoding="utf-8")
+    binary = os.getenv("EDITOR_QA_EXIFTOOL") or shutil.which("exiftool")
+    if not binary:
+        raise FileNotFoundError("Provide EDITOR_QA_EXIFTOOL")
+    subprocess.run(
+        [
+            str(Path(binary).resolve()),
+            "-config",
+            "",
+            "-charset",
+            "filename=UTF8",
+            "-IFD0:Orientation#=6",
+            "-GPSLatitude#=0",
+            "-GPSLatitudeRef=N",
+            "-GPSLongitude#=0",
+            "-GPSLongitudeRef=E",
+            "-EXIF:DateTimeOriginal=2024:02:29 01:02:03",
+            "-EXIF:OffsetTimeOriginal=-03:30",
+            "-XMP-exif:DateTimeOriginal=2025:04:05 04:05:06+05:45",
+            "-XMP-dc:Description<=description.txt",
+            "-IPTC:Caption-Abstract=Test chart",
+            "-EXIF:ISO=500",
+            "-EXIF:ExposureTime=1/125",
+            "-IFD1:ThumbnailImage<=inputs/thumb.jpg",
+            "-ICC_Profile<=generated.icc",
+            "-o",
+            "tagged.jpg",
+            "inputs/a/IMG_0001.jpg",
+        ],
+        check=True,
+        cwd=base,
+        timeout=45,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    rich_body = (base / "tagged.jpg").read_bytes()
+    opaque = b"QA_APP15\x00" + bytes(range(32))
+    rich.write_bytes(
+        rich_body[:2]
+        + b"\xff\xef"
+        + struct.pack(">H", len(opaque) + 2)
+        + opaque
+        + rich_body[2:]
+    )
+    bad_exif = b"Exif\0\0MM\0*\xff\xff\xff\xfe"
+    add(
+        "DX1",
+        "invalid/offset.jpg",
+        "inspect",
+        "JPEG readable but IFD offset outside APP1",
+    ).write_bytes(
+        original[:2]
+        + b"\xff\xe1"
+        + struct.pack(">H", len(bad_exif) + 2)
+        + bad_exif
+        + original[2:]
+    )
+    add(
+        "CX2",
+        "invalid/header.heic",
+        "reject",
+        "Unrecognized signature with bogus atom length",
+    ).write_bytes(b"\x00\x01\xff\xffjunk\x00" * 8)
+    movie(
+        add("V4K", "inputs/quad.mp4", "video", "3840x2160 H.264 12 frames, no audio"),
+        1,
+        "3840x2160",
+        12,
+        audio=0,
+    )
+    ff(
+        add(
+            "VFRG",
+            "inputs/fragmented.mp4",
+            "video",
+            "Fragmented MP4, empty moov and multiple moof segments",
+        ),
+        "-i",
+        primary,
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-movflags",
+        "+frag_keyframe+empty_moov+default_base_moof",
+    )
     for row in index:
         path = base / row["file"]
         row.update(bytes=path.stat().st_size, sha256=digest(path))
@@ -402,7 +559,7 @@ def generate(directory):
         "scope": "Synthetic QA inputs only. Zero device or editor output.",
         "generator": digest(Path(__file__)),
         "executable": ENGINE_SHA,
-        "dependencies": {n: version(n) for n in ["imageio-ffmpeg", "piexif"]},
+        "dependencies": {n: version(n) for n in ["imageio-ffmpeg", "piexif", "pillow"]},
         "cases": index,
     }
     (base / "manifest.json").write_text(
