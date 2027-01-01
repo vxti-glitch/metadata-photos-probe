@@ -476,6 +476,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
         role: SemanticsRole.region,
         label: 'License options',
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.symmetric(
             horizontal: 20,
             vertical: compact ? 12 : 26,
@@ -519,6 +520,12 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                     child: TextField(
                       controller: _key,
                       focusNode: _activationFocus,
+                      scrollPadding: EdgeInsets.fromLTRB(
+                        20,
+                        20,
+                        20,
+                        _access?.hasStoredKey == true ? 84 : 20,
+                      ),
                       obscureText: !_reveal,
                       autocorrect: false,
                       enableSuggestions: false,
@@ -556,6 +563,17 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                     ),
                   ),
                 ],
+                if (enter && _access?.hasStoredKey == true)
+                  TextButton(
+                    onPressed: _remaining > 0
+                        ? null
+                        : () {
+                            _key.clear();
+                            setState(() => _newKey = false);
+                            _submit();
+                          },
+                    child: const Text('Restore saved license'),
+                  ),
                 const SizedBox(height: 18),
                 InsetGroup(
                   children: [
@@ -677,17 +695,6 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                       : 'Restore license',
                   onPressed: _remaining > 0 ? null : _submit,
                 ),
-                if (enter && _access?.hasStoredKey == true)
-                  TextButton(
-                    onPressed: _remaining > 0
-                        ? null
-                        : () {
-                            _key.clear();
-                            setState(() => _newKey = false);
-                            _submit();
-                          },
-                    child: const Text('Restore saved license'),
-                  ),
                 TextButton.icon(
                   key: const Key('activationChecks'),
                   onPressed: () => setState(() => _diagnostics = !_diagnostics),

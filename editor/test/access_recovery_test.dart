@@ -140,6 +140,38 @@ void main() {
       },
     );
 
+    testWidgets(
+      'Restore stays near an invalid input and a drag dismisses the keyboard $mode',
+      (t) async {
+        await start(t, 'not_entitled', dark: dark);
+        await touch(t, 'Use a different key');
+        await touch(t, 'Activate / retry');
+        expect(t.testTextInput.isVisible, isTrue);
+        t.view.viewInsets = FakeViewPadding(bottom: dark ? 320 : 260);
+        await t.pumpAndSettle();
+        final input = find.byType(TextField);
+        await see(t, input);
+        final restore = find.text('Restore saved license');
+        await shot(t, '$mode-keyboard');
+        final gap = t.getTopLeft(restore).dy - t.getBottomLeft(input).dy;
+        expect(gap, inInclusiveRange(0, 40));
+        await t.dragFrom(
+          t.getCenter(input) + const Offset(0, 30),
+          const Offset(0, -90),
+        );
+        await t.pumpAndSettle();
+        expect(t.testTextInput.isVisible, isFalse);
+        t.view.resetViewInsets();
+        await t.pumpAndSettle();
+        await shot(t, '$mode-recovered-controls');
+        bridge.access = active();
+        await touch(t, 'Restore saved license');
+        expect(bridge.refreshes, 2);
+        expect(bridge.submittedKey, isNull);
+        expect(find.text('Workspace'), findsOneWidget);
+      },
+    );
+
     testWidgets('An empty replacement never retries the stored license $mode', (
       t,
     ) async {
