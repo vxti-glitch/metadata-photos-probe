@@ -74,7 +74,7 @@ for sample in jpeg heic png png-removed mov mov-removed mp4 mp4-removed; do
   done
 done
 if [[ "${EDITOR_GENERATED_MOVIES:-}" == 1 ]]; then
-  for file in portrait20.mp4 variable44.mp4 two-tracks.mp4 pq10.mov prores.mov; do
+  for file in portrait20.mp4 variable44.mp4 two-tracks.mp4 pq10.mov prores.mov audio-first.mp4; do
     sample="${file%.*}"
     extension="${file##*.}"
     for output in "$sample.json" "$sample-source.$extension" "$sample-copy.$extension"; do
@@ -82,6 +82,7 @@ if [[ "${EDITOR_GENERATED_MOVIES:-}" == 1 ]]; then
     done
   done
 fi
+python3 -I scripts/editor-screen-control.py
 cd "$task_root/editor"
 "$task_flutter" --suppress-analytics pub get --enforce-lockfile 2>&1 | tee "$task_build/evidence/dependency-resolution.log"
 python3 "$task_root/scripts/generate-editor-wire.py" --check --dart "$task_dart"
@@ -109,6 +110,7 @@ if [[ "${EDITOR_DISPOSABLE_PHOTOS:-}" == 1 ]]; then
   "${task_xcode[@]}" build-for-testing 2>&1 | tee "$task_build/evidence/native-compile.log"
   xcrun simctl bootstatus "$task_simulator_id" -b
   xcrun simctl install "$task_simulator_id" "$task_simulator_app"
+  xcrun simctl privacy "$task_simulator_id" grant photos-add com.vxtiglitch.metadataeditor
   xcrun simctl privacy "$task_simulator_id" grant photos com.vxtiglitch.metadataeditor
   task_test_action=test-without-building
 fi

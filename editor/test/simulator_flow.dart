@@ -247,6 +247,16 @@ class _Flow {
                   .patch
                   .toMap(),
               'status': item.processing!.integrity.status.name,
+              'rejected': [
+                for (final check in item.processing!.integrity.checks)
+                  if (check.status == 'failed' || check.status == 'warning')
+                    check.name,
+              ],
+              'unavailable': [
+                for (final check in item.processing!.integrity.checks)
+                  if (check.status == 'notChecked') check.name,
+              ],
+              'limitations': item.processing!.integrity.limitations,
             },
         ],
       });

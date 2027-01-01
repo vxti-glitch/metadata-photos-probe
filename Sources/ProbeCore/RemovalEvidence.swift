@@ -14,6 +14,7 @@ struct RemovalEvidence {
         requested = removed
         gps = removed.contains("latitude") || removed.contains("longitude")
         keys = Set(removed.compactMap { VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0] })
+            .union(removed.contains("fNumber") ? [VideoMetadataFields.legacyIris] : [])
     }
 
     private static let legacy: [String: String] = [

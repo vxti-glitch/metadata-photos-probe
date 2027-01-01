@@ -8,8 +8,12 @@ enum VideoMetadataFields {
         let raw = identifier.rawValue
         return raw.hasPrefix("mdta/") ? String(raw.dropFirst(5)) : raw
     }
+    // iOS 26's AVFoundation identifier and native camera recordings use
+    // this iris key. Older editor builds on earlier runtimes used SMPTE.
+    static let iris = "com.apple.quicktime.camera.lens_irisfnumber"
+    static let legacyIris = "org.smpte.rdd18.lens.irisfnumber"
     static var trackKeys: [String: String] {
-        var keys = ["lensModel": "com.apple.quicktime.camera.lens_model", "focalLength35mm": "com.apple.quicktime.camera.focal_length.35mm_equivalent", "iso": "org.smpte.rdd18.camera.isosensitivity", "exposureTime": "org.smpte.rdd18.camera.shutterspeed_time", "fNumber": "org.smpte.rdd18.lens.irisfnumber"]
+        var keys = ["lensModel": "com.apple.quicktime.camera.lens_model", "focalLength35mm": "com.apple.quicktime.camera.focal_length.35mm_equivalent", "iso": "org.smpte.rdd18.camera.isosensitivity", "exposureTime": "org.smpte.rdd18.camera.shutterspeed_time", "fNumber": iris]
         // Use Apple's SDK identifiers on the actual target OS rather than
         // guessing keys introduced with its camera metadata API in iOS 26.
         #if compiler(>=6.2)

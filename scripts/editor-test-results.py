@@ -17,7 +17,7 @@ def export_journey(result, evidence, errors):
         errors.write(f"Attachment export returned {run.returncode}\n{run.stderr}\n")
         if run.returncode:
             return
-        packages = []
+        packages, flows = [], []
         for entry in folder.rglob("*"):
             if not entry.is_file() or entry.is_symlink() or entry.stat().st_size > 28 * 1024 * 1024:
                 continue
@@ -30,10 +30,10 @@ def export_journey(result, evidence, errors):
                 continue
             if isinstance(item, dict) and item.get("editorFlowSchema") == 1:
                 expected = {"editorFlowSchema", "plans", "screenshot", "copy", "archive"}
-                if (set(item) != expected or not 6 <= len(item["plans"]) <= 11 or
+                if (set(item) != expected or len(item["plans"]) not in (6, 12) or
                         any(token in data for token in [b'"previewPath"', b"/Users/", b"/private/var/", b"/Containers/"])):
                     raise ValueError("Unexpected content in editor flow evidence")
-                (evidence / "editor-flow.json").write_bytes(data)
+                flows.append(data)
                 continue
             if not isinstance(item, dict) or item.get("journeySchema") != 1:
                 continue
@@ -42,6 +42,10 @@ def export_journey(result, evidence, errors):
                     any(token in data for token in [b'"previewPath"', b"/Users/", b"/private/var/", b"/Containers/"])):
                 raise ValueError("Unexpected content in simulator evidence")
             packages.append(data)
+        if len(flows) > 1:
+            raise ValueError("Multiple editor flow payloads")
+        if len(flows) == 1:
+            (evidence / "editor-flow.json").write_bytes(flows[0])
         if len(packages) != 1:
             errors.write(f"Expected a single edit sequence, found {len(packages)}\n")
             return

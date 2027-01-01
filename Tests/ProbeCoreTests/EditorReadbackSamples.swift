@@ -21,7 +21,7 @@ enum EditorReadbackSamples {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let folder = root.appendingPathComponent("build/editor-video-controls", isDirectory: true)
-        let files = ["portrait20.mp4", "variable44.mp4", "two-tracks.mp4", "pq10.mov", "prores.mov"]
+        let files = ["portrait20.mp4", "variable44.mp4", "two-tracks.mp4", "pq10.mov", "prores.mov", "audio-first.mp4"]
         let manifest = folder.appendingPathComponent("fixtures.json")
         guard manifest.standardizedFileURL.path == manifest.resolvingSymlinksInPath().standardizedFileURL.path else {
             throw ProbeError.invalidPatch

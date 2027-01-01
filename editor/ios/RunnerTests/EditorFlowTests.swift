@@ -27,6 +27,21 @@ final class EditorFlowTests: XCTestCase {
         guard bundle.url(forResource: "png-source", withExtension: "png") != nil else {
             throw XCTSkip("Use build-editor-macos.sh to supply synthetic media and the simulator target.")
         }
+        let manifest = try XCTUnwrap(bundle.url(forResource: "fixture-checksums", withExtension: "txt"))
+        let expected = try String(contentsOf: manifest, encoding: .utf8).split(separator: "\n")
+        #if EDITOR_DISPOSABLE_PHOTOS
+        XCTAssertEqual(expected.count, 12)
+        #endif
+        for line in expected {
+            let parts = line.components(separatedBy: "  ")
+            let name = try XCTUnwrap(parts.last)
+            let url = try XCTUnwrap(bundle.resourceURL).appendingPathComponent(name)
+            let hash = try WholeFileDigest.sha256(url)
+            guard parts.count == 2, hash == parts[0] else {
+                return XCTFail("Fixture bytes changed before editing: \(name)")
+            }
+        }
+        print("EDITOR_FIXTURES_OK \(expected.count)")
         let fileManager = FileManager.default
         directory = fileManager.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -92,6 +107,15 @@ final class EditorFlowTests: XCTestCase {
                     let expected = try XCTUnwrap(record["outputs"] as? [String: String])
                     let batch = try XCTUnwrap(record["plans"] as? [[String: Any]])
                     XCTAssertEqual(batch.count, expected.count)
+                    for record in batch {
+                        let rejected = try XCTUnwrap(record["rejected"] as? [String])
+                        XCTAssertEqual(rejected, [], "Unexpected failed edit or additional metadata warning")
+                        if visits == 1 {
+                            #if EDITOR_DISPOSABLE_PHOTOS
+                            XCTAssertEqual(record["status"] as? String, "verified", "First EXIF block must fully verify")
+                            #endif
+                        }
+                    }
                     plans += batch
                     XCTAssertEqual(saved, expected, "Files provider did not receive every verified byte stream")
                     XCTAssertTrue(samples.isEmpty)
@@ -132,6 +156,13 @@ final class EditorFlowTests: XCTestCase {
     private func files(for name: String, bundle: Bundle) throws -> [URL] {
         if name == "resume" { return [] }
         if name == "single" {
+            if let url = bundle.url(forResource: "screen-source", withExtension: "png") {
+                sourcePNG = try Data(contentsOf: url)
+                let image = try XCTUnwrap(UIImage(data: sourcePNG)?.cgImage)
+                XCTAssertEqual(image.width, 1125)
+                XCTAssertEqual(image.height, 2436)
+                return [url]
+            }
             let format = UIGraphicsImageRendererFormat()
             format.opaque = true
             format.scale = 1
@@ -150,7 +181,7 @@ final class EditorFlowTests: XCTestCase {
         let kinds = ["mp4", "jpeg", "heic", "png", "mov"]
         var result = try kinds.map { try XCTUnwrap(bundle.url(forResource: $0 + "-source", withExtension: $0)) }
         for (sample, ext) in [("portrait20","mp4"), ("variable44","mp4"), ("two-tracks","mp4"),
-                              ("pq10","mov"), ("prores","mov")] {
+                              ("pq10","mov"), ("prores","mov"), ("audio-first","mp4")] {
             if let url = bundle.url(forResource: sample + "-source", withExtension: ext) {
                 result.append(url)
             }

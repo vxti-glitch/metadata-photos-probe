@@ -105,7 +105,8 @@ final class FullMetadataTests: XCTestCase {
         XCTAssertEqual(readback["dateTimeOriginal"], "2026:01:02 03:04:05"); XCTAssertEqual(readback["offsetTimeOriginal"], "-04:00")
     }
     func testNanosecondAndCommonShuttersDoNotQuantizeToZero() throws {
-        for shutter in [1e-9, 1.0 / 240, 1.0 / 120, 1.0 / 1000] {
+        for shutter in [1e-9, 1.0 / 240, 1.0 / 120, 1.0 / 1000, 1.0 / 6000,
+                        1.0 / 7500, 1.0 / 12000, 1.0 / 48000, 3.0 / 65536, 1.17e-7] {
             let patch = MetadataPatch(values: ["exposureTime": .number(shutter)])
             let bytes = try ExifMetadataEditor.patch(ExifMetadataEditor.empty, patch: patch)
             let fields = try ExifMetadataEditor.inspect(bytes)
@@ -115,6 +116,35 @@ final class FullMetadataTests: XCTestCase {
             XCTAssertThrowsError(try patch.validateReadback(MediaInspection(kind: .jpeg, byteCount: 1, metadata: ["exposureTime": "0"], notes: [], structure: [:])))
         }
     }
+    func testGPSMinuteBoundariesHaveCanonicalComponentsInBothByteOrders() throws {
+        let bigEndian = Data([77, 77, 0, 42, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0])
+        for original in [ExifMetadataEditor.empty, bigEndian] {
+            for (lat, lon) in [(-35.35, 179.8), (12.1, -13.2), (-89.999999999999, -179.999999999999),
+                               (0.0, 0.0), (90.0, -180.0), (-0.0000001, 0.0000001), (37.4, -122.012345678)] {
+                let patch = MetadataPatch(values: ["latitude": .number(lat), "longitude": .number(lon)])
+                let bytes = try ExifMetadataEditor.patch(original, patch: patch)
+                let fields = try ExifMetadataEditor.inspect(bytes)
+                XCTAssertEqual(try XCTUnwrap(fields["latitude"].flatMap(Double.init)), lat, accuracy: 1e-9)
+                XCTAssertEqual(try XCTUnwrap(fields["longitude"].flatMap(Double.init)), lon, accuracy: 1e-9)
+                let tiff = try ExifMetadataEditor.TIFF(bytes)
+                let offset = try XCTUnwrap(tiff.directoryFor(0x8825))
+                let gps = try tiff.directory(offset)
+                for tag: UInt16 in [2, 4] {
+                    let item = try XCTUnwrap(gps.entries.first { $0.tag == tag })
+                    XCTAssertEqual(item.count, 3)
+                    for i in [1, 2] {
+                        let start = item.payloadRange.lowerBound + i * 8
+                        let n = try tiff.n(start, 4)
+                        let d = try tiff.n(start + 4, 4)
+                        XCTAssertGreaterThan(d, 0)
+                        XCTAssertLessThan(UInt64(n), 60 * UInt64(d))
+                    }
+                }
+                if tiff.little { XCTAssertTrue(NewExifEvidence.matches(bytes, patch: patch)) }
+            }
+        }
+    }
+
     func testJPEGMPFAndJUMBFRequireDedicatedOffsetAwareWriter() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: dir) }

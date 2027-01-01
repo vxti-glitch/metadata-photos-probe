@@ -136,12 +136,24 @@ enum ExifMetadataEditor {
     }
     static func rational(_ value: Double, signed: Bool, little: Bool) throws -> Data {
         guard value.isFinite, signed || value >= 0 else { throw ProbeError.invalidPatch }
-        // Nanosecond shutters remain representable (1 / 1_000_000_000).
-        // Reduce only when a UInt32 numerator cannot contain the scaled value.
-        var denominator = 1_000_000_000.0
+        let magnitude = abs(value)
         let maximum = signed ? Double(Int32.max) : Double(UInt32.max)
-        while abs(value) * denominator > maximum, denominator > 1 { denominator /= 10 }
-        guard abs(value) * denominator <= maximum else { throw ProbeError.invalidPatch }
+        guard magnitude <= maximum else { throw ProbeError.invalidPatch }
+        // Use the shutter's natural fraction when possible. A fixed 1 GHz
+        // scale alone loses too much precision for e.g. 1/6000 or 1/12000.
+        var denominator = 1_000_000_000.0
+        while magnitude * denominator > maximum, denominator > 1 { denominator /= 10 }
+        if magnitude > 0, magnitude < 1 {
+            let reciprocal = (1 / magnitude).rounded()
+            if reciprocal <= maximum, abs(1 / reciprocal - magnitude) <= magnitude * 2e-15 {
+                denominator = reciprocal
+            } else if magnitude < 0.001 {
+                // For short fractional times choose the denominator closest
+                // to a nonzero integer numerator, within the TIFF limits.
+                let target = max(1, floor(magnitude * maximum))
+                denominator = min(maximum, (target / magnitude).rounded())
+            }
+        }
         let numerator = (value * denominator).rounded()
         guard (value == 0 || numerator != 0), abs(numerator / denominator - value) <= max(1e-12, abs(value) * 1e-6) else {
             throw ProbeError.unsupported("Requested numeric value cannot be represented faithfully as a 32-bit EXIF rational")
@@ -218,8 +230,18 @@ enum ExifMetadataEditor {
                 payload = Data(text.utf8) + Data([0])
             } else if f.type == 3 { payload = number(UInt32(value.number!), width: 2, little: t.little) }
             else if ["latitude", "longitude"].contains(key) {
-                let n = abs(value.number!), degrees = floor(n), minuteValue = (n - degrees) * 60, minutes = floor(minuteValue)
-                payload = try rational(degrees, signed: false, little: t.little) + rational(minutes, signed: false, little: t.little) + rational((minuteValue - minutes) * 60, signed: false, little: t.little)
+                // Split once in fixed-point arcseconds. Splitting floating
+                // degrees first can create a tiny residual or 60 seconds.
+                let scale: UInt64 = 10_000_000
+                let ticks = UInt64((abs(value.number!) * Double(3600 * scale)).rounded())
+                func component(_ n: UInt64, _ d: UInt64 = 1) -> Data {
+                    // The largest numerator is under 60 * scale. The patch
+                    // validator has already bounded both coordinate axes.
+                    number(UInt32(n), width: 4, little: t.little) + number(UInt32(d), width: 4, little: t.little)
+                }
+                payload = component(ticks / (3600 * scale))
+                    + component(ticks / (60 * scale) % 60)
+                    + component(ticks % (60 * scale), scale)
                 try set(ref!, 2, Data((key == "latitude" ? (value.number! < 0 ? "S" : "N") : (value.number! < 0 ? "W" : "E")).utf8) + Data([0]), f.directory)
             } else {
                 payload = try rational(key == "altitude" ? abs(value.number!) : value.number!, signed: f.type == 10, little: t.little)

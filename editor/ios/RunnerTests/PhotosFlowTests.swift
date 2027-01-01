@@ -28,9 +28,11 @@ final class PhotosFlowTests: XCTestCase {
     }
 
     func testDisposablePhotosOriginalEditSaveAndReimport() async throws {
-        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized,
-              PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized else {
-            return XCTFail("Expected a pre-authorized disposable simulator library")
+        let read = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let add = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        print("EDITOR_PHOTOS read=\(read.rawValue) add=\(add.rawValue)")
+        guard read == .authorized, add == .authorized else {
+            return XCTFail("Disposable simulator permissions read=\(read.rawValue), add=\(add.rawValue)")
         }
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
@@ -43,8 +45,8 @@ final class PhotosFlowTests: XCTestCase {
             }
         }, root: folder.appendingPathComponent("workspace"), previousRoot: folder.appendingPathComponent("prior"))
         let bundle = Bundle(for: Self.self)
-        let fixtures = [("png", "png"), ("jpeg", "jpeg"), ("heic", "heic"),
-                        ("portrait20", "mp4"), ("variable44", "mp4"), ("mov", "mov")]
+        let fixtures = [("screen", "png"), ("jpeg", "jpeg"), ("heic", "heic"),
+                        ("portrait20", "mp4"), ("variable44", "mp4"), ("audio-first", "mp4"), ("mov", "mov")]
         var roundTrips = 0
         for (sample, ext) in fixtures {
             print("EDITOR_PHOTOS \(sample) start")
@@ -63,7 +65,7 @@ final class PhotosFlowTests: XCTestCase {
             let patch = MetadataPatch(values: [
                 "make": .string("Apple"), "model": .string("iPhone 15 Pro Max"),
                 "iso": .number(275), "exposureTime": .number(1.0/120), "dateTimeOriginal": .string(stamp),
-                "latitude": .number(-12.125), "longitude": .number(135.375)
+                "latitude": .number(-35.35), "longitude": .number(179.8)
             ])
             let result = try await store.processMetadata(sessionID: imported.id, patch: patch)
             let output = try XCTUnwrap(result.processing)
@@ -77,6 +79,7 @@ final class PhotosFlowTests: XCTestCase {
             XCTAssertNotEqual(verified.sourceSHA256, firstDigest)
             XCTAssertEqual(verified.inspection.metadata["model"], "iPhone 15 Pro Max")
             XCTAssertEqual(verified.inspection.metadata["make"], "Apple")
+            try patch.validateReadback(verified.inspection)
             XCTAssertEqual(try WholeFileDigest.sha256(input), firstDigest)
             XCTAssertEqual(try WholeFileDigest.sha256(copy), output.outputSHA256)
             print("EDITOR_PHOTOS \(sample) reimported")

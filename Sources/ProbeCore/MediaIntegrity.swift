@@ -131,6 +131,11 @@ public enum MediaIntegrity {
             keys.insert("quickTimeMetadata/" + raw)
             keys.insert("quickTimeUserData/" + raw)
         }
+        if keys.contains("fNumber") {
+            for prefix in ["", "mdta/", "quickTimeMetadata/", "quickTimeUserData/"] {
+                keys.insert(prefix + VideoMetadataFields.legacyIris)
+            }
+        }
         keys.formUnion(retainedMetadataLegacyAliases(for: keys))
         if !keys.isDisjoint(with: VideoMetadataFields.gpsKeys) {
             // The serialized tuple changes, but unselected normalized components
@@ -269,6 +274,7 @@ public enum MediaIntegrity {
         if rawKey.hasPrefix("%A9") {
             rawKey = "©" + rawKey.dropFirst(3)
         }
+        if rawKey == VideoMetadataFields.legacyIris { return "fNumber" }
         if MetadataPatch.allKeys.contains(rawKey) { return rawKey }
         for (field, raw) in VideoMetadataFields.keys.merging(VideoMetadataFields.trackKeys, uniquingKeysWith: { a, _ in a }) {
             if rawKey == raw { return field }

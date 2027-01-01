@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # Canonical engine stays in the root Swift package; never copy engine sources.
 require 'pathname'
+require 'digest'
 gem 'xcodeproj', '= 1.28.1'
 require 'xcodeproj'
 
@@ -33,11 +34,22 @@ end
   end
   if directory == 'RunnerTests'
     # Only synthetic samples from this run. Keep all media outside the device bundle.
-    %w[jpeg.jpeg heic.heic png.png mov.mov mp4.mp4 portrait20.mp4 variable44.mp4 two-tracks.mp4 pq10.mov prores.mov].each do |spec|
+    checksums = []
+    %w[jpeg.jpeg heic.heic png.png mov.mov mp4.mp4 portrait20.mp4 variable44.mp4 two-tracks.mp4 pq10.mov prores.mov audio-first.mp4 screen.png].each do |spec|
       name, ext = spec.split('.')
       sample = root.join('build/editor/evidence/readback', "#{name}-source.#{ext}")
       next unless sample.file?
+      checksums << "#{Digest::SHA256.file(sample).hexdigest}  #{sample.basename}"
       relative = sample.relative_path_from(ios.join(directory)).to_s
+      reference = group.files.find { |entry| entry.path == relative } || group.new_file(relative)
+      unless target.resources_build_phase.files_references.include?(reference)
+        target.resources_build_phase.add_file_reference(reference)
+      end
+    end
+    unless checksums.empty?
+      hashes = root.join('build/editor/evidence/fixture-checksums.txt')
+      hashes.write(checksums.join("\n") + "\n")
+      relative = hashes.relative_path_from(ios.join(directory)).to_s
       reference = group.files.find { |entry| entry.path == relative } || group.new_file(relative)
       unless target.resources_build_phase.files_references.include?(reference)
         target.resources_build_phase.add_file_reference(reference)
@@ -66,6 +78,8 @@ end
   target.build_configurations.each do |configuration|
     configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
     configuration.build_settings['SWIFT_VERSION'] = '5.0'
+    # Keep the exact PNG IDAT stream. Xcode otherwise converts PNG into CgBI.
+    configuration.build_settings['COMPRESS_PNG_FILES'] = 'NO' if directory == 'RunnerTests'
     if directory == 'RunnerTests' && ENV['EDITOR_DISPOSABLE_PHOTOS'] == '1' &&
        ENV['GITHUB_ACTIONS'] == 'true' && ENV['EDITOR_CI_HOST'] == 'github-hosted'
       configuration.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) EDITOR_DISPOSABLE_PHOTOS'

@@ -276,7 +276,7 @@ final class VideoMetadataWriterTests: XCTestCase {
 
     func testExtendedReadbackOfGeneratedMovies() async throws {
         // Native Swift controls remain mandatory even where the additional
-        // macOS arm64 generator is unavailable. These five run on the editor CI.
+        // macOS arm64 generator is unavailable. These six run on the editor CI.
         guard ProcessInfo.processInfo.environment["EDITOR_GENERATED_MOVIES"] == "1",
               ProcessInfo.processInfo.environment["EDITOR_SYNTHETIC_READBACK"] == "1" else {
             throw XCTSkip("Additional generated movie suite is enabled in the macOS arm64 editor lane")
@@ -544,6 +544,47 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertEqual(csgmChildren.count, 2)
         XCTAssertEqual(stblData.subdata(in: csgmChildren[0].payload), word(0) + Data([1, 2, 3, 4]))
         XCTAssertEqual(stblData.subdata(in: csgmChildren[1].payload), word(0) + Data([5, 6, 7, 8]))
+    }
+
+    func testApertureUsesAppleKeyAndRetiresOnlySelectedLegacyIris() async throws {
+        let apple = "com.apple.quicktime.camera.lens_irisfnumber"
+        let legacy = "org.smpte.rdd18.lens.irisfnumber"
+        XCTAssertEqual(VideoMetadataFields.trackKeys["fNumber"], apple)
+        let keys = box("keys", word(0) + word(1) + box("mdta", Data(legacy.utf8)))
+        let value = box("data", word(1) + word(0) + Data("F2.8".utf8))
+        let items = box("ilst", word(UInt32(value.count + 8)) + word(1) + value)
+        let handler = box("hdlr", word(0) + word(0) + Data("mdta".utf8) + Data(repeating: 0, count: 13))
+        let metadata = box("meta", handler + keys + items)
+        let source = directory.appendingPathComponent("old-aperture.mov")
+        let edited = directory.appendingPathComponent("new-aperture.mov")
+        let retained = directory.appendingPathComponent("retained-aperture.mov")
+        let erased = directory.appendingPathComponent("removed-aperture.mov")
+        let bytes = structuralMovie(userData: metadata, mediaUserData: metadata, videoTrackCount: 2, trackMeta: metadata)
+        try bytes.write(to: source)
+        let removal = MetadataPatch(removals: ["fNumber"])
+        XCTAssertEqual(try VideoMetadataWriter.inspect(source)["fNumber"], "2.8")
+        XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(source, patch: removal))
+        _ = try await VideoMetadataWriter.write(source: source, output: retained,
+            patch: MetadataPatch(values: ["model": .string("Updated")]))
+        XCTAssertEqual(try VideoMetadataWriter.inspect(retained)[legacy], "F2.8")
+        _ = try await VideoMetadataWriter.write(source: source, output: edited,
+            patch: MetadataPatch(values: ["fNumber": .number(1.78)]))
+        let tracks = try VideoMetadataWriter.inspectVideoTrackMetadata(edited)
+        XCTAssertEqual(tracks.count, 2)
+        for track in tracks {
+            XCTAssertEqual(track[apple], "F1.78")
+            XCTAssertNil(track[legacy])
+        }
+        XCTAssertNil(try Data(contentsOf: edited).range(of: Data("F2.8".utf8)))
+        XCTAssertEqual(try VideoMetadataWriter.inspect(edited)["fNumber"], "1.78")
+        XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(edited, patch: removal))
+        for file in [source, edited] {
+            let clean = erased.appendingPathExtension(file.lastPathComponent)
+            _ = try await VideoMetadataWriter.write(source: file, output: clean, patch: removal)
+            try VideoMetadataWriter.verifyRemovals(clean, patch: removal)
+            XCTAssertNil(try VideoMetadataWriter.inspect(clean)["fNumber"])
+        }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
     }
 
     func testTrackMetadataInspectorKeepsValuesSeparateAcrossVideoTracks() async throws {

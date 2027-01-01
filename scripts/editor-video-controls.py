@@ -19,7 +19,7 @@ WHEEL_HASH = "113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3"
 EXEC_HASH = "591260c945d0eef150e3bf82b0ef988bd36a9cecc18ff05d6679617159f0a95e"
 BINARY = "imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-v9.0"
 CASES = {"portrait20.mp4": (20, 1), "variable44.mp4": (44, 1), "two-tracks.mp4": (3, 2),
-         "pq10.mov": (2, 1), "prores.mov": (2, 1)}
+         "pq10.mov": (2, 1), "prores.mov": (2, 1), "audio-first.mp4": (9.5, 1)}
 
 
 def checked(data, expected):
@@ -50,7 +50,8 @@ def generate(ff, folder):
         hdr = name == "pq10.mov"
         prores = name == "prores.mov"
         variable = name == "variable44.mp4"
-        size = "576x1024" if seconds >= 20 else "640x360"
+        audio_first = name == "audio-first.mp4"
+        size = "576x1024" if seconds >= 20 or audio_first else "640x360"
         video = f"testsrc2=s={size}:r=30:d={seconds}"
         if hdr:
             # Synthetic 10-bit limited-range neutral PQ steps.
@@ -59,12 +60,16 @@ def generate(ff, folder):
                      "geq=lum='64+109*floor(7*X/W)':cb=512:cr=512")
         args = [str(ff), "-nostdin", "-n", "-hide_banner", "-loglevel", "error",
                 "-filter_threads", "2", "-f", "lavfi", "-i", video]
+        rate = 44100 if audio_first else 48000
         for tone in [660, 1100][:audio]:
             args.extend(["-f", "lavfi", "-i",
-                         f"aevalsrc=0.08*sin(2*PI*{tone}*t)*lt(mod(t\\,1)\\,0.1):s=48000:d={seconds}"])
-        args.extend(["-map", "0:v"])
-        for i in range(audio):
-            args.extend(["-map", f"{i + 1}:a"])
+                         f"aevalsrc=0.08*sin(2*PI*{tone}*t)*lt(mod(t\\,1)\\,0.1):s={rate}:d={9.472 if audio_first else seconds}"])
+        if audio_first:
+            args.extend(["-map", "1:a", "-map", "0:v", "-ac:a", "2"])
+        else:
+            args.extend(["-map", "0:v"])
+            for i in range(audio):
+                args.extend(["-map", f"{i + 1}:a"])
         if hdr:
             # The marker is level 723, below the mastering peak.
             args.extend(["-vf", "geq=lum='if(lt(X,90)*lt(Y,70)*lt(mod(T,1),0.1),723,lum(X,Y))':cb=512:cr=512",
@@ -88,7 +93,7 @@ def generate(ff, folder):
                 args.extend(["-c:v", "libx264", "-crf", "29", "-pix_fmt", "yuv420p", "-preset", "veryfast",
                              "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709"])
         path = folder / name
-        args.extend(["-color_range", "tv", "-threads:v", "2", "-c:a", "aac", "-ar", "48000",
+        args.extend(["-color_range", "tv", "-threads:v", "2", "-c:a", "aac", "-ar", str(rate),
                      "-b:a", "72k", "-threads:a", "1", "-movflags", "+faststart",
                      "-metadata", "creation_time=2026-03-08T06:59:59Z", str(path)])
         subprocess.run(args, check=True, timeout=180, cwd=folder,

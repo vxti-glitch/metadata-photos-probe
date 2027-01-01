@@ -74,6 +74,35 @@ class SimulatorExportTests(unittest.TestCase):
         self.assertEqual(self.capture([self.package, self.package]), {})
         self.assertEqual(self.capture([{"journeySchema": 2}]), {})
 
+    def test_require_one_generated_screen_and_batch_evidence(self):
+        batch = {"editorFlowSchema": 1, "plans": [{}] * 12, "screenshot": "", "copy": "", "archive": ""}
+        result = self.capture([self.package, batch])
+        self.assertEqual(result, {"editor-flow.json": batch, "native-journey.json": self.package})
+        for invalid in ([batch, batch], [dict(batch, plans=[])], [dict(batch, archive="/private/var/data")]):
+            with self.assertRaises(ValueError):
+                self.capture(invalid)
+
+    def test_large_synthetic_screen_is_rgb_without_exif(self):
+        import zlib
+        spec = importlib.util.spec_from_file_location("screen", package.ROOT / "scripts/editor-screen-control.py")
+        screen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(screen)
+        data = screen.generate()
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        offset, chunks = 8, []
+        while offset < len(data):
+            size, code = struct.unpack_from(">I4s", data, offset)
+            payload = data[offset + 8:offset + size + 8]
+            self.assertEqual(zlib.crc32(code + payload), struct.unpack_from(">I", data, offset + size + 8)[0])
+            chunks.append((code, payload))
+            offset += size + 12
+        self.assertEqual([c for c,_ in chunks], [b"IHDR"] + [b"IDAT"] * 472 + [b"IEND"])
+        self.assertEqual(struct.unpack(">IIBBBBB", chunks[0][1]), (1125, 2436, 8, 2, 0, 0, 0))
+        self.assertEqual(len(chunks[-2][1]), 6)
+        raw = zlib.decompress(b"".join(p for _,p in chunks[1:-1]))
+        self.assertEqual(len(raw), 2436 * 3376)
+        self.assertFalse(any(raw[::3376]))
+
     def test_reject_wrong_shape_and_local_paths(self):
         for bad in [dict(self.package, extra=""), dict(self.package, files=[]),
                     dict(self.package, files=[{}, {"previewPath": "/tmp/file.jpg"}, {}])]:
@@ -519,6 +548,10 @@ class EditorPackagingTests(unittest.TestCase):
 
         def fake(args, **opts):
             observed.append(Path(args[-1]).name)
+            if observed[-1] == "audio-first.mp4":
+                self.assertEqual([args[i+1] for i,v in enumerate(args) if v == "-map"], ["1:a","0:v"])
+                self.assertEqual(args[args.index("-ar")+1], "44100")
+                self.assertEqual(args[args.index("-ac:a")+1], "2")
             for index, item in enumerate(args):
                 if item == "-i":
                     self.assertEqual(args[index-2:index], ["-f", "lavfi"])
@@ -536,7 +569,7 @@ class EditorPackagingTests(unittest.TestCase):
             self.assertTrue((folder / "fixtures.json").exists())
             with self.assertRaises(FileExistsError):
                 controls.generate("ffmpeg", folder)
-            self.assertEqual(len(observed), 5)
+            self.assertEqual(len(observed), 6)
 
     def test_codemagic_ci_configuration(self):
         cm_path = package.ROOT / "codemagic.yaml"

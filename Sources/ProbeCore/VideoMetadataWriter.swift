@@ -31,9 +31,12 @@ public enum VideoMetadataWriter {
         let setsMovieValue = movieValues.values.contains { $0 != nil }
         // Removals apply to every mdta store, even if a recorder placed the
         // key at the wrong scope. A Set still goes to its defined scope only.
-        let removals = Set(patch.removals.compactMap {
+        var removals = Set(patch.removals.compactMap {
             VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0]
         }).union(patch.removals.contains("latitude") ? [VideoMetadataFields.locationKey] : [])
+        // A new aperture supersedes the old editor's alias, including in
+        // non-video scopes. Leave both spellings untouched on unrelated edits.
+        if patch.targetedKeys.contains("fNumber") { removals.insert(VideoMetadataFields.legacyIris) }
         var movieEdits = movieValues
         for key in removals { movieEdits[key] = .some(nil) }
         guard source.standardizedFileURL.resolvingSymlinksInPath() != output.standardizedFileURL.resolvingSymlinksInPath() else { throw ProbeError.sameFile }
@@ -284,7 +287,7 @@ public enum VideoMetadataWriter {
                 }
             }
             for (key, atom) in VideoMetadataFields.trackKeys where values[key] == nil {
-                values[key] = values[atom]
+                values[key] = values[atom] ?? (key == "fNumber" ? values[VideoMetadataFields.legacyIris] : nil)
             }
             for (key, atom) in VideoMetadataFields.trackKeys {
                 if let canonical = values[key], let raw = values[atom], canonical != raw {
@@ -864,6 +867,9 @@ private enum VideoBMFF {
         for (key, values) in dateValues { result[key] = values.sorted().joined(separator: ";") }
         result["createDate"] = result["movieCreateDate"]; result["modifyDate"] = result["movieModifyDate"]
         for (key, atom) in VideoMetadataFields.keys.merging(VideoMetadataFields.trackKeys, uniquingKeysWith: { a, _ in a }) { result[key] = VideoMetadataFields.canonicalValue(result[atom], for: key) }
+        if result["fNumber"] == nil {
+            result["fNumber"] = VideoMetadataFields.canonicalValue(result[VideoMetadataFields.legacyIris], for: "fNumber")
+        }
         if let location = result[VideoMetadataFields.locationKey] { for (key, value) in VideoMetadataFields.decodeLocation(location) { result[key] = value } }
         return result
     }
