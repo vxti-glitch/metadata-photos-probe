@@ -100,6 +100,9 @@ extension ActivityActions on EditorController {
         );
         if (!_current(generation)) return;
         if (!readyToSave(revived) ||
+            revived.processing?.needsRecheck != false ||
+            revived.processing?.outputDigest == null ||
+            revived.inspection.kind != existing.inspection.kind ||
             revived.id != session ||
             revived.processing?.id != output ||
             revived.sourceDigest == null ||

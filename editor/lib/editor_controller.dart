@@ -1149,19 +1149,21 @@ class EditorController extends ChangeNotifier {
         if (exported) notice = 'Preset exported.';
       });
 
-  Future<void> verifyOriginal() => _run(EditorOperation.importing, (_) async {
-    final source = selected;
-    final output = source?.processing;
-    if (source == null || output == null) return;
-    final result = await bridge.verifyOriginal(source.id, output.id);
-    if (result == null) {
-      notice = 'Comparison canceled.';
-      return;
-    }
-    notice = result['exactMatch'] == true
-        ? 'The selected original exactly matches the processed file, byte for byte.'
-        : 'The selected file differs from the processed file. Download the unmodified original for comparison.';
-  });
+  Future<void> verifyOriginal() =>
+      _run(EditorOperation.importing, (generation) async {
+        final source = selected;
+        final output = source?.processing;
+        if (source == null || output == null) return;
+        final result = await bridge.verifyOriginal(source.id, output.id);
+        if (!_current(generation)) return;
+        if (result == null) {
+          notice = 'Comparison canceled.';
+          return;
+        }
+        notice = validateComparison(result, output: output)
+            ? 'The selected original exactly matches the processed file, byte for byte.'
+            : 'The selected file differs from the processed file. Download the unmodified original for comparison.';
+      });
   void _validateProcessed(
     MediaSession source,
     MetadataPatch patch,

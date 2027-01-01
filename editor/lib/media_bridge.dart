@@ -98,8 +98,13 @@ class NativeMediaBridge
   Future<PublishedBuild> checkUpdates() async =>
       PublishedBuild.read(await _read(_workspace.checkUpdates()));
   @override
-  Future<bool> openUpdate() async =>
-      (await _workspace.openUpdate())['opened'] == true;
+  Future<bool> openUpdate() async {
+    final opened = (await _workspace.openUpdate())['opened'];
+    if (opened is! bool) {
+      throw const FormatException('The update link could not be confirmed.');
+    }
+    return opened;
+  }
 
   @override
   Future<List<SaveReceipt>> deliveryHistory() async =>
@@ -147,6 +152,8 @@ class NativeMediaBridge
       ),
     );
     if (result.id != sessionId ||
+        result.processing?.needsRecheck != false ||
+        !readyToSave(result) ||
         result.processing?.id != processingId ||
         result.processing?.outputDigest == null ||
         result.sourceDigest == null) {
@@ -219,7 +226,10 @@ class NativeMediaBridge
       throw const FormatException('Choose a configuration.');
     }
     final reply = await _workspace.readDocument(kind: kind.name);
-    if (reply['canceled'] == true) return null;
+    if (reply.length == 1 && reply['canceled'] == true) return null;
+    if (reply.length != 1 || !reply.containsKey('document')) {
+      throw const FormatException('This configuration could not be read.');
+    }
     final result = objectMap(reply['document']);
     if (result['document'] != kind.name) {
       throw const FormatException('This is a different configuration type.');
@@ -380,13 +390,24 @@ class NativeMediaBridge
       _channel.invokeMethod<Object?>('listSessions'),
       seconds: 60,
     );
-    if (result is! List) {
+    if (result is! List || result.length > 100) {
       throw const FormatException('Invalid session history.');
     }
     final sessions = result.map(MediaSession.decode).toList(growable: false);
-    if (sessions.map((session) => session.id).toSet().length !=
-        sessions.length) {
-      throw const FormatException('Duplicate session identifiers.');
+    final ids = <String>{};
+    final outputs = <String>{};
+    for (final session in sessions) {
+      if (!ids.add(session.id.toLowerCase())) {
+        throw const FormatException('Duplicate session identifiers.');
+      }
+      for (final output in [
+        ?session.processing?.id,
+        ...session.previous.map((v) => v.id),
+      ]) {
+        if (!outputs.add(output.toLowerCase())) {
+          throw const FormatException('Duplicate copy identifiers.');
+        }
+      }
     }
     return sessions;
   }
@@ -442,7 +463,10 @@ class NativeMediaBridge
       'sessionId': sessionId,
       'processingId': processingId,
     });
-    return result == null ? null : objectMap(result);
+    if (result == null) return null;
+    final reply = objectMap(result);
+    validateComparison(reply);
+    return reply;
   }
 
   @override
@@ -575,13 +599,17 @@ class NativeMediaBridge
   }
 
   @override
-  Future<bool> exportPreset(Map<String, Object?> preset) async =>
-      objectMap(
-        await _channel.invokeMethod<Object?>('exportPreset', {
-          'preset': preset,
-        }),
-      )['completed'] ==
-      true;
+  Future<bool> exportPreset(Map<String, Object?> preset) async {
+    final reply = objectMap(
+      await _channel.invokeMethod<Object?>('exportPreset', {'preset': preset}),
+    );
+    final done = reply['completed'];
+    if (done is! bool) {
+      throw const FormatException('The preset export could not be confirmed.');
+    }
+    return done;
+  }
+
   @override
   Future<void> openICloud() => _channel.invokeMethod<void>('openICloud');
   @override
@@ -599,6 +627,13 @@ class NativeMediaBridge
     if (!const {'system', 'light', 'dark'}.contains(appearance)) {
       throw const FormatException('Invalid appearance preference.');
     }
+    bool validPoint(num lat, num lon) => lat.abs() <= 90 && lon.abs() <= 180;
+    if ((latitude != null || longitude != null) &&
+        (latitude == null ||
+            longitude == null ||
+            !validPoint(latitude, longitude))) {
+      throw const FormatException('Choose valid coordinates on the map.');
+    }
     final result = await _channel.invokeMethod<Object?>(
       'openLocationPicker',
       <String, Object?>{
@@ -607,13 +642,13 @@ class NativeMediaBridge
         'appearance': appearance,
       },
     );
-    if (result is! Map) return null;
-    final lat = result['latitude'];
-    final lng = result['longitude'];
-    if (lat is num && lng is num) {
-      return {'latitude': lat.toDouble(), 'longitude': lng.toDouble()};
+    if (result == null) return null;
+    final map = objectMap(result);
+    final lat = map['latitude'], lng = map['longitude'];
+    if (lat is! num || lng is! num || !validPoint(lat, lng)) {
+      throw const FormatException('Choose valid coordinates on the map.');
     }
-    return null;
+    return {'latitude': lat.toDouble(), 'longitude': lng.toDouble()};
   }
 
   @override
@@ -623,10 +658,8 @@ class NativeMediaBridge
         _channel.invokeMethod<Object?>('getHostDevice'),
         seconds: 5,
       );
-      if (result is! Map) return null;
-      return result.map(
-        (key, value) => MapEntry(key.toString(), value.toString()),
-      );
+      if (result == null) return null;
+      return stringMap(result);
     } catch (_) {
       return null;
     }

@@ -99,6 +99,7 @@ abstract interface class DeliveryService {
 
 bool readyToSave(MediaSession s) =>
     s.processing != null &&
+    (s.processing!.planId == null || s.processing!.outputDigest != null) &&
     s.processing!.integrity.checks.isNotEmpty &&
     !s.processing!.integrity.hasMismatch;
 

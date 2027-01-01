@@ -63,6 +63,32 @@ DateTime timestamp(Map<String, Object?> value, String key) {
   return result;
 }
 
+/// Bind the comparison to the reviewed output as well as the two byte streams.
+/// A stale comparison may be internally consistent but belong to another edit.
+bool validateComparison(Map<String, Object?> data, {Processing? output}) {
+  final expected = optionalDigest(data, 'expectedSHA256');
+  final actual = optionalDigest(data, 'actualSHA256');
+  final expectedSize = data['expectedBytes'];
+  final actualSize = data['actualBytes'];
+  final match = data['exactMatch'];
+  if (expected == null ||
+      actual == null ||
+      expectedSize is! int ||
+      expectedSize <= 0 ||
+      actualSize is! int ||
+      actualSize <= 0 ||
+      match is! bool ||
+      match != (expected == actual && expectedSize == actualSize) ||
+      (output != null &&
+          (output.outputDigest != expected ||
+              output.inspection.byteCount != expectedSize))) {
+    throw const FormatException(
+      'The comparison could not be confirmed. Select the file again.',
+    );
+  }
+  return match;
+}
+
 String? optionalDigest(Map<String, Object?> value, String key) {
   if (value[key] == null) return null;
   final digest = requiredString(value, key).toLowerCase();
@@ -215,23 +241,25 @@ class IntegrityReport {
     final warningChecks = decodedChecks.where(
       (check) => check.status == 'warning',
     );
-    if ((warningChecks.isNotEmpty &&
-            status.single == IntegrityStatus.verified) ||
-        warningChecks.any((check) => !_isAdditionalMetadataCheck(check.name)) ||
+    final limitations = strings(value['limitations']);
+    if (status.single == IntegrityStatus.verified &&
+        (limitations.isNotEmpty ||
+            decodedChecks.any((c) => c.status != 'passed'))) {
+      throw const FormatException(
+        'Verification details disagree. Check the copy again.',
+      );
+    }
+    if (warningChecks.any((check) => !_isAdditionalMetadataCheck(check.name)) ||
         (status.single == IntegrityStatus.warning &&
             (warningChecks.isEmpty ||
                 decodedChecks.any(
                   (check) =>
                       check.status == 'failed' || check.status == 'notChecked',
                 ) ||
-                strings(value['limitations']).isNotEmpty))) {
+                limitations.isNotEmpty))) {
       throw const FormatException('Invalid warning report.');
     }
-    return IntegrityReport(
-      status.single,
-      decodedChecks,
-      strings(value['limitations']),
-    );
+    return IntegrityReport(status.single, decodedChecks, limitations);
   }
 }
 
@@ -382,6 +410,11 @@ class MediaSession {
           ? null
           : Processing.decode(value['processing']),
     );
+    if (result.previous.any(
+      (v) => v.id.toLowerCase() == result.processing?.id.toLowerCase(),
+    )) {
+      throw const FormatException('Repeated earlier version.');
+    }
     if (result.processing != null &&
         result.processing!.inspection.kind != result.inspection.kind) {
       throw const FormatException('The output format differs from the source.');
@@ -405,28 +438,51 @@ class MediaCapabilities {
       (fieldsByFormat[kind.name] ?? editableFields).toSet();
   factory MediaCapabilities.decode(Object? data) {
     final value = objectMap(data);
-    if (![1, 2].contains(value['protocolVersion'])) {
+    final version = value['protocolVersion'];
+    if (version is! int || (version != 1 && version != 2)) {
       throw const FormatException(
         'This app and its media engine are incompatible.',
       );
     }
     final formats = strings(value['formats']);
     final fields = strings(value['editableFields']);
-    if (!formats.contains('jpeg') ||
+    if (formats.toSet().length != formats.length ||
+        fields.toSet().length != fields.length ||
+        !formats.contains('jpeg') ||
         !fields.contains('make') ||
         !fields.contains('model')) {
       throw const FormatException(
         'Required editing capabilities are unavailable.',
       );
     }
+    final byFormat = <String, List<String>>{};
+    if (value['editableFieldsByFormat'] != null) {
+      final rows = objectMap(value['editableFieldsByFormat']);
+      final advertised = fields.toSet();
+      if (rows.length != formats.length || !formats.every(rows.containsKey)) {
+        throw const FormatException(
+          'A file format has no editing information.',
+        );
+      }
+      final union = <String>{};
+      for (final entry in rows.entries) {
+        final supported = strings(entry.value);
+        if (!supported.every(advertised.contains) ||
+            supported.toSet().length != supported.length) {
+          throw const FormatException('Invalid editing capabilities.');
+        }
+        byFormat[entry.key] = supported;
+        union.addAll(supported);
+      }
+      if (!union.containsAll(fields)) {
+        throw const FormatException('Invalid editing capabilities.');
+      }
+    }
     return MediaCapabilities(
       formats,
       fields,
       requiredString(value, 'videoStatus'),
-      value['editableFieldsByFormat'] == null
-          ? const {}
-          : objectMap(value['editableFieldsByFormat'])
-                .map((key, value) => MapEntry(key, strings(value))),
+      Map.unmodifiable(byFormat),
     );
   }
 }
