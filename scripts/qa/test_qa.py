@@ -194,6 +194,85 @@ class Isolation(Scratch):
                 ),
             )
 
+    def test_retrieval_retains_completed_sibling_and_retry_provenance(self):
+        base = dict(
+            id=20,
+            conclusion="failure",
+            status="completed",
+            run_attempt=1,
+            head_sha=SHA,
+            path=remote.PATH,
+            head_branch=remote.BRANCH,
+            event="push",
+            repository={"full_name": remote.REPO},
+            html_url="qa",
+            created_at="then",
+            updated_at="now",
+            head_commit={"message": "qa"},
+        )
+        common = dict(
+            html_url="url",
+            started_at=None,
+            completed_at=None,
+            run_id=20,
+            run_attempt=1,
+            conclusion="success",
+            steps=[],
+        )
+        before = [
+            common | dict(name="plan"),
+            common | dict(name="native / macos-15"),
+            common
+            | dict(
+                name="simulator / macos-15",
+                conclusion="cancelled",
+                id=40,
+                runner_id=0,
+                runner_name="",
+                labels=["macos-15"],
+                check_run_url=f"https://api.github.com/repos/{remote.REPO}/check-runs/40",
+            ),
+        ]
+        after = [common | dict(name=before[2]["name"], run_attempt=2)]
+        reply = [
+            base,
+            dict(jobs=before),
+            base | dict(run_attempt=2, conclusion="success"),
+            dict(jobs=after),
+        ]
+        with (
+            patch("remote.query", side_effect=reply),
+            patch(
+                "remote.checked",
+                side_effect=[
+                    json.dumps(
+                        [
+                            dict(
+                                annotation_level="failure",
+                                message=remote.CAPACITY_NOTICE,
+                            )
+                        ]
+                    ),
+                    "",
+                ],
+            ),
+            patch(
+                "remote.retrieve",
+                side_effect=[[dict(name="native")], [dict(name="simulator")]],
+            ) as get,
+        ):
+            folder, result = remote.collect(SHA, "20", self.d, retry_capacity=True)
+            self.assertTrue(result)
+            self.assertEqual(
+                [c.args[0]["run_attempt"] for c in get.call_args_list], [1, 2]
+            )
+            meta = json.loads((folder / "run.json").read_bytes())
+            self.assertEqual([j["attempt"] for j in meta["jobs"]], [1, 1, 2])
+            self.assertEqual(meta["capacityRetries"][0]["attempt"], 1)
+            self.assertEqual(
+                len(receipts.bound_lanes(meta, matrix("Core")["include"])), 2
+            )
+
     def test_run_identity_matters(self):
         run = dict(
             repository={"full_name": remote.REPO},
@@ -206,6 +285,78 @@ class Isolation(Scratch):
         for key in run:
             alt = run | {key: {"full_name": "x"} if key == "repository" else "other"}
             self.assertFalse(remote.match(alt, SHA))
+
+    def test_never_retry_cancelled_or_failed_checks_after_execution(self):
+        run = dict(id=20, conclusion="failure", run_attempt=1)
+        name = "native / macos-15"
+        stopped = dict(
+            name=name,
+            conclusion="cancelled",
+            id=45,
+            run_id=20,
+            run_attempt=1,
+            runner_id=0,
+            runner_name="",
+            steps=[],
+            labels=["macos-15"],
+            html_url="qa",
+            check_run_url=f"https://api.github.com/repos/{remote.REPO}/check-runs/45",
+        )
+        note = [dict(annotation_level="failure", message=remote.CAPACITY_NOTICE)]
+        with patch("remote.checked", return_value=json.dumps(note)) as gh:
+            self.assertTrue(remote.resume_capacity(run, [stopped]))
+            self.assertIn("--job", gh.call_args.args)
+            self.assertIn("45", gh.call_args.args)
+            gh.reset_mock()
+            for key, value in dict(
+                steps=[1],
+                runner_name="real",
+                runner_id=4,
+                labels=["other"],
+                check_run_url="other",
+                conclusion="failure",
+                run_attempt=2,
+                run_id=54,
+            ).items():
+                self.assertFalse(remote.resume_capacity(run, [stopped | {key: value}]))
+            self.assertFalse(
+                remote.resume_capacity(run | dict(run_attempt=3), [stopped])
+            )
+            gh.assert_not_called()
+            gh.return_value = "[]"
+            self.assertFalse(remote.resume_capacity(run, [stopped]))
+            gh.assert_called_once()
+
+    def test_mixed_receipts_only_follow_capacity_retries(self):
+        old = [
+            dict(name="plan", conclusion="success", run_attempt=1),
+            dict(name="native / macos-15", conclusion="success", run_attempt=1),
+            dict(name="simulator / macos-15", conclusion="cancelled", run_attempt=1),
+        ]
+        current = [dict(old[2], run_id=55, run_attempt=2, conclusion="success")]
+        jobs = remote.combine(old, current, 55, 2)
+        self.assertEqual(jobs, old[:2] + current)
+        for bad in [
+            [],
+            current * 2,
+            [dict(current[0], run_id=56)],
+            [dict(current[0], name=old[1]["name"])],
+        ]:
+            self.assertRaises(ValueError, remote.combine, old, bad, 55, 2)
+        run = dict(
+            id=55,
+            jobs=[dict(name=j["name"], attempt=j["run_attempt"]) for j in jobs],
+            run_attempt=2,
+        )
+        plan = matrix("Core")["include"]
+        self.assertRaises(ValueError, receipts.bound_lanes, run, plan)
+        run.update(capacityRetries=[dict(name=old[2]["name"], attempt=1)])
+        self.assertEqual(
+            set(receipts.bound_lanes(run, plan)),
+            {"qa-55-1-macos-15-native", "qa-55-2-macos-15-simulator"},
+        )
+        run["capacityRetries"].append(dict(name=old[1]["name"], attempt=1))
+        self.assertRaises(ValueError, receipts.bound_lanes, run, plan)
 
     def test_no_private_artifacts(self):
         for name in (

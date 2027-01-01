@@ -155,7 +155,77 @@ def retrieve(run, folder):
     return result
 
 
-def collect(sha, run_id, base):
+CAPACITY_NOTICE = (
+    "The job was not acquired by Runner of type hosted even after multiple attempts"
+)
+
+
+def capacity_only(run, jobs):
+    # Cancellation alone is never permission to rerun a test. Qualify only the
+    # provider's documented no-worker condition before the first step.
+    if run["conclusion"] != "failure" or run["run_attempt"] >= 3:
+        return []
+    blocked = [j for j in jobs if j["conclusion"] != "success"]
+    for j in blocked:
+        if (
+            j["conclusion"] != "cancelled"
+            or j.get("runner_id") != 0
+            or j.get("steps") != []
+            or j.get("runner_name") != ""
+            or not re.fullmatch(r"[a-z-]+ / macos-(?:15|26)", j["name"])
+            or j["labels"] != [j["name"].split(" / ")[1]]
+            or j["run_id"] != run["id"]
+            or j["run_attempt"] != run["run_attempt"]
+            or not str(j["id"]).isdigit()
+        ):
+            return []
+        endpoint = f"repos/{REPO}/check-runs/{j['id']}"
+        if j.get("check_run_url") != "https://api.github.com/" + endpoint:
+            return []
+        notes = json.loads(checked("gh", "api", endpoint + "/annotations"))
+        if [n["message"] for n in notes if n["annotation_level"] == "failure"] != [
+            CAPACITY_NOTICE
+        ]:
+            return []
+    return blocked
+
+
+def resume_capacity(run, jobs):
+    waiting = capacity_only(run, jobs)
+    if not waiting:
+        return False
+    # Nothing else in this completed run failed. Do not rerun successful jobs.
+    print("Retry only unassigned hosted jobs", [j["name"] for j in waiting], flush=True)
+    args = ["--job", str(waiting[0]["id"])] if len(waiting) == 1 else ["--failed"]
+    checked(
+        "gh",
+        "run",
+        "rerun",
+        "-R",
+        REPO,
+        *([] if len(waiting) == 1 else [str(run["id"])]),
+        *args,
+    )
+    return True
+
+
+def combine(previous, current, run_id, attempt):
+    # Retain immutable successful siblings of a capacity retry. A mixed run
+    # must never accept the result of a job that failed after commencing.
+    if not previous:
+        return current
+    needed = {j["name"] for j in previous if j["conclusion"] != "success"}
+    if (
+        not needed
+        or len(current) != len(needed)
+        or {j["name"] for j in current} != needed
+        or any(j["run_id"] != run_id or j["run_attempt"] != attempt for j in current)
+    ):
+        raise ValueError("Unexpected capacity retry selection")
+    return [j for j in previous if j["name"] not in needed] + current
+
+
+def collect(sha, run_id, base, retry_capacity=False):
     if not re.fullmatch("[a-f0-9]{40}", sha):
         raise ValueError("Provide full revision")
     if run_id == "find":
@@ -163,10 +233,22 @@ def collect(sha, run_id, base):
     if not run_id.isdigit():
         raise ValueError("Invalid run ID")
     previous = ""
+    prior = []
+    missed = []
+    retry_at = 0
+    retry_deadline = 0.0
     while True:
         run = query(f"runs/{run_id}")
         if not match(run, sha):
             raise ValueError("Wrong run, workflow, SHA or branch")
+        if retry_at:
+            if run["run_attempt"] < retry_at:
+                if time.monotonic() > retry_deadline:
+                    raise RuntimeError("Capacity retry not registered")
+                time.sleep(8)
+                continue
+            if run["run_attempt"] != retry_at:
+                raise ValueError("Unexpected simultaneous workflow attempt")
         jobs = query(f"runs/{run_id}/attempts/{run['run_attempt']}/jobs?per_page=100")[
             "jobs"
         ]
@@ -186,10 +268,28 @@ def collect(sha, run_id, base):
             print(run_id, sha[:7], status, flush=True)
             previous = status
         if run["status"] == "completed":
+            jobs = combine(prior, jobs, run["id"], run["run_attempt"])
+            if retry_capacity and resume_capacity(run, jobs):
+                retry_at = run["run_attempt"] + 1
+                retry_deadline = time.monotonic() + 240
+                missed.extend(
+                    [
+                        dict(
+                            name=j["name"], attempt=j["run_attempt"], url=j["html_url"]
+                        )
+                        for j in jobs
+                        if j["conclusion"] != "success"
+                    ]
+                )
+                prior = jobs
+                previous = ""
+                continue
             break
         time.sleep(27)
     folder = Path(base).resolve() / f'{run_id}-{run["run_attempt"]}'
-    items = retrieve(run, folder)
+    items = []
+    for attempt in sorted({j["run_attempt"] for j in jobs}):
+        items += retrieve(run | {"run_attempt": attempt}, folder)
     meta = {
         k: run[k]
         for k in (
@@ -217,10 +317,11 @@ def collect(sha, run_id, base):
                 url=j["html_url"],
                 seconds=elapsed,
                 result=j["conclusion"],
+                attempt=j["run_attempt"],
                 steps=[(s["name"], s["conclusion"]) for s in j["steps"]],
             )
         )
-    meta.update(jobs=details, artifacts=items)
+    meta.update(jobs=details, artifacts=items, capacityRetries=missed)
     write(
         folder / "run.json",
         (json.dumps(meta, indent=2, ensure_ascii=True) + "\n").encode(),

@@ -301,7 +301,7 @@ def cli():
             if not resume:
                 send(source, mode)
             run_dir, collected = remote.collect(
-                source["sha"], options.run or "find", folder
+                source["sha"], options.run or "find", folder, retry_capacity=not resume
             )
             receipt["run"] = run_dir.name
             receipt["selectedFrames"] = extract(run_dir)

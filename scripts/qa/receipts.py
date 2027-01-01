@@ -182,13 +182,43 @@ def verify_windows(w, local, campaign):
         expect(cov["covered"] <= cov["lines"], "covered more lines than measured")
 
 
+def bound_lanes(run, plan):
+    attempts = {j["name"]: j.get("attempt", run["run_attempt"]) for j in run["jobs"]}
+    final = run["run_attempt"]
+    missed = {(j["name"], j["attempt"]) for j in run.get("capacityRetries", [])}
+    expect(
+        len(missed) == len(run.get("capacityRetries", [])), "duplicate capacity event"
+    )
+    mixed = set(attempts.values()) != {final}
+    if missed or mixed:
+        expect(
+            final in {2, 3} and attempts.get("plan") == 1,
+            "capacity retry needs original plan",
+        )
+        expect(
+            all(type(t) == int and 1 <= t <= final for t in attempts.values()),
+            "invalid job attempts",
+        )
+        expect(
+            missed == {(name, t) for name, k in attempts.items() for t in range(1, k)}
+            and final == max(attempts.values()),
+            "inconsistent capacity retry",
+        )
+    lanes = {}
+    for job in plan:
+        key = job["lane"] + " / " + job["host"]
+        expect(key in attempts, "missing job " + key)
+        n = attempts[key]
+        lanes[f'qa-{run["id"]}-{n}-{job["host"]}-{job["lane"]}'] = dict(job, attempt=n)
+    return lanes
+
+
 def validate(folder, sha, mode, version=None):
     run = load(folder / "run.json")
     if run["head_sha"] != sha:
         raise ValueError("Run SHA mismatch")
     plan = matrix(mode)["include"]
-    prefix = f'qa-{run["id"]}-{run["run_attempt"]}-'
-    lanes = {prefix + j["host"] + "-" + j["lane"]: j for j in plan}
+    lanes = bound_lanes(run, plan)
     jobs = {j["name"]: j["result"] for j in run["jobs"]}
     required = {"plan"} | {j["lane"] + " / " + j["host"] for j in plan}
     if (
@@ -218,7 +248,7 @@ def validate(folder, sha, mode, version=None):
             if (
                 data["GITHUB_SHA"] != sha
                 or data["GITHUB_RUN_ID"] != str(run["id"])
-                or data["GITHUB_RUN_ATTEMPT"] != str(run["run_attempt"])
+                or data["GITHUB_RUN_ATTEMPT"] != str(job["attempt"])
                 or data["QA_HOST"] != job["host"]
                 or data["QA_LANE"] != job["lane"]
                 or data["QA_MODE"] != job["mode"]
