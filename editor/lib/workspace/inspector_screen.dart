@@ -349,16 +349,9 @@ class _InspectorScreenState extends State<InspectorScreen> {
     final selectable =
         e.editable &&
         widget.canApply &&
-        widget.allowed.contains(e.key) &&
-        !conflict &&
         !pending &&
-        !failed.contains(data.source.id) &&
-        !(data.timedLocation && e.category == 'Location') &&
-        (!{'latitude', 'longitude'}.contains(e.key) ||
-            data.canonicalValues.keys.toSet().containsAll({
-              'latitude',
-              'longitude',
-            }));
+        data.canTransfer(e.key, widget.allowed) &&
+        !(data.timedLocation && e.category == 'Location');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

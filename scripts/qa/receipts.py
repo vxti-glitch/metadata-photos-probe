@@ -548,7 +548,9 @@ def verify(directory, job, summary):
             "library readback",
         )
         expect(
-            media["simulator"]["outputs"] >= 12 and media["simulator"]["fields"] >= 216,
+            media["simulator"]["outputs"] >= 12
+            and media["simulator"]["fields"] >= 216
+            and media["simulator"]["inspectedCopyFields"] == 7,
             "real platform channel flow",
         )
         picker = read("checks")

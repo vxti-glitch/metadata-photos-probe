@@ -2,6 +2,7 @@
 """Export public xcresulttool diagnostics without changing the test process result."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,6 +31,11 @@ def export_journey(result, evidence, errors):
                 continue
             if isinstance(item, dict) and item.get("editorFlowSchema") == 1:
                 expected = {"editorFlowSchema", "plans", "screenshot", "copy", "archive"}
+                # Only the isolated QA workflow consumes this generated JPEG locally.
+                if os.environ.get("EDITOR_REMOTE_QA") == "1":
+                    expected.add("tagRoundTrip")
+                    if not isinstance(item.get("tagRoundTrip"), str) or not item["tagRoundTrip"].startswith("/9j/"):
+                        raise ValueError("Missing disposable JPEG readback")
                 if (set(item) != expected or len(item["plans"]) not in (6, 12) or
                         any(token in data for token in [b'"previewPath"', b"/Users/", b"/private/var/", b"/Containers/"])):
                     raise ValueError("Unexpected content in editor flow evidence")

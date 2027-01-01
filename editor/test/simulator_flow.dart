@@ -15,6 +15,7 @@ import 'package:metadata_editor/main.dart' as production;
 import 'package:metadata_editor/media_bridge.dart';
 import 'package:metadata_editor/media_models.dart' show MediaKind;
 import 'package:metadata_editor/workspace/delivery.dart';
+import 'package:metadata_editor/workspace/inspection.dart';
 
 import 'simulator_fields.dart';
 
@@ -357,6 +358,48 @@ class _Flow {
           (await api.storageSnapshot()).count == 0,
       'Observation persisted temporary input',
     );
+    await step('inspect editable image fields');
+    await _control.invokeMethod<void>('tagInput');
+    final source = await api.importMedia(photos: false);
+    require(
+      source != null && source.inspection.kind == MediaKind.jpeg,
+      'No field source',
+    );
+    final tags = await api.inspectTags(source!.id);
+    final doc = Inspection(source, imageFields, tags);
+    const expected = {
+      'latitude': -0.25,
+      'longitude': -1.5,
+      'altitude': -2.5,
+      'imageDirection': 170,
+      'exposureCompensation': -0.5,
+      'exposureTime': 1 / 60,
+      'focalLength35mm': 24,
+    };
+    require(
+      !doc.partial &&
+          tags.any((e) => e.group == 'GPS' && e.name == 'LongitudeRef'),
+      'Missing Apple raw GPS evidence',
+    );
+    for (final key in expected.keys) {
+      require(doc.repeated.containsKey(key), 'No independent tag for $key');
+      require(!doc.differs(key), 'Repeated reading disagrees for $key');
+    }
+    final transferred = doc.copyValues(expected.keys.toSet(), imageFields);
+    require(
+      transferred.length == expected.length &&
+          expected.entries.every(
+            (e) => ((transferred[e.key] as num) - e.value).abs() <= 1e-12,
+          ),
+      'Incorrect source transfer',
+    );
+    await api.deleteSession(source.id);
+    require(
+      (await api.listSessions()).isEmpty &&
+          (await api.storageSnapshot()).count == 0,
+      'Comparison retained a session',
+    );
+    await _control.invokeMethod<void>('tagsChecked', transferred.length);
     await _control.invokeMethod<void>('checkedChannels', names.length * 3);
   }
 

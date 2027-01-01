@@ -51,6 +51,7 @@ summary = {
     "workspaceChecks": (
         "EDITOR_CHANNELS_OK invalid=63 diagnostics=1 marker=1 observations=2" in native
         and "EDITOR_CLEANUP_OK inspection=2" in native
+        and "EDITOR_TAGS_OK transferred=7" in native
     ),
     "editorFlow": [
         list(map(int, r))

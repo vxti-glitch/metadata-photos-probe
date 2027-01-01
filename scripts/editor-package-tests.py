@@ -92,6 +92,18 @@ class SimulatorExportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.capture(invalid)
 
+    def test_extra_readback_is_required_only_in_disposable_qa(self):
+        base = {"editorFlowSchema": 1, "plans": [{}] * 12, "screenshot": "", "copy": "", "archive": ""}
+        extended = dict(base, tagRoundTrip="/9j/AA==")
+        with patch.dict("os.environ", {"EDITOR_REMOTE_QA": "1"}):
+            self.assertEqual(self.capture([extended]), {"editor-flow.json": extended})
+            for data in (base, dict(extended, tagRoundTrip="abc"), dict(extended, unknown=1)):
+                with self.assertRaises(ValueError):
+                    self.capture([data])
+        with patch.dict("os.environ", {"EDITOR_REMOTE_QA": "0"}):
+            with self.assertRaises(ValueError):
+                self.capture([extended])
+
     def test_large_synthetic_screen_is_rgb_without_exif(self):
         import zlib
         spec = importlib.util.spec_from_file_location("screen", package.ROOT / "scripts/editor-screen-control.py")

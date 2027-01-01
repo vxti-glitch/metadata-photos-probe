@@ -32,6 +32,22 @@ final class EditorFlowTests: XCTestCase {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: directory) }
         let inputs = try EditorTestInputs.load(bundle, into: directory)
+        #if EDITOR_REMOTE_QA
+        // Keep this generated file inside the disposable XCTest workspace. Re-read
+        // through ImageIO and the real editor bridge. Only the count is reported.
+        let tagSource = try XCTUnwrap(inputs["jpeg-source.jpeg"])
+        let before = try WholeFileDigest.sha256(tagSource)
+        let comparison = directory.appendingPathComponent("FieldReadback.jpg")
+        let fields: [String: MetadataValue] = [
+            "latitude": .number(-0.25), "longitude": .number(-1.5),
+            "altitude": .number(-2.5), "imageDirection": .number(170),
+            "exposureCompensation": .number(-0.5), "exposureTime": .number(1.0 / 60),
+            "focalLength35mm": .number(24)
+        ]
+        _ = try await MetadataEngine.processMetadataPatch(source: tagSource, output: comparison,
+                                                          patch: MetadataPatch(values: fields, removals: []))
+        XCTAssertEqual(try WholeFileDigest.sha256(tagSource), before)
+        #endif
         let engine = FlutterEngine(name: "editor-journey")
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive })
@@ -101,6 +117,20 @@ final class EditorFlowTests: XCTestCase {
                         return [a, b]
                     }
                     reply(nil)
+                #if EDITOR_REMOTE_QA
+                case "tagInput":
+                    let media = try XCTUnwrap(bridge)
+                    let originalPicker = media.selectDocuments
+                    media.selectDocuments = { [weak media] in
+                        media?.selectDocuments = originalPicker
+                        return [comparison]
+                    }
+                    reply(nil)
+                case "tagsChecked":
+                    XCTAssertEqual(call.arguments as? Int, fields.count)
+                    print("EDITOR_TAGS_OK transferred=7")
+                    reply(nil)
+                #endif
                 case "checkedChannels":
                     XCTAssertEqual(call.arguments as? Int, 63)
                     print("EDITOR_CHANNELS_OK invalid=63 diagnostics=1 marker=1 observations=2")
@@ -136,10 +166,13 @@ final class EditorFlowTests: XCTestCase {
                     XCTAssertEqual(archives, 1)
                     XCTAssertFalse(copyPNG.isEmpty || sourcePNG.isEmpty || exportZIP.isEmpty)
                     // Only the synthetic inputs supplied by this class can enter these two workspaces.
-                    let evidence: [String: Any] = [
+                    var evidence: [String: Any] = [
                         "editorFlowSchema": 1, "plans": plans, "screenshot": sourcePNG.base64EncodedString(),
                         "copy": copyPNG.base64EncodedString(), "archive": exportZIP.base64EncodedString()
                     ]
+                    #if EDITOR_REMOTE_QA
+                    evidence["tagRoundTrip"] = try Data(contentsOf: comparison).base64EncodedString()
+                    #endif
                     let item = XCTAttachment(data: try JSONSerialization.data(withJSONObject: evidence, options: .sortedKeys),
                                              uniformTypeIdentifier: "public.json")
                     item.name = "Editor-flow.json"

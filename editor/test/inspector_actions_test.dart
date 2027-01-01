@@ -419,6 +419,154 @@ void main() {
     final data = Inspection(file, target);
     expect(data.copyValues(target, target), {'exposureCompensation': -0.5});
   });
+  test(
+    'A decimal shortened by the native reader represents the same fraction',
+    () {
+      Inspection read(String raw) => Inspection(
+        fixture(additionalMetadata: {'exposureTime': '0.0166666666667'}),
+        const {'exposureTime'},
+        [InspectedTag('Exif', 'ExposureTime', raw)],
+      );
+      expect(read('1/60').differs('exposureTime'), isFalse);
+      expect(read('0.0166666666664').differs('exposureTime'), isTrue);
+      expect(read('1/61').differs('exposureTime'), isTrue);
+    },
+  );
+  group('Geotag inspection', () {
+    const coordinates = {'latitude', 'longitude'};
+    final signed = fixture(
+      additionalMetadata: {
+        'latitude': '-0.25',
+        'longitude': '-1.5',
+        'altitude': '-2.5',
+        'imageDirection': '170',
+      },
+    );
+    Inspection read(List<InspectedTag> tags) => Inspection(signed, {
+      ...coordinates,
+      'altitude',
+      'imageDirection',
+    }, tags);
+    test('ImageIO magnitudes with corresponding references and decimal minute tags agree', () {
+      final data = read(const [
+        InspectedTag('GPS', 'Latitude', '0.25'),
+        InspectedTag('GPS', 'LatitudeRef', 'S'),
+        InspectedTag('GPS', 'Longitude', '1.5'),
+        InspectedTag('GPS', 'LongitudeRef', 'W'),
+        InspectedTag('GPS', 'Altitude', '2.5'),
+        InspectedTag('GPS', 'AltitudeRef', '1'),
+        InspectedTag('GPS', 'ImgDirection', '170'),
+        InspectedTag('GPS', 'ImgDirectionRef', 'T'),
+        InspectedTag('ImageIO tags', 'exif:GPSLatitude', '0,15S'),
+        InspectedTag('ImageIO tags', 'exif:GPSLongitude', '1,30.0W'),
+        InspectedTag('ImageIO tags', 'exif:GPSAltitude', '5/2'),
+        InspectedTag('ImageIO tags', 'exif:GPSAltitudeRef', '1'),
+      ]);
+      for (final k in data.allowed) {
+        expect(data.differs(k), isFalse, reason: k);
+      }
+      expect(data.copyValues(data.allowed, data.allowed), {
+        'latitude': -0.25,
+        'longitude': -1.5,
+        'altitude': -2.5,
+        'imageDirection': 170,
+      });
+    });
+    test(
+      'Contrary hemisphere, altitude reference and direction stay distinct',
+      () {
+        final data = read(const [
+          InspectedTag('GPS', 'Latitude', '0.25'),
+          InspectedTag('GPS', 'LatitudeRef', 'N'),
+          InspectedTag('GPS', 'Longitude', '1.5'),
+          InspectedTag('GPS', 'LongitudeRef', 'W'),
+          InspectedTag('GPS', 'Altitude', '2.5'),
+          InspectedTag('GPS', 'AltitudeRef', '0'),
+          InspectedTag('GPS', 'ImgDirection', '171'),
+        ]);
+        expect(data.differs('latitude'), isTrue);
+        expect(data.differs('longitude'), isFalse);
+        expect(data.differs('altitude'), isTrue);
+        expect(data.differs('imageDirection'), isTrue);
+        expect(
+          () => data.copyValues(coordinates, coordinates),
+          throwsFormatException,
+        );
+      },
+    );
+    test(
+      'Repeated incompatible or malformed GPS is never silently transferable',
+      () {
+        for (final reading in [
+          '2,30W',
+          '0,90W',
+          '1,30E',
+          '1,30S',
+          '1,30,0W extra',
+          'invalid',
+          '+1.5',
+        ]) {
+          final data = read([
+            InspectedTag('ImageIO tags', 'exif:GPSLongitude', reading),
+          ]);
+          expect(data.differs('longitude'), isTrue, reason: reading);
+          expect(
+            () => data.copyValues(coordinates, coordinates),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+    test(
+      'Inputs with unresolved native GPS must not guess an unsigned hemisphere',
+      () {
+        final data = Inspection(
+          MediaSession(
+            id: sourceId,
+            displayName: 'controlled.jpg',
+            origin: 'Files',
+            createdAt: DateTime.utc(2026),
+            notes: const [],
+            inspection: const MediaInspection(
+              kind: MediaKind.jpeg,
+              byteCount: 100,
+              notes: [],
+              structure: {},
+              metadata: {'latitude': '0.25', 'longitude': '1.5'},
+              location: {
+                'state': 'incomplete',
+                'summary': 'GPS fields incomplete',
+              },
+            ),
+          ),
+          coordinates,
+        );
+        expect(
+          () => data.copyValues(coordinates, coordinates),
+          throwsFormatException,
+        );
+      },
+    );
+    testWidgets(
+      'A conflicting longitude prevents selecting either axis but leaves other fields usable',
+      (t) async {
+        docs.tags = const [
+          InspectedTag('ImageIO tags', 'exif:GPSLongitude', '1,30E'),
+        ];
+        await start(t, privacy: true, selection: [signed]);
+        await search(t, '-0.25');
+        await snap(t, 'east-west');
+        expect(find.byKey(const Key('copyField-latitude')), findsNothing);
+        await search(t, '-1.5');
+        expect(find.byKey(const Key('copyField-longitude')), findsNothing);
+        expect(find.text('Different values found'), findsOneWidget);
+        await search(t, 'Original Make');
+        await hit(t, find.byKey(const Key('copyField-make')));
+        await hit(t, find.byKey(const Key('useTagValues')));
+        expect(result, {'make': 'Original Make'});
+      },
+    );
+  });
   for (final display in [1, 9, 11]) {
     for (final dark in [false, true]) {
       testWidgets(

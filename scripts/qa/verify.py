@@ -339,6 +339,32 @@ def qualification(folder):
     result = {}
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory).resolve()
+        tagged = temp / "readback.jpeg"
+        jpeg = m.local(readback, "jpeg-source.jpeg")
+        tagged.write_bytes(decode(obj["tagRoundTrip"]))
+        need(m.digest(jpeg) != m.digest(tagged), "unchanged control")
+        need(
+            not m.differences(m.media(jpeg, "jpeg"), m.media(tagged, "jpeg")),
+            "readback changed image",
+        )
+        evidence = m.independent_tags([jpeg, tagged])
+        expected = dict(
+            latitude=-0.25,
+            longitude=-1.5,
+            altitude=-2.5,
+            imageDirection=170,
+            exposureCompensation=-0.5,
+            exposureTime=1 / 60,
+            focalLength35mm=24,
+        )
+        measured = m.check_picture(
+            expected, [], evidence[jpeg], evidence[tagged], False
+        )
+        need(
+            set(expected) == set(measured["fields"])
+            and "EDITOR_TAGS_OK transferred=7" in native,
+            "readback fields",
+        )
         original = temp / "input.png"
         original.write_bytes(decode(obj["screenshot"]))
         need(m.digest(original) == first["source"], "wrong screenshot input")
@@ -444,6 +470,7 @@ def qualification(folder):
         incomplete=sum(r["status"] == "incomplete" for r in obj["plans"]),
         photosReimports=len(set(photo)),
         zipMembers=len(names),
+        inspectedCopyFields=len(measured["fields"]),
         distinctSourceAndCopyIDs=True,
         sharedBatchEdits=True,
         packetTiming=True,

@@ -117,6 +117,7 @@ class Inspection {
       'gpslongitude': 'longitude',
       'gpsaltitude': 'altitude',
       'gpsimgdirection': 'imageDirection',
+      'imgdirection': 'imageDirection',
       'imagedirection': 'imageDirection',
       'comapplequicktimemake': 'make',
       'comapplequicktimemodel': 'model',
@@ -304,29 +305,107 @@ class Inspection {
     return grouped;
   }
 
-  bool differs(String key) {
-    final candidates = repeated[key] ?? [];
-    // Raw GPS references and signed coordinates do not share a unit of representation.
-    if ({'latitude', 'longitude', 'altitude', 'imageDirection'}.contains(key)) {
-      return false;
+  // Apple presents GPS magnitudes alongside separate hemisphere/altitude
+  // references. ImageIO can also expose XMP as degrees,minutes[,...]N/S/E/W.
+  // Keep the actual displayed values and normalize only for conflict checks.
+  static const _axes = {'latitude', 'longitude'};
+  static final _degrees = RegExp(
+    r'^(\d{1,3}(?:\.\d+)?)(?:\s*,\s*(\d{1,2}(?:\.\d+)?)(?:\s*,\s*(\d{1,2}(?:\.\d+)?))?)?\s*([NSEW])$',
+    caseSensitive: false,
+  );
+  static String _tagName(String value) => value
+      .toLowerCase()
+      .split(RegExp('[:/]'))
+      .last
+      .replaceFirst(RegExp('^gps'), '');
+  late final Map<(String, String), Set<String>> _refs = _references();
+  Map<(String, String), Set<String>> _references() {
+    final refs = <(String, String), Set<String>>{};
+    for (final tag in extra) {
+      final key = _tagName(tag.name);
+      if (key.endsWith('ref')) {
+        (refs[(tag.group, key)] ??= {}).add(tag.value.trim().toUpperCase());
+      }
     }
-    return candidates
-            .map((v) {
-              final text = v.tag.value.trim();
-              final field = fieldIndex[key];
-              if (field != null && field.numeric) {
-                // Compare the same signed decimal or rational that would be copied.
-                try {
-                  return MetadataPatch.parseField(field, text);
-                } on FormatException {
-                  return text;
-                }
-              }
-              return text;
-            })
-            .toSet()
-            .length >
-        1;
+    return refs;
+  }
+
+  Object _reading(TagEvidence item, MetadataField field) {
+    final text = item.tag.value.trim();
+    if (!field.numeric) return text;
+    final key = item.key;
+    final refs =
+        _refs[(item.tag.group, '${_tagName(item.tag.name)}ref')] ??
+        const <String>{};
+    if (refs.length > 1 && (key == 'altitude' || _axes.contains(key))) {
+      return (text, 'ambiguous reference');
+    }
+    final ref = refs.firstOrNull;
+    num value;
+    final axis = _axes.contains(key);
+    final parts = axis ? _degrees.firstMatch(text) : null;
+    String? hemisphere = ref;
+    if (parts != null) {
+      final degrees = double.parse(parts[1]!);
+      final minutes = double.parse(parts[2] ?? '0');
+      final seconds = double.parse(parts[3] ?? '0');
+      hemisphere = parts[4]!.toUpperCase();
+      if (minutes >= 60 ||
+          seconds >= 60 ||
+          (parts[2] != null && parts[1]!.contains('.')) ||
+          (parts[3] != null && parts[2]!.contains('.')) ||
+          (ref != null && ref != hemisphere)) {
+        return (text, ref);
+      }
+      value = degrees + minutes / 60 + seconds / 3600;
+    } else {
+      try {
+        value = MetadataPatch.parseField(field, text) as num;
+      } on FormatException {
+        return text;
+      }
+    }
+    if (axis && hemisphere != null) {
+      final pair = key == 'latitude' ? 'NS' : 'EW';
+      if (value < 0 || (hemisphere != pair[0] && hemisphere != pair[1])) {
+        return (text, ref);
+      }
+      if (hemisphere == pair[1]) value = -value;
+    } else if (key == 'altitude' && ref != null) {
+      if (value < 0 || (ref != '0' && ref != '1')) return (text, ref);
+      if (ref == '1') value = -value;
+    } else if ((axis || key == 'altitude') && item.tag.group == 'GPS') {
+      return (text, 'missing reference');
+    }
+    // Match MetadataValue.text (%.12g). Never round the value copied or
+    // change the media integrity verifier's tolerances.
+    return value == 0 ? 0 : double.parse(value.toStringAsPrecision(12));
+  }
+
+  late final Map<String, bool> _conflicts = {
+    for (final entry in repeated.entries)
+      entry.key:
+          entry.value
+              .map((item) => _reading(item, fieldIndex[entry.key]!))
+              .toSet()
+              .length >
+          1,
+  };
+  bool differs(String key) => _conflicts[key] ?? false;
+
+  bool canTransfer(String key, Set<String> target) {
+    bool available(String k) =>
+        allowed.contains(k) &&
+        target.contains(k) &&
+        canonicalValues.containsKey(k) &&
+        !differs(k);
+    if (scanFailed || !available(key)) return false;
+    if (_axes.contains(key)) {
+      return (source.location == null ||
+              source.location!['state'] == 'present') &&
+          _axes.every(available);
+    }
+    return true;
   }
 
   bool get competing =>
@@ -387,9 +466,7 @@ class Inspection {
   Map<String, Object> copyValues(Set<String> keys, Set<String> target) {
     final values = <String, Object>{};
     for (final key in keys) {
-      if (!target.contains(key) ||
-          !canonicalValues.containsKey(key) ||
-          differs(key)) {
+      if (!canTransfer(key, target)) {
         throw const FormatException(
           'Only compatible, unambiguous values can be copied.',
         );
