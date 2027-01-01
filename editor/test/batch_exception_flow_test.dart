@@ -210,6 +210,287 @@ void main() {
     expect(bridge.processes, 2, reason: c.error);
   }
 
+  Finder getNameField() => find.byWidgetPredicate(
+    (w) => w is TextField && w.decoration?.labelText == 'Name',
+  );
+  Future<void> namePreset(
+    WidgetTester t,
+    String title, {
+    bool exact = false,
+  }) async {
+    expect(find.byType(AlertDialog), findsOneWidget);
+    if (exact) await touch(t, find.text('Save camera & randomization recipe'));
+    await t.enterText(getNameField(), title);
+    await t.pumpAndSettle();
+    await touch(t, find.text('Save').last);
+    expect(c.error, isNull);
+    expect(c.presets.last.name, title);
+  }
+
+  for (final path in ['draft', 'review']) {
+    for (final fixed in [true, false]) {
+      testWidgets('Capture corrected values from $path fixed=$fixed', (
+        t,
+      ) async {
+        await mount(t, [
+          fixture(
+            kind: MediaKind.png,
+            additionalMetadata: {
+              'dateTimeOriginal': '2024:02:29 23:12:55',
+              'modifyDate': '2024:03:30 23:42:11',
+              'offsetTimeOriginal': '+06:00',
+            },
+          ),
+        ], width: fixed ? 320 : 390);
+        await key(t, 'manualEditing');
+        await key(t, 'shiftTime');
+        await touch(t, find.text('Apply shift'));
+        await key(t, 'quickRemoveSoftware');
+        if (path == 'review') await key(t, 'primaryeditAction');
+        await key(t, path == 'draft' ? 'saveDraftPreset' : 'reviewSavePreset');
+        await snap(t, 'scope-$path-$fixed');
+        expect(find.textContaining('fixed dates'), findsOneWidget);
+        await namePreset(t, 'Adjusted', exact: fixed);
+        final p = SavedPreset.decode(c.presets.last.toMap());
+        expect(p.patch.values['dateTimeOriginal'], '2024:03:01 00:12:55');
+        expect(p.patch.values['modifyDate'], '2024:03:31 00:42:11');
+        expect(p.patch.values, isNot(contains('createDate')));
+        expect(p.patch.removals, contains('software'));
+        expect(p.recipe == null, fixed);
+        if (!fixed) {
+          expect(
+            p.recipe!.overrides!.values['modifyDate'],
+            '2024:03:31 00:42:11',
+          );
+          expect(p.recipe!.overrides!.removals, contains('software'));
+        }
+        expect(find.textContaining('fixed dates'), findsNothing);
+        if (path == 'draft') await key(t, 'primaryeditAction');
+        await key(t, 'primaryreviewAction');
+        expect(bridge.processes, 1, reason: c.error);
+        expect(output(sourceId).equivalent(p.patch), isTrue);
+      });
+    }
+  }
+
+  testWidgets('Capture shared scope with per-file edits and timing', (t) async {
+    await mount(t, [
+      for (final id in [sourceId, second])
+        fixture(
+          id: id,
+          additionalMetadata: {'dateTimeOriginal': '2023:10:10 15:11:00'},
+        ),
+    ], width: 320);
+    await key(t, 'manualEditing');
+    await key(t, 'shiftTime');
+    await touch(t, find.text('Apply shift'));
+    await space(t);
+    await key(t, 'primaryeditAction');
+    await edit(t, second);
+    await choose(t, 'Only ISO 102');
+    await key(t, 'useExceptions');
+    await key(t, 'reviewSavePreset');
+    await snap(t, 'scope-shared');
+    expect(find.textContaining('shared edits only'), findsOneWidget);
+    await touch(t, find.text('Cancel'));
+    expect(c.presets.length, 3);
+    await key(t, 'reviewSavePreset');
+    await namePreset(t, 'Shared');
+    expect(c.presets.last.patch.values, isNot(contains('dateTimeOriginal')));
+    await key(t, 'primaryreviewAction');
+    expect(output(sourceId).values['dateTimeOriginal'], '2023:10:10 16:11:00');
+    expect(output(second).values, {'iso': 102});
+  });
+
+  testWidgets(
+    'Capture regenerated dates as a reusable recipe after Keep then Randomize',
+    (t) async {
+      await mount(t, [input(sourceId)]);
+      await key(t, 'manualEditing');
+      await touch(t, find.text('Keep original'));
+      await touch(t, find.text('Randomize').last);
+      await key(t, 'saveDraftPreset');
+      await namePreset(t, 'Refresh');
+      final recipe = c.presets.last.recipe!;
+      expect(recipe.settings.randomizeDates, isTrue);
+      expect(c.presets.last.patch.values, contains('dateTimeOriginal'));
+      for (final k in linkedDateFields) {
+        expect(
+          recipe.overrides?.values.containsKey(k) ?? false,
+          isFalse,
+          reason: k,
+        );
+        expect(recipe.keepFields, isNot(contains(k)));
+      }
+    },
+  );
+
+  for (final edit in ['restore', 'remove']) {
+    testWidgets('Capture explicit $edit after an unrelated reroll', (t) async {
+      await mount(t, [input(sourceId)]);
+      await key(t, 'manualEditing');
+      if (edit == 'restore') {
+        await key(t, 'advancedMetadata');
+        await key(t, 'restore-software');
+      } else {
+        await key(t, 'quickRemoveSoftware');
+      }
+      await key(t, 'randomizationSummary');
+      await key(t, 'rollAll');
+      await key(t, 'useGenerator');
+      await key(t, 'saveDraftPreset');
+      await namePreset(t, 'Manual choice');
+      final recipe = c.presets.last.recipe!;
+      if (edit == 'restore') {
+        expect(recipe.keepFields, contains('software'));
+      } else {
+        expect(recipe.overrides?.removals, contains('software'));
+      }
+      c.stagePreset(preset: c.presets.last);
+      await t.pumpAndSettle();
+      if (find.byType(AlertDialog).evaluate().isNotEmpty) {
+        await touch(t, find.text('Apply').last);
+      }
+      await key(t, 'primaryeditAction');
+      await key(t, 'primaryreviewAction');
+      expect(output(sourceId).values, isNot(contains('software')));
+      expect(output(sourceId).removals.contains('software'), edit == 'remove');
+    });
+  }
+
+  testWidgets(
+    'Capture Keep GPS after reconfiguring an unused randomization area',
+    (t) async {
+      await mount(t, [input(sourceId)]);
+      await key(t, 'manualEditing');
+      await key(t, 'advancedMetadata');
+      await touch(t, find.text('Location').last);
+      await key(t, 'restore-latitude');
+      await key(t, 'randomizationSummary');
+      await touch(t, find.text('Advanced'));
+      for (final e in {'lat': '1.23', 'lon': '-4.56'}.entries) {
+        await show(t, by('generation-${e.key}'));
+        await t.enterText(by('generation-${e.key}'), e.value);
+        await t.pumpAndSettle();
+      }
+      await key(t, 'useGenerator');
+      await key(t, 'saveDraftPreset');
+      await namePreset(t, 'No point');
+      final preset = c.presets.last;
+      expect(preset.patch.values, isNot(contains('latitude')));
+      expect(preset.recipe!.settings.latitude, isNull);
+      expect(preset.recipe!.settings.longitude, isNull);
+      expect(preset.recipe!.keepFields, containsAll(['latitude', 'longitude']));
+      final encoded = preset.toMap().toString();
+      expect(encoded, isNot(contains('-4.56')));
+      c.stagePreset(preset: SavedPreset.decode(preset.toMap()));
+      await t.pumpAndSettle();
+      if (find.byType(AlertDialog).evaluate().isNotEmpty) {
+        await touch(t, find.text('Apply').last);
+      }
+      await key(t, 'primaryeditAction');
+      await key(t, 'primaryreviewAction');
+      expect(bridge.processes, 1, reason: c.error);
+      for (final k in linkedLocationFields) {
+        expect(output(sourceId).values, isNot(contains(k)));
+        expect(output(sourceId).removals, isNot(contains(k)));
+      }
+    },
+  );
+
+  testWidgets(
+    'Capture shift before rolling shows the staged correction and applies it once',
+    (t) async {
+      await mount(t, [
+        fixture(
+          kind: MediaKind.png,
+          additionalMetadata: {'dateTimeOriginal': '2020:01:01 23:32:05'},
+        ),
+      ]);
+      await key(t, 'manualEditing');
+      await key(t, 'shiftTime');
+      await touch(t, find.text('Apply shift'));
+      await key(t, 'randomizationSummary');
+      await snap(t, 'configure-shift');
+      final visible = find.textContaining('Shift').evaluate().isNotEmpty;
+      await key(t, 'rollAll');
+      await key(t, 'useGenerator');
+      await key(t, 'primaryeditAction');
+      await key(t, 'primaryreviewAction');
+      expect(
+        output(sourceId).values['dateTimeOriginal'],
+        '2020:01:02 00:32:05',
+      );
+      expect(visible, isTrue);
+    },
+  );
+
+  for (final lock in [false, true]) {
+    testWidgets('Capture deliberate GPS in a recipe with lock=$lock', (
+      t,
+    ) async {
+      await mount(t, [input(sourceId)]);
+      await key(t, 'randomizationSummary');
+      await touch(t, find.text('Advanced'));
+      for (final e in {
+        'lat': '1.23',
+        'lon': '-4.56',
+        'alt': '-11.5',
+        'radius': '0',
+        'bearing': '179.99',
+      }.entries) {
+        await show(t, by('generation-${e.key}'));
+        await t.enterText(by('generation-${e.key}'), e.value);
+        await t.pumpAndSettle();
+      }
+      await key(t, 'rollAll');
+      if (lock) await key(t, 'lock-latitude');
+      await key(t, 'useGenerator');
+      await key(t, 'manualEditing');
+      await key(t, 'saveDraftPreset');
+      await namePreset(t, 'Intentional');
+      final p = SavedPreset.decode(c.presets.last.toMap());
+      expect(p.recipe!.settings.latitude, lock ? null : 1.23);
+      if (lock) {
+        expect(p.recipe!.overrides!.values['latitude'], 1.23);
+      }
+      c.stagePreset(preset: p);
+      await t.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.textContaining('location').evaluate(), isNotEmpty);
+      await touch(t, find.text('Apply').last);
+      await key(t, 'primaryeditAction');
+      await key(t, 'primaryreviewAction');
+      expect(bridge.processes, 1, reason: c.error);
+      for (final e in {
+        'latitude': 1.23,
+        'longitude': -4.56,
+        'altitude': -11.5,
+        'imageDirection': 179.99,
+      }.entries) {
+        expect(output(sourceId).values[e.key], e.value);
+      }
+    });
+  }
+
+  testWidgets('Capture a valid preset after an invalid name at narrow width', (
+    t,
+  ) async {
+    await mount(t, [input(sourceId)], width: 320);
+    await key(t, 'manualEditing');
+    await key(t, 'saveDraftPreset');
+    await t.enterText(getNameField(), 'Å' * 65);
+    await t.pumpAndSettle();
+    expect(
+      t
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Save').last)
+          .onPressed,
+      isNull,
+    );
+    await snap(t, 'scope-oversize');
+    await namePreset(t, 'Å' * 64);
+    expect(c.presets.length, 4);
+  });
   for (final action in ['Remove', 'Restore', 'Set']) {
     testWidgets(
       'Spacing preserves the other timestamps after $action in Advanced',

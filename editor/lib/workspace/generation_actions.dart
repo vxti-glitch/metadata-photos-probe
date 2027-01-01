@@ -30,6 +30,9 @@ extension _GenerationActions on _MetadataFormState {
             draft: draft,
             engine: generator,
             last: widget.controller.lastGeneration,
+            captureShift: explicitOverrides.contains('dateTimeOriginal')
+                ? null
+                : _relativeShift,
           ),
         ),
       );

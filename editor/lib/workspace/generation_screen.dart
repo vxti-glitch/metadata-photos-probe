@@ -18,10 +18,12 @@ class GenerationScreen extends StatefulWidget {
     required this.engine,
     required this.draft,
     required this.last,
+    this.captureShift,
   });
   final DraftGenerator engine;
   final GeneratedEdit draft;
   final RandomizationSettings? last;
+  final Duration? captureShift;
   @override
   State<GenerationScreen> createState() => _GenerationScreenState();
 }
@@ -221,6 +223,10 @@ class _GenerationScreenState extends State<GenerationScreen> {
   }
 
   String summary(String key) {
+    if (key == 'dateTimeOriginal' && widget.captureShift != null) {
+      final seconds = widget.captureShift!.inSeconds;
+      return 'Shift ${seconds > 0 ? '+' : ''}$seconds s where present';
+    }
     if (widget.engine.manual.contains(key)) {
       if (preview.values.removals.contains(key)) return 'Remove';
       if (!preview.values.values.containsKey(key)) return 'Keep original';

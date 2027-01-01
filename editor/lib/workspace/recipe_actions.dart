@@ -120,24 +120,45 @@ extension _RecipeActions on _MetadataFormState {
     final removed = <String>{};
     final keep = <String>{};
     for (final e in patch.values.entries) {
-      if (baseline.values[e.key] != e.value ||
+      // Date controls can regenerate the clock without changing the lens
+      // baseline. A refreshed sample is not a fixed date in a recipe.
+      final autoDate =
+          settings.randomizeDates &&
+          linkedDateFields.contains(e.key) &&
+          _generatedDateFamily?.values.containsKey(e.key) == true;
+      if ((!autoDate && baseline.values[e.key] != e.value) ||
           explicitOverrides.contains(e.key) ||
           _locks.contains(e.key)) {
         overrides[e.key] = e.value;
       }
     }
     for (final key in patch.removals) {
-      if (!baseline.removals.contains(key)) removed.add(key);
+      if (!baseline.removals.contains(key) ||
+          explicitOverrides.contains(key) ||
+          _locks.contains(key)) {
+        removed.add(key);
+      }
     }
-    for (final key in {...baseline.values.keys, ...baseline.removals}) {
+    for (final key in {
+      ...baseline.values.keys,
+      ...baseline.removals,
+      ...explicitOverrides,
+      ..._locks,
+    }) {
       if (!patch.values.containsKey(key) && !patch.removals.contains(key)) {
         keep.add(key);
       }
     }
+    // Manual and locked pins are already concrete overrides. Never export
+    // an unused randomization center in the serialized recipe.
+    final sampleLocation =
+        patch.values.containsKey('latitude') &&
+        !overrides.containsKey('latitude') &&
+        !keep.contains('latitude');
     return ProfileRecipe(
       profile!.id,
       camera!.id,
-      settings,
+      sampleLocation ? settings : settings.withoutLocation(),
       overrides: overrides.isEmpty && removed.isEmpty
           ? null
           : MetadataPatch(values: overrides, removals: removed),
@@ -147,10 +168,30 @@ extension _RecipeActions on _MetadataFormState {
 
   Future<void> _savePreset() async {
     try {
-      final exact = _stage == _FormStage.review && !widget.batch
-          ? (_reviewedPatches?[widget.session.id])
-          : null;
+      MetadataPatch? exact;
+      if (!widget.batch) {
+        if (_stage == _FormStage.review) {
+          exact = _reviewedPatches?[widget.session.id];
+        } else if (widget.fillAvailableSpace && _relativeShift != null) {
+          exact = (await _resolvePatches())[widget.session.id];
+        }
+      }
+      if (!mounted || widget.controller.busy) return;
       final patch = exact ?? _patch();
+      if (patch.values.isEmpty && patch.removals.isEmpty) {
+        throw const FormatException(
+          'Choose at least one edit before saving a preset.',
+        );
+      }
+      final scope = widget.batch
+          ? (_relativeShift != null ||
+                    _batchStaggerSeconds != 0 ||
+                    _exceptions.isNotEmpty)
+                ? 'Saves shared edits only. File overrides, time shifts and spacing stay in this batch.'
+                : null
+          : _relativeShift != null
+          ? 'Saves corrected times as fixed dates. The shift won’t repeat on other files.'
+          : null;
       final text = TextEditingController();
       final canSaveRecipe =
           profileBaseline != null && (_exceptions.isEmpty || widget.batch);
@@ -160,6 +201,10 @@ extension _RecipeActions on _MetadataFormState {
         builder: (context) => StatefulBuilder(
           builder: (context, update) => AlertDialog(
             scrollable: true,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 12,
+            ),
             title: const Text('Save preset'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -168,6 +213,7 @@ extension _RecipeActions on _MetadataFormState {
                   controller: text,
                   onChanged: (_) => update(() {}),
                   decoration: InputDecoration(
+                    errorMaxLines: 4,
                     labelText: 'Name',
                     helperText: 'Up to 128 UTF-8 bytes',
                     errorText: text.text.isEmpty
@@ -175,8 +221,10 @@ extension _RecipeActions on _MetadataFormState {
                         : validatePresetName(text.text),
                   ),
                 ),
+                if (scope != null) Footnote(scope),
                 if (canSaveRecipe)
                   CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
                     value: saveRecipe,
                     onChanged: (value) =>
                         update(() => saveRecipe = value ?? false),
@@ -200,7 +248,7 @@ extension _RecipeActions on _MetadataFormState {
         ),
       );
       text.dispose();
-      if (name != null) {
+      if (name != null && mounted && !widget.controller.busy) {
         await widget.controller.savePreset(
           name,
           patch,
@@ -208,6 +256,7 @@ extension _RecipeActions on _MetadataFormState {
         );
       }
     } on FormatException catch (e) {
+      if (!mounted) return;
       widget.controller.recordError(e.message);
       _updateDraft(() => formError = e.message);
     }
