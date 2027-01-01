@@ -17,15 +17,20 @@ extension _ResultStage on _MetadataFormState {
         row.matches(session);
   }
 
+  // Processing updates Recents in completion order. Keep the results and
+  // handoff in the original review order even when resuming a subset.
   List<MediaSession> _newBatchOutputs() {
-    final queueById = {
-      for (final item in widget.controller.queue) item.sessionId: item,
+    final ready = {
+      for (final copy in widget.controller.completedCopies) copy.id: copy,
     };
-    return widget.controller.sessions.where((session) {
-      return _attemptedBatchIds.contains(session.id) &&
-          _resultIsCurrent(session) &&
-          queueById[session.id]?.status == 'completed';
-    }).toList();
+    return [
+      for (final id in _attemptedBatchIds)
+        if (widget.controller.batchSelection.contains(id) &&
+            !_excluded.contains(id) &&
+            ready.containsKey(id) &&
+            ready[id]!.processing!.id != _processingIdsBefore[id])
+          ready[id]!,
+    ];
   }
 
   Widget _resultContent(BuildContext context) {
@@ -102,30 +107,30 @@ extension _ResultStage on _MetadataFormState {
         'No processed copy is available. Review the error, then edit and try again.',
       );
     }
-    final sessions = controller.sessions
-        .where(
-          (session) =>
-              controller.batchSelection.contains(session.id) &&
-              !_excluded.contains(session.id),
-        )
-        .toList();
+    final byId = {
+      for (final session in controller.sessions) session.id: session,
+    };
+    final sessions = [
+      for (final id in {..._attemptedBatchIds, ...controller.batchSelection})
+        if (controller.batchSelection.contains(id) &&
+            !_excluded.contains(id) &&
+            byId.containsKey(id))
+          byId[id]!,
+    ];
     final queueById = {
       for (final item in controller.queue) item.sessionId: item,
     };
     final withOutput = _newBatchOutputs();
     final readyIds = withOutput.map((s) => s.id).toSet();
-    final jobs = queueById.values.where(
-      (q) => _attemptedBatchIds.contains(q.sessionId),
-    );
+    final scope = _attemptedBatchIds
+        .intersection(controller.batchSelection)
+        .difference(_excluded);
+    final jobs = queueById.values.where((q) => scope.contains(q.sessionId));
     final active = jobs.where((q) => q.stage == WorkStage.running).length;
     final waiting = jobs.where((q) => q.canResume).length;
     final skipped = jobs.where((q) => q.stage == WorkStage.skipped).length;
     final attention =
-        _attemptedBatchIds.length -
-        readyIds.length -
-        active -
-        waiting -
-        skipped;
+        scope.length - readyIds.length - active - waiting - skipped;
     final summary = [
       if (withOutput.length == 1)
         _viewingExistingCopy ? '1 saved copy available' : '1 new copy created'
@@ -137,100 +142,121 @@ extension _ResultStage on _MetadataFormState {
       if (attention > 0)
         attention == 1 ? '1 needs attention' : '$attention need attention',
     ].join(' · ');
+    final header = <Widget>[
+      Text('Batch results', style: Theme.of(context).textTheme.headlineSmall),
+      SaveOptions(
+        controller: controller,
+        items: withOutput,
+        acknowledged: _acknowledgeBatchExport
+            ? withOutput.map((s) => s.processing!.id).toSet()
+            : {},
+      ),
+      const SizedBox(height: 4),
+      Text(summary, style: TextStyle(color: AppTheme.of(context).muted)),
+      if (withOutput.any(
+        (session) => session.processing!.integrity.hasAdditionalDetailsWarning,
+      )) ...[
+        const SizedBox(height: 8),
+        Text(
+          'Some other file details may have changed in the marked copies. Your originals are unchanged.',
+          key: const Key('batchAdditionalDetailsWarning'),
+          style: TextStyle(color: AppTheme.of(context).warning, fontSize: 13),
+        ),
+      ],
+      if (withOutput.any(
+        (session) => session.processing!.integrity.needsAcknowledgment,
+      )) ...[
+        const SizedBox(height: 8),
+        Text(
+          'Some preservation checks have limited verification. Review each copy’s Details before exporting.',
+          key: const Key('batchVerificationNotice'),
+          style: TextStyle(color: AppTheme.of(context).muted, fontSize: 13),
+        ),
+      ],
+      const SizedBox(height: 12),
+      if (jobs.any((q) => !q.finished)) ...[
+        FilledButton.tonalIcon(
+          key: const Key('openRecovery'),
+          onPressed: controller.busy
+              ? null
+              : () => BatchScreen.open(context, controller),
+          icon: const Icon(CupertinoIcons.list_bullet),
+          label: const Text('Review individual files'),
+        ),
+        if (jobs.any((q) => q.canRetry) || waiting > 0)
+          OutlinedButton.icon(
+            key: const Key('retryUnfinishedBatch'),
+            onPressed: controller.busy || !controller.ready
+                ? null
+                : () {
+                    _updateDraft(() {
+                      _acknowledgeBatchExport = false;
+                      _acknowledgedBatchOutputs = null;
+                    });
+                    if (waiting > 0) {
+                      controller.resumeWaiting(only: scope);
+                    } else {
+                      controller.retryFailures(only: scope);
+                    }
+                  },
+            icon: Icon(waiting > 0 ? Icons.play_arrow_rounded : Icons.refresh),
+            label: Text(
+              waiting > 0 ? 'Resume waiting files' : 'Retry failed files',
+            ),
+          ),
+      ],
+    ];
+    final acknowledgments = <Widget>[
+      if (withOutput.any(
+        (session) => session.processing!.integrity.needsAcknowledgment,
+      ))
+        CheckboxListTile(
+          key: const Key('acknowledgeBatchExport'),
+          value: _acknowledgeBatchExport,
+          onChanged: controller.busy
+              ? null
+              : (value) => _updateDraft(() {
+                  _acknowledgeBatchExport = value ?? false;
+                  _acknowledgedBatchOutputs = _acknowledgeBatchExport
+                      ? _batchOutputSignature()
+                      : null;
+                }),
+          title: const Text('Accept the listed limitations for ready copies'),
+          subtitle: const Text(
+            'Review each copy’s checks and limitations in Details before exporting.',
+          ),
+        ),
+    ];
+    Widget row(MediaSession session) => _batchResultRow(
+      context,
+      session,
+      queueById[session.id],
+      readyIds.contains(session.id),
+    );
+    if (widget.fillAvailableSpace && sessions.length > 8) {
+      // Build only visible receipts. Keep the controls in reach even if
+      // one hundred files need a manual acknowledgment.
+      return ListView.builder(
+        key: const Key('batchResultList'),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        itemCount: sessions.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [...header, ...acknowledgments],
+            );
+          }
+          return row(sessions[index - 1]);
+        },
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Batch results', style: Theme.of(context).textTheme.headlineSmall),
-        SaveOptions(
-          controller: controller,
-          items: withOutput,
-          acknowledged: _acknowledgeBatchExport
-              ? withOutput.map((s) => s.processing!.id).toSet()
-              : {},
-        ),
-        const SizedBox(height: 4),
-        Text(summary, style: TextStyle(color: AppTheme.of(context).muted)),
-        if (withOutput.any(
-          (session) =>
-              session.processing!.integrity.hasAdditionalDetailsWarning,
-        )) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Some other file details may have changed in the marked copies. Your originals are unchanged.',
-            key: const Key('batchAdditionalDetailsWarning'),
-            style: TextStyle(color: AppTheme.of(context).warning, fontSize: 13),
-          ),
-        ],
-        if (withOutput.any(
-          (session) => session.processing!.integrity.needsAcknowledgment,
-        )) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Some preservation checks have limited verification. Review each copy’s Details before exporting.',
-            key: const Key('batchVerificationNotice'),
-            style: TextStyle(color: AppTheme.of(context).muted, fontSize: 13),
-          ),
-        ],
-        const SizedBox(height: 12),
-        if (jobs.any((q) => !q.finished)) ...[
-          FilledButton.tonalIcon(
-            key: const Key('openRecovery'),
-            onPressed: controller.busy
-                ? null
-                : () => BatchScreen.open(context, controller),
-            icon: const Icon(CupertinoIcons.list_bullet),
-            label: const Text('Review individual files'),
-          ),
-          if (jobs.any((q) => q.canRetry) || waiting > 0)
-            OutlinedButton.icon(
-              key: const Key('retryUnfinishedBatch'),
-              onPressed: controller.busy || !controller.ready
-                  ? null
-                  : () {
-                      _updateDraft(() {
-                        _acknowledgeBatchExport = false;
-                        _acknowledgedBatchOutputs = null;
-                      });
-                      if (waiting > 0) {
-                        controller.resumeWaiting();
-                      } else {
-                        controller.retryFailures();
-                      }
-                    },
-              icon: Icon(
-                waiting > 0 ? Icons.play_arrow_rounded : Icons.refresh,
-              ),
-              label: Text(
-                waiting > 0 ? 'Resume waiting files' : 'Retry failed files',
-              ),
-            ),
-        ],
-        for (final session in sessions)
-          _batchResultRow(
-            context,
-            session,
-            queueById[session.id],
-            readyIds.contains(session.id),
-          ),
-        if (withOutput.any(
-          (session) => session.processing!.integrity.needsAcknowledgment,
-        ))
-          CheckboxListTile(
-            key: const Key('acknowledgeBatchExport'),
-            value: _acknowledgeBatchExport,
-            onChanged: controller.busy
-                ? null
-                : (value) => _updateDraft(() {
-                    _acknowledgeBatchExport = value ?? false;
-                    _acknowledgedBatchOutputs = _acknowledgeBatchExport
-                        ? _batchOutputSignature()
-                        : null;
-                  }),
-            title: const Text('Accept the listed limitations for ready copies'),
-            subtitle: const Text(
-              'Review each copy’s checks and limitations in Details before exporting.',
-            ),
-          ),
+        ...header,
+        for (final session in sessions) row(session),
+        ...acknowledgments,
       ],
     );
   }
@@ -275,6 +301,7 @@ extension _ResultStage on _MetadataFormState {
       ),
     };
     return Card(
+      key: PageStorageKey('result-${session.id}-${output?.id}'),
       color: theme.surface,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),

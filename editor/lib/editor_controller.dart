@@ -1433,8 +1433,18 @@ class EditorController extends ChangeNotifier {
 
   Future<void> retryFile(String id) =>
       _runSubset((q) => q.sessionId == id && (q.canRetry || q.canResume));
-  Future<void> resumeWaiting() => _runSubset((q) => q.canResume);
-  Future<void> retryFailures() => _runSubset((q) => q.canRetry);
+  Future<void> resumeWaiting({Set<String>? only}) => _runSubset(
+    (q) =>
+        q.canResume &&
+        (only == null ||
+            only.contains(q.sessionId) && batchSelection.contains(q.sessionId)),
+  );
+  Future<void> retryFailures({Set<String>? only}) => _runSubset(
+    (q) =>
+        q.canRetry &&
+        (only == null ||
+            only.contains(q.sessionId) && batchSelection.contains(q.sessionId)),
+  );
   Future<void> retryBatch() => _runSubset((q) => q.canResume || q.canRetry);
   Future<void> _runSubset(bool Function(QueueItem) accepts) => processBatch({
     for (final row in queue.where(accepts)) row.sessionId: row.patch,

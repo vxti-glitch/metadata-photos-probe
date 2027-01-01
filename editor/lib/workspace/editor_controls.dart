@@ -175,19 +175,38 @@ extension _EditorControls on _MetadataFormState {
       );
     }
 
-    Future<void> openSave(List<MediaSession> copies, Destination destination) =>
-        SaveScreen.open(
-          context,
-          c,
-          copies,
-          start: destination,
-          accepted: {
-            for (final item in copies)
-              if ((widget.batch ? _acknowledgeBatchExport : c.acknowledged) &&
-                  item.processing != null)
-                item.processing!.id,
-          },
-        );
+    // Capture the reviewed list. A late tap must never expand the selection
+    // or transfer consent to a different report or output.
+    final accepted = widget.batch ? _acknowledgeBatchExport : c.acknowledged;
+    Future<void> handoff(
+      List<MediaSession> items,
+      Destination target, {
+      bool options = false,
+    }) async {
+      if (!mounted || c.busy || !c.ready) return;
+      if (widget.batch &&
+              items.any(
+                (s) =>
+                    !c.batchSelection.contains(s.id) ||
+                    _excluded.contains(s.id),
+              ) ||
+          !widget.batch && c.selected?.id != items.single.id) {
+        c.error = 'The selection changed. Review your copies again.';
+        c.recordError(c.error!, code: 'ERR_EXPORT_UNREADY');
+        return;
+      }
+      final ids = <String>{
+        if (accepted &&
+            (widget.batch ? _acknowledgeBatchExport : c.acknowledged))
+          for (final item in items) item.processing!.id,
+      };
+      if (options) {
+        await SaveScreen.open(context, c, items, start: target, accepted: ids);
+      } else {
+        await c.deliverCopies(target, items, acknowledgedIds: ids);
+      }
+    }
+
     if (!widget.batch) {
       final current =
           widget.controller.sessions
@@ -210,8 +229,8 @@ extension _EditorControls on _MetadataFormState {
           onPressed: !canExport
               ? null
               : showOptions
-              ? () => openSave([current], preferred)
-              : c.exportFiles,
+              ? () => handoff([current], preferred, options: true)
+              : () => handoff([current], preferred),
           icon: Icon(
             showOptions ? preferred.symbol : Icons.folder_shared_outlined,
           ),
@@ -228,8 +247,8 @@ extension _EditorControls on _MetadataFormState {
               onPressed: !canExport
                   ? null
                   : needsOptions([current], secondary)
-                  ? () => openSave([current], secondary)
-                  : c.shareFiles,
+                  ? () => handoff([current], secondary, options: true)
+                  : () => handoff([current], secondary),
               icon: Icon(
                 preferred == Destination.share
                     ? Icons.folder_open
@@ -252,6 +271,8 @@ extension _EditorControls on _MetadataFormState {
     }
     final outputs = _newBatchOutputs();
     final showOptions = needsOptions(outputs, preferred);
+    final count = outputs.length;
+    final copies = count == 1 ? '1 copy' : '$count copies';
     final canExport =
         outputs.isNotEmpty &&
         outputs.every(
@@ -267,16 +288,19 @@ extension _EditorControls on _MetadataFormState {
         key: const Key('exportReadyBatchCopies'),
         onPressed: canExport
             ? showOptions
-                  ? () => openSave(outputs, preferred)
-                  : () => widget.controller.exportSelectedBatch(
-                      acknowledgeIncomplete: _acknowledgeBatchExport,
-                      onlyReady: true,
-                    )
+                  ? () => handoff(outputs, preferred, options: true)
+                  : () => handoff(outputs, preferred)
             : null,
         icon: Icon(
           showOptions ? preferred.symbol : Icons.folder_shared_outlined,
         ),
-        label: Text(showOptions ? preferred.verb : 'Export processed copies'),
+        label: Text(
+          showOptions
+              ? preferred.verb
+              : count == 0
+              ? 'Export processed copies'
+              : 'Export $copies',
+        ),
       ),
       Wrap(
         alignment: WrapAlignment.spaceBetween,
@@ -288,11 +312,8 @@ extension _EditorControls on _MetadataFormState {
             key: const Key('shareReadyBatchCopies'),
             onPressed: canExport
                 ? needsOptions(outputs, secondary)
-                      ? () => openSave(outputs, secondary)
-                      : () => widget.controller.shareSelectedBatch(
-                          acknowledgeIncomplete: _acknowledgeBatchExport,
-                          onlyReady: true,
-                        )
+                      ? () => handoff(outputs, secondary, options: true)
+                      : () => handoff(outputs, secondary)
                 : null,
             icon: Icon(
               preferred == Destination.share
@@ -302,7 +323,9 @@ extension _EditorControls on _MetadataFormState {
             label: Text(
               preferred == Destination.share
                   ? 'Export to Files'
-                  : 'Share copies',
+                  : count == 0
+                  ? 'Share copies'
+                  : 'Share $copies',
             ),
           ),
           TextButton(

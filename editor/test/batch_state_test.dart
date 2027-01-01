@@ -100,6 +100,25 @@ void main() {
       await shot('first');
       final retry = find.byKey(const Key('retryUnfinishedBatch'));
       final hadRetry = retry.evaluate().isNotEmpty;
+      // Check all paused cards, including lazily built entries.
+      final waitingNames = <Key>{};
+      if (size > 8 && waiting > 0) {
+        final position = Scrollable.of(t.element(retry)).position;
+        for (var i = 0; i < size * 3; i++) {
+          for (final text in find.text('Waiting to resume').evaluate()) {
+            waitingNames.add(text.findAncestorWidgetOfExactType<Card>()!.key!);
+          }
+          if (position.extentAfter < .1) break;
+          position.jumpTo(
+            (position.pixels + position.viewportDimension * .6)
+                .clamp(0, position.maxScrollExtent)
+                .toDouble(),
+          );
+          await t.pumpAndSettle();
+        }
+        position.jumpTo(0);
+        await t.pumpAndSettle();
+      }
       final firstFlag = find.byIcon(Icons.error_outline).evaluate().length;
       final before = find
           .byType(Text)
@@ -142,7 +161,9 @@ void main() {
       if (waiting > 0) {
         expect(before.any((s) => s.contains('$waiting waiting')), isTrue);
         expect(
-          before.where((s) => s == 'Waiting to resume'),
+          size > 8
+              ? waitingNames
+              : before.where((s) => s == 'Waiting to resume'),
           hasLength(waiting),
         );
       }

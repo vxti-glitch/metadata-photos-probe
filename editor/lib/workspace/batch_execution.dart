@@ -264,11 +264,24 @@ extension _BatchExecution on EditorController {
           isBatchMode = wasBatchMode;
           _normalizeBatchState();
           if (queue.isNotEmpty && queue.every((q) => q.finished)) _feedback();
-          notice = _pauseRequested && queueWaitingCount > 0
-              ? _pauseMessage ?? 'Batch paused. Completed copies are ready.'
-              : queueWaitingCount > 0
-              ? '$queueCompletedCount of $queueTotal ready. $queueWaitingCount waiting.'
-              : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
+          if (_pauseRequested && queueWaitingCount > 0) {
+            notice =
+                _pauseMessage ??
+                (queueAttentionCount > 0
+                    ? 'Batch paused. Review the files that need attention.'
+                    : 'Batch paused. Resume when ready.');
+          } else if (queueWaitingCount > 0 || queueAttentionCount > 0) {
+            notice = [
+              '$queueCompletedCount of $queueTotal ready.',
+              if (queueWaitingCount > 0) '$queueWaitingCount waiting.',
+              if (queueAttentionCount > 0)
+                queueAttentionCount == 1
+                    ? '1 needs attention.'
+                    : '$queueAttentionCount need attention.',
+            ].join(' ');
+          } else {
+            notice = 'Batch finished: $queueCompletedCount/$queueTotal ready.';
+          }
         }
       } finally {
         _attemptTotal = 0;
