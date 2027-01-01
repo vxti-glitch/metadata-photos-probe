@@ -651,6 +651,26 @@ def separate_batches(multi, originals, manifests, workspace, root):
     )
 
 
+def verify_clean_reopen(values, removals, before, after):
+    # A tagged fixture must prove deletion (reader.check_picture, field_checks).
+    # This recorded project deliberately has no coordinates on either side.
+    require(
+        set(removals) == {"latitude", "longitude", "altitude", "imageDirection"}
+        and values == {"artist": "Creator"},
+        "unexpected re-edit",
+    )
+    result = m.check_picture(values, [], before, after, False)
+    for key in removals:
+        for tags in (before, after):
+            for suffix in ("", "Ref"):
+                require(
+                    not m.tags_for(tags, m.IMAGE_TAGS[key] + suffix),
+                    "unexpected location tag",
+                )
+        result["fields"][key] = "absent in both"
+    return result
+
+
 def verify_series(private, root, workspace):
     report = observe(private, root)
     require(report["workflows"]["events"][-1][1] == "complete", "driver stopped early")
@@ -787,7 +807,11 @@ def verify_series(private, root, workspace):
                     ),
                     "unplanned PNG edits",
                 )
-            result = m.check_picture(values, removals, tags[a], tags[b], False)
+            result = (
+                verify_clean_reopen(values, removals, tags[a], tags[b])
+                if name == "reopen"
+                else m.check_picture(values, removals, tags[a], tags[b], False)
+            )
         require(
             set(result["fields"]) == set(values) | set(removals), "unverified field"
         )
@@ -795,7 +819,8 @@ def verify_series(private, root, workspace):
             kind=kind,
             status=r["status"],
             fields=len(values),
-            removed=len(removals),
+            removed=0 if name == "reopen" else len(removals),
+            alreadyAbsent=len(removals) if name == "reopen" else 0,
             preserved=True,
         )
     report["readback"] = dict(

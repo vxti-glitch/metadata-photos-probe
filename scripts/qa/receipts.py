@@ -581,7 +581,9 @@ def verify(directory, job, summary):
             expect(
                 result["files"] == result["media"] == 12
                 and result["versionRestored"] is True
-                and result["workflows"]["reopen"]["removed"] == 4
+                and result["workflows"]["reopen"]["removed"] == 0
+                and result["workflows"]["reopen"]["alreadyAbsent"] == 4
+                and result["workflows"]["removal"]["removed"] == 1
                 and result["workflows"]["reopen"]["fields"] == 1
                 and result["repeated"]["files"] == 8
                 and result["repeated"]["fields"] >= 130

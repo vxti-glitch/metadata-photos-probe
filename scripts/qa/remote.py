@@ -214,15 +214,81 @@ def combine(previous, current, run_id, attempt):
     # must never accept the result of a job that failed after commencing.
     if not previous:
         return current
-    needed = {j["name"] for j in previous if j["conclusion"] != "success"}
+    old = {j["name"]: j for j in previous}
+    needed = {name for name, j in old.items() if j["conclusion"] != "success"}
+    now = {j["name"]: j for j in current}
     if (
         not needed
-        or len(current) != len(needed)
-        or {j["name"] for j in current} != needed
+        or len(previous) != len(old)
+        or len(current) != len(now)
+        or not needed <= now.keys() <= old.keys()
         or any(j["run_id"] != run_id or j["run_attempt"] != attempt for j in current)
     ):
         raise ValueError("Unexpected capacity retry selection")
-    return [j for j in previous if j["name"] not in needed] + current
+    # The attempt API can duplicate completed siblings with new job IDs and
+    # timestamps of record creation. Bind to their original execution instead.
+    for name in now.keys() - needed:
+        first = old[name]
+        if (
+            first.get("run_id") != run_id
+            or first.get("status") != "completed"
+            or not all(
+                first.get(k)
+                for k in (
+                    "head_sha",
+                    "runner_id",
+                    "runner_name",
+                    "labels",
+                    "started_at",
+                    "completed_at",
+                    "steps",
+                )
+            )
+            or any(
+                first.get(k) != now[name].get(k)
+                for k in (
+                    "head_sha",
+                    "status",
+                    "conclusion",
+                    "runner_id",
+                    "runner_name",
+                    "labels",
+                    "started_at",
+                    "completed_at",
+                    "steps",
+                )
+            )
+        ):
+            raise ValueError("Unexpected repeat of completed job")
+    return [now[j["name"]] if j["name"] in needed else j for j in previous]
+
+
+def resumed_history(run_id, attempt, sha):
+    # A resumed controller may first see attempt 2. Recover provenance only
+    # for demonstrated hosted capacity failures. All other runs must supply
+    # a complete single-attempt report.
+    previous, missed = [], []
+    if attempt > 3:
+        return [], []
+    for number in range(1, attempt):
+        path = f"runs/{run_id}/attempts/{number}"
+        run = query(path)
+        if (
+            not match(run, sha)
+            or run["id"] != int(run_id)
+            or run["run_attempt"] != number
+            or run["status"] != "completed"
+        ):
+            raise ValueError("Unrelated historical run")
+        rows = query(path + "/jobs?per_page=100")["jobs"]
+        previous = combine(previous, rows, run["id"], number)
+        stopped = capacity_only(run, previous)
+        if not stopped:
+            return [], []
+        missed.extend(
+            dict(name=j["name"], attempt=number, url=j["html_url"]) for j in stopped
+        )
+    return previous, missed
 
 
 def collect(sha, run_id, base, retry_capacity=False):
@@ -268,6 +334,8 @@ def collect(sha, run_id, base, retry_capacity=False):
             print(run_id, sha[:7], status, flush=True)
             previous = status
         if run["status"] == "completed":
+            if not prior and run["run_attempt"] > 1:
+                prior, missed = resumed_history(run_id, run["run_attempt"], sha)
             jobs = combine(prior, jobs, run["id"], run["run_attempt"])
             if retry_capacity and resume_capacity(run, jobs):
                 retry_at = run["run_attempt"] + 1

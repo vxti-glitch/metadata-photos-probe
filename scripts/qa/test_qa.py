@@ -326,6 +326,35 @@ class Isolation(Scratch):
                 len(receipts.bound_lanes(meta, matrix("Core")["include"])), 2
             )
 
+        with (
+            patch(
+                "remote.query",
+                side_effect=[
+                    base | dict(run_attempt=2, conclusion="success"),
+                    dict(jobs=after),
+                    base,
+                    dict(jobs=before),
+                ],
+            ),
+            patch(
+                "remote.checked",
+                return_value=json.dumps(
+                    [dict(annotation_level="failure", message=remote.CAPACITY_NOTICE)]
+                ),
+            ) as calls,
+            patch(
+                "remote.retrieve",
+                side_effect=[[dict(name="native")], [dict(name="simulator")]],
+            ),
+        ):
+            restored, ok = remote.collect(SHA, "20", self.d)
+            self.assertTrue(ok)
+            self.assertEqual(folder, restored)
+            self.assertEqual(calls.call_count, 1)
+            self.assertIn("api", calls.call_args.args)
+        with patch("remote.query", return_value=base | dict(head_sha="b" * 40)):
+            self.assertRaises(ValueError, remote.resumed_history, "20", 2, SHA)
+
     def test_run_identity_matters(self):
         run = dict(
             repository={"full_name": remote.REPO},
@@ -379,6 +408,97 @@ class Isolation(Scratch):
             gh.return_value = "[]"
             self.assertFalse(remote.resume_capacity(run, [stopped]))
             gh.assert_called_once()
+
+    def test_hosted_retry_reuses_only_unchanged_finished_siblings(self):
+        # The attempts endpoint returns copied job objects with new API IDs.
+        old = dict(
+            name="plan",
+            run_id=55,
+            run_attempt=1,
+            head_sha=SHA,
+            runner_id=5,
+            runner_name="host",
+            labels=["ubuntu-latest"],
+            started_at="then",
+            completed_at="done",
+            status="completed",
+            steps=[dict(name="run", conclusion="success")],
+            conclusion="success",
+            id=100,
+        )
+        need = dict(old, name="series / macos-15", conclusion="cancelled", id=101)
+        retried = dict(need, run_attempt=2, conclusion="success", id=102)
+        inherited = dict(old, run_attempt=2, id=103)
+        self.assertEqual(
+            remote.combine([old, need], [retried, inherited], 55, 2), [old, retried]
+        )
+        for change in [
+            dict(runner_id=6),
+            dict(steps=[]),
+            dict(head_sha="b" * 40),
+            dict(run_id=56),
+            dict(started_at="other"),
+            dict(conclusion="failure"),
+            dict(name="extra"),
+        ]:
+            self.assertRaises(
+                ValueError,
+                remote.combine,
+                [old, need],
+                [retried, inherited | change],
+                55,
+                2,
+            )
+        self.assertRaises(
+            ValueError,
+            remote.combine,
+            [old, need],
+            [retried, inherited, inherited],
+            55,
+            2,
+        )
+
+    def test_reopened_untagged_source_checks_absence_without_claiming_deletion(self):
+        empty = dict()
+        credit = {"IFD0:Artist": "Creator"}
+        original = {"IFD0:Artist": "Test"}
+        fields = {"latitude", "longitude", "altitude", "imageDirection"}
+        values = {"artist": "Creator"}
+        result = driven.verify_clean_reopen(values, fields, original, credit)
+        self.assertEqual(set(result["fields"]), fields | {"artist"})
+        self.assertRaises(
+            ValueError, reader.check_picture, values, fields, original, credit, False
+        )
+        self.assertRaises(
+            ValueError, driven.verify_clean_reopen, values, fields, original, empty
+        )
+        self.assertRaises(
+            ValueError,
+            driven.verify_clean_reopen,
+            values,
+            fields - {"altitude"},
+            original,
+            credit,
+        )
+        for name in fields:
+            for suffix in ["", "Ref"]:
+                tag = {"GPS:" + reader.IMAGE_TAGS[name] + suffix: "present"}
+                self.assertRaises(
+                    ValueError,
+                    driven.verify_clean_reopen,
+                    values,
+                    fields,
+                    original | tag,
+                    credit,
+                )
+                self.assertRaises(
+                    ValueError,
+                    driven.verify_clean_reopen,
+                    values,
+                    fields,
+                    original,
+                    credit | tag,
+                )
 
     def test_mixed_receipts_only_follow_capacity_retries(self):
         old = [
