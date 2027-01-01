@@ -536,12 +536,17 @@ final class PickerTests: JourneyBase {
         moment("pair")
         untilHittable("Compare", "compare").tap()
         see("Differences", "diff")
-        let first = see("A · ", "left").label
-        let second = see("B · ", "right").label
+        let first = see("A · ", "left").label.contains("TestCard") ? "TestCard.png" : "TestFilm.mp4"
+        let second = first == "TestCard.png" ? "TestFilm.mp4" : "TestCard.png"
+        see("A · " + first, "first-file")
+        see("B · " + second, "second-file")
         moment("differences")
         tap("Swap files", "swap")
-        XCTAssertEqual(see("A · ", "new-left").label.dropFirst(4), second.dropFirst(4))
-        XCTAssertEqual(see("B · ", "new-right").label.dropFirst(4), first.dropFirst(4))
+        // Wait for both updated semantic labels, independent of tap latency.
+        see("A · " + second, "new-left")
+        see("B · " + first, "new-right")
+        XCTAssertFalse(item("A · " + first).exists)
+        XCTAssertFalse(item("B · " + second).exists)
         moment("swapped")
         goBack("Back", name: "close-comparison", destination: home)
         print("QA_JOURNEY compare-and-swap")
@@ -567,7 +572,15 @@ final class PickerTests: JourneyBase {
         tap("Export to Files", "first-export")
         see("Save", "choose-destination", exact: true, timeout: 30)
         moment("first-save")
-        _ = native(["Cancel", "Close"], "cancel-save", wait: 12)
+        if !native(["Cancel", "Close"], "cancel-save", wait: 3, strict: false) {
+            // In a child folder Files replaces Cancel with Back. Exercise
+            // interactive dismissal from the system navigation bar.
+            let save = see("Save", "export-bar", exact: true)
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: app.frame.width * 0.48, dy: save.frame.midY))
+            start.press(forDuration: 0.12, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.90)))
+            print("QA_ACT dismiss-export")
+        }
         see("Export canceled.", "still-available", timeout: 35)
         moment("cancelled-export")
         tap("Export to Files", "retry-export")

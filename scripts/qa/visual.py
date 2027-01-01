@@ -67,6 +67,11 @@ def main(lane):
         IndexError,
     ) as problem:
         errors.append("movie")
+        item["captureError"] = type(problem).__name__
+        if isinstance(problem, subprocess.CalledProcessError):
+            item["captureReturnCode"] = problem.returncode
+        if incoming.is_file():
+            item["captureBytes"] = incoming.stat().st_size
         print("QA_FAIL movie-" + lane, type(problem).__name__)
     if lane != "library" and not item["screens"]:
         errors.append("missing")
