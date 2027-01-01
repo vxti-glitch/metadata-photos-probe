@@ -249,6 +249,7 @@ extension _CommitDraft on _MetadataFormState {
     };
     _acknowledgeBatchExport = false;
     if (!widget.batch) _expandedReviews.add(widget.session.id);
+    _reviewUpdateFailed = false;
     _stage = _FormStage.review;
     formError = null;
   }
@@ -339,7 +340,7 @@ extension _CommitDraft on _MetadataFormState {
         widget.controller.busy) {
       return;
     }
-    if (_reviewedNames.isEmpty) return;
+    if (_reviewedNames.isEmpty || _reviewUpdateFailed) return;
     if (widget.controller.hasWorkToResume) {
       await BatchScreen.open(context, widget.controller);
       return;
@@ -405,6 +406,10 @@ extension _CommitDraft on _MetadataFormState {
   void _returnToEdit() {
     final reset = _stage == _FormStage.result;
     _updateDraft(() {
+      if (_reviewUpdateFailed) {
+        _reviewUpdateFailed = false;
+        formError = null;
+      }
       if (_stage == _FormStage.result) {
         _reviewedPatches = null;
         _reviewedDraftSignature = null;

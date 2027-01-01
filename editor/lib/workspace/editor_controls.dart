@@ -99,7 +99,7 @@ extension _EditorControls on _MetadataFormState {
             backgroundColor: colors.button,
             foregroundColor: Colors.white,
           ),
-          onPressed: busy || _reviewedNames.isEmpty
+          onPressed: busy || _reviewedNames.isEmpty || _reviewUpdateFailed
               ? null
               : _createReviewedCopy,
           icon: Icon(

@@ -177,12 +177,21 @@ extension _ReviewStage on _MetadataFormState {
         _reviewedNames = Map.unmodifiable(names);
         _reviewedPatches = Map.unmodifiable(patches);
         _reviewedDraftSignature = _draftSignature();
+        _reviewUpdateFailed = false;
         formError = null;
         _history.observe(_snapshot());
       });
     } on FormatException catch (e) {
       restore();
-      if (mounted) _updateDraft(() => formError = e.message);
+      if (mounted) {
+        _updateDraft(() {
+          // The restored plan differs from the last requested edit. Require
+          // a successful correction or another review before creating copies.
+          _reviewUpdateFailed = true;
+          _requiresFreshReview = true;
+          formError = '${e.message} Retry the change or go back to edit.';
+        });
+      }
     } finally {
       if (mounted) _updateDraft(() => _updatingReview = false);
     }

@@ -149,6 +149,53 @@ void main() {
     await press(t, find.text(p.name).last);
   }
 
+  for (final change in ['type', 'mode']) {
+    for (final display in [0, 3]) {
+      testWidgets(
+        'Describe only the current file edit after $change at $display',
+        (t) async {
+          await start(
+            t,
+            presets: [mixed],
+            allowed: {'iso', 'title', 'model', 'artist'},
+            display: display,
+          );
+          await preset(t, mixed);
+          expect(find.text('This file uses only the preset.'), findsOneWidget);
+          if (change == 'type') {
+            await enter(t, 'iso', '137');
+          } else {
+            await mode(t, 'title', 'Use shared change');
+          }
+          t
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position
+              .jumpTo(0);
+          await t.pumpAndSettle();
+          await show(t, find.text('Use a different preset'));
+          await snap(t, 'label-$change-$display');
+          expect(find.textContaining('only the preset'), findsNothing);
+          expect(find.text(mixed.name), findsNothing);
+          await press(t, use);
+          expect(result!.presetId, isNull);
+          final out = result!.applyTo(shared, video: false);
+          expect(out.values['iso'], change == 'type' ? 137 : 111);
+          expect(out.values['title'], change == 'type' ? isNull : 'Batch');
+          expect(out.removals, {'model'});
+        },
+      );
+    }
+  }
+
+  test('Restoring a requested value drops its per-file preset label', () {
+    final override = FileOverride(mixed.patch, {'title'}, presetId: mixed.id);
+    final result = override.restore('iso');
+    expect(result.presetId, isNull);
+    expect(result.keep, {'title', 'iso'});
+    expect(result.patch.values, {'artist': 'Fixture'});
+    expect(override.presetId, mixed.id);
+  });
+
   testWidgets(
     'Compatible preset overrides a single file and keeps unrelated fields',
     (t) async {
@@ -218,6 +265,28 @@ void main() {
     expect(result?.presetId, isNull);
     expect(result!.applyTo(shared, video: false).equivalent(shared), isTrue);
   });
+  testWidgets('A pending per-file preset cannot replace a later manual edit', (
+    t,
+  ) async {
+    final slow = Completer<MetadataPatch>();
+    await start(
+      t,
+      initial: FileOverride(MetadataPatch(values: {'iso': 131}), {}),
+      presets: [mixed],
+      resolve: (_) => slow.future,
+    );
+    await preset(t, mixed);
+    final input = t.widget<TextField>(by('exceptionValue-iso'));
+    final menu = t.widget<DropdownButton<String>>(by('exceptionMode-iso'));
+    final editable = input.enabled != false || menu.onChanged != null;
+    if (input.enabled != false) await enter(t, 'iso', '165');
+    slow.complete(mixed.patch);
+    await t.pumpAndSettle();
+    await press(t, use);
+    expect(result!.patch.values['iso'], editable ? 165 : 111);
+    expect(editable, isFalse);
+  });
+
   testWidgets(
     'Dismiss while a preset is resolving cannot pop or mutate the next view',
     (t) async {

@@ -75,7 +75,7 @@ class FileOverride {
     return FileOverride(overridePatch(patch, MetadataPatch(), keep: keys), {
       ...keep,
       ...keys,
-    }, presetId: presetId);
+    });
   }
 }
 
@@ -104,7 +104,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
   final text = <String, TextEditingController>{};
   final modes = <String, String>{};
   final search = TextEditingController();
-  String? notice, error, presetId;
+  String? notice, error, presetId, skippedNotice;
   bool loading = false;
   @override
   void initState() {
@@ -147,6 +147,12 @@ class _OverrideEditorState extends State<OverrideEditor> {
     error = null;
   }
 
+  void markManual() {
+    error = null;
+    presetId = null;
+    notice = skippedNotice;
+  }
+
   Future<void> choosePreset(SavedPreset p) async {
     if (loading) return;
     setState(() => loading = true);
@@ -187,9 +193,12 @@ class _OverrideEditorState extends State<OverrideEditor> {
             presetId: p.id,
           ),
         );
-        notice = unsupported.isEmpty
+        skippedNotice = unsupported.isEmpty
+            ? null
+            : 'Skipped: ${unsupported.map((k) => Inspection.fieldIndex[k]?.label ?? k).join(', ')}.';
+        notice = skippedNotice == null
             ? 'This file uses only the preset.'
-            : 'This file uses only compatible preset fields. Skipped: ${unsupported.map((k) => Inspection.fieldIndex[k]?.label ?? k).join(', ')}.';
+            : 'This file uses only compatible preset fields. $skippedNotice';
       });
     } on FormatException catch (e) {
       if (mounted) setState(() => error = e.message);
@@ -269,23 +278,28 @@ class _OverrideEditorState extends State<OverrideEditor> {
                   child: Text(m.value),
                 ),
             ],
-            onChanged: (mode) {
-              if (mode == null) return;
-              setState(() {
-                if (!widget.source.inspection.kind.isImage) {
-                  for (final peer in movieDatePeers(k).where((p) => p != k)) {
-                    if (widget.allowed.contains(peer)) modes[peer] = 'shared';
-                  }
-                }
-                for (final key
-                    in {'latitude', 'longitude'}.contains(k)
-                        ? {'latitude', 'longitude'}
-                        : {k}) {
-                  if (widget.allowed.contains(key)) modes[key] = mode;
-                }
-                error = null;
-              });
-            },
+            onChanged: loading
+                ? null
+                : (mode) {
+                    if (mode == null) return;
+                    setState(() {
+                      if (!widget.source.inspection.kind.isImage) {
+                        for (final peer in movieDatePeers(
+                          k,
+                        ).where((p) => p != k)) {
+                          if (widget.allowed.contains(peer))
+                            modes[peer] = 'shared';
+                        }
+                      }
+                      for (final key
+                          in {'latitude', 'longitude'}.contains(k)
+                              ? {'latitude', 'longitude'}
+                              : {k}) {
+                        if (widget.allowed.contains(key)) modes[key] = mode;
+                      }
+                      markManual();
+                    });
+                  },
           ),
           if (modes[k] == 'set')
             FieldInput(
@@ -293,7 +307,8 @@ class _OverrideEditorState extends State<OverrideEditor> {
               controlKey: Key('exceptionValue-$k'),
               controller: text[k]!,
               image: widget.source.inspection.kind.isImage,
-              onChanged: () => setState(() => error = null),
+              enabled: !loading,
+              onChanged: () => setState(markManual),
             ),
         ],
       ),
@@ -403,7 +418,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
                       ? null
                       : () => setState(() {
                           apply(null);
-                          notice = null;
+                          skippedNotice = notice = null;
                         }),
                 ),
               ],

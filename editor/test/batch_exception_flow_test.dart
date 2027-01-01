@@ -273,6 +273,46 @@ void main() {
     }
   }
 
+  for (final width in [320, 430]) {
+    testWidgets('Undo a per-file skip when reserving a name fails at $width', (
+      t,
+    ) async {
+      await mount(t, [input(sourceId), input(second)], width: width);
+      await key(t, 'primaryeditAction');
+      final names = {...bridge.reservedOutputNames};
+      await edit(t, second);
+      await choose(t, 'Only ISO 102');
+      await key(t, 'useExceptions');
+      await key(t, 'restore-$second-iso');
+      expect(find.text('1 copy planned · 1 skipped'), findsOneWidget);
+      expect(find.text('No supported changes — skipped'), findsOneWidget);
+      bridge.reservationError = const FormatException(
+        'Another copy uses that name.',
+      );
+      await key(t, 'resetFile-$second');
+      expect(find.text('1 copy planned · 1 skipped'), findsOneWidget);
+      expect(bridge.processes, 0);
+      await snap(t, 'retry-name-$width');
+      expect(find.textContaining('output names').hitTestable(), findsOneWidget);
+      expect(
+        t.widget<FilledButton>(by('primaryreviewAction')).onPressed,
+        isNull,
+      );
+      bridge.reservationError = null;
+      await key(t, 'resetFile-$second');
+      expect(find.text('2 copies planned · 0 skipped'), findsOneWidget);
+      expect(find.textContaining('output names'), findsNothing);
+      await key(t, 'primaryreviewAction');
+      expect(bridge.processes, 2);
+      expect(output(sourceId).equivalent(output(second)), isTrue);
+      expect(bridge.reservedOutputNames, isEmpty);
+      expect(
+        c.sessions.every((s) => s.processing!.outputDisplayName == names[s.id]),
+        isTrue,
+      );
+    });
+  }
+
   testWidgets('Capture shared scope with per-file edits and timing', (t) async {
     await mount(t, [
       for (final id in [sourceId, second])

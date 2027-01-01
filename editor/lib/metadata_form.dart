@@ -198,6 +198,7 @@ class _MetadataFormState extends State<MetadataForm>
   Set<String> _excluded = {};
   bool _showChangesOnly = true;
   bool _updatingReview = false;
+  bool _reviewUpdateFailed = false;
   int? _capacity;
   final _expandedReviews = <String>{};
   int _visibleReviews = 10;
