@@ -1,0 +1,57 @@
+#!/bin/bash
+# bash · run.sh · disposable GitHub-hosted macOS only. All raw output stays here.
+set -euo pipefail
+[[ "$(uname)" == Darwin && "$GITHUB_ACTIONS" == true && "$EDITOR_CI_HOST" == github-hosted ]]
+[[ "$GITHUB_REF" == refs/heads/codex/metadata-editor-v2-remote-qa ]]
+cd "$(dirname "$0")/../.."
+export QA_ROOT="$PWD" QA_PRIVATE="$PWD/build/qa-private" QA_LAB="$PWD/build/editor/evidence"
+mkdir -p "$QA_PRIVATE" "$QA_LAB"
+phase() {
+  local name="$1" start=$SECONDS result
+  shift
+  printf 'Start %s\n' "$name"
+  if "$@" > "$QA_PRIVATE/$name.log" 2>&1; then result=0; else result=$?; fi
+  printf '%s %d %d\n' "$name" "$result" "$((SECONDS - start))" >> "$QA_PRIVATE/stages"
+  printf 'Finish %s with code %d after %ds\n' "$name" "$result" "$((SECONDS - start))"
+  return "$result"
+}
+require_tests() {
+  python3 scripts/qa/require_tests.py "$QA_PRIVATE/$1.log" "$2"
+}
+swift_controls() {
+  phase generate python3 -I scripts/editor-video-controls.py
+  export EDITOR_SYNTHETIC_READBACK=1 EDITOR_GENERATED_MOVIES=1
+  phase engine swift test --enable-code-coverage
+  require_tests engine 164
+  touch "$QA_PRIVATE/swift-complete"
+  phase screenshot-control python3 -I scripts/editor-screen-control.py
+}
+readers() {
+  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+  phase independent-tools brew install --quiet ffmpeg exiftool
+  phase python-tools python3 -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r scripts/qa/readers.txt
+}
+verify_exports() {
+  phase independent python3 scripts/qa/verify.py "$QA_LAB" "$@"
+  tail -n 1 "$QA_PRIVATE/independent.log" > "$QA_PRIVATE/media.json"
+}
+case "$QA_LANE" in
+ native)
+   phase policy python3 scripts/test-build-scripts.py
+   phase packaging python3 scripts/editor-package-tests.py
+   swift_controls
+   if [[ "$QA_MODE" != Native && "$QA_MODE" != Quick ]]; then
+     readers
+     verify_exports
+   fi
+   ;;
+ sanitizers)
+   # Separate Swift builds cannot accidentally combine unsupported sanitizer options.
+   for tool in address thread; do
+     phase "$tool" swift test --scratch-path "$RUNNER_TEMP/$tool" --sanitize "$tool" --filter 'PNGScreenshotTests|FullMetadataTests|LocationAndContainerTests|IntegrityPolicyTests|MetadataIdentityTests|StoredMediaArchiveTests'
+     require_tests "$tool" 12
+     phase "inspect-$tool" python3 scripts/qa/sanitizers.py "$tool" "$RUNNER_TEMP/$tool"
+   done
+   ;;
+ *) exit 2 ;;
+esac

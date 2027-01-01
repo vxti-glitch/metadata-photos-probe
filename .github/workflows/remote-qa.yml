@@ -47,11 +47,32 @@ jobs:
           test "$EDITOR_CI_HOST" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 scripts/qa/inventory.py
+      - name: Set up fixed interpreter for independent media tools
+        if: matrix.lane != 'inventory'
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/qa/readers.txt
+      - name: Execute isolated checks
+        if: matrix.lane != 'inventory'
+        env:
+          EDITOR_CI_HOST: ${{ runner.environment }}
+        run: bash scripts/qa/run.sh
+      - name: Summarize tests and check failures even after a failed command
+        if: always() && matrix.lane != 'inventory'
+        run: python3 scripts/qa/evidence.py
       - name: Upload only the allowlisted report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: qa-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.host }}-${{ matrix.lane }}
-          path: build/qa-public/inventory.json
+          path: |
+            build/qa-public/inventory.json
+            build/qa-public/summary.json
+            build/qa-public/tests.json
+            build/qa-public/coverage.json
+            build/qa-public/media.json
+            build/qa-public/checks.json
           if-no-files-found: error
           retention-days: 7
