@@ -8,7 +8,7 @@ def matrix(mode):
     if mode == "Presentation":
         return {
             "include": [
-                dict(host="macos-26", lane="presentation", mode=mode, timeout=40)
+                dict(host="macos-26", lane="presentation", mode=mode, timeout=55)
             ]
         }
     if mode == "Coverage":

@@ -56,8 +56,9 @@ final class PresentationTests: JourneyBase {
         defer { photos.terminate() }
         print("QA_ACT open-photos")
         let all = photos.descendants(matching: .any)
-        func has(_ value: String) -> Bool {
-            all.matching(NSPredicate(format: "label CONTAINS[c] %@", value)).firstMatch.exists
+        func panelIsVisible() -> Bool {
+            all.matching(NSPredicate(format: "label CONTAINS[c] 'Adjust' OR label CONTAINS[c] '576' OR label CONTAINS[c] '30 FPS' OR label CONTAINS[c] 'Add a Caption'"))
+                .firstMatch.waitForExistence(timeout: 5)
         }
         func button(_ names: [String]) -> XCUIElement? {
             photos.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray))
@@ -103,15 +104,28 @@ final class PresentationTests: JourneyBase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         moment("video")
         XCTAssertNotNil(sampleOnScreen(expanded: true), "The tapped video must match the seeded colors.")
-        if let info = button(["Info", "Information", "Show Info"]) {
+        // With autoplay hiding the toolbar during a tap, Photos may only
+        // reveal controls. Pull from the image, clear of both the carousel
+        // and scrubber. Require the real sheet to appear.
+        let pull = photos.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
+        pull.press(forDuration: 0.07, thenDragTo: photos.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.18)))
+        print("QA_ACT pull-information")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.4))
+        moment("pulled")
+        var visible = panelIsVisible()
+        if !visible, let info = button(["Info", "Information", "Show Info"]) {
             info.tap()
             print("QA_TAP information")
-        } else {
+            visible = panelIsVisible()
+        }
+        if !visible {
             photos.swipeUp()
             print("QA_ACT information")
+            visible = panelIsVisible()
         }
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         moment("information")
+        XCTAssertTrue(visible, "Missing Photos information sheet")
         let expected = [
             ("device", "iPhone 15 Pro Max"), ("brand", "Apple iPhone"),
             ("lens", "Main Camera"), ("technical", "back triple camera"),
@@ -119,8 +133,17 @@ final class PresentationTests: JourneyBase {
             ("missing", "No camera information"), ("codec", "H.264"),
             ("pixels", "576"), ("fps", "30 FPS"), ("info", "Adjust")
         ]
-        for (key, label) in expected where has(label) { print("QA_CHECK info-" + key) }
-        XCTAssertTrue(has("Adjust") || has("576") || has("30 FPS") || has("Add a Caption"))
+        // One snapshot across all fields avoids waiting for playback to
+        // idle after each query. Never print system accessibility contents.
+        guard let hierarchy = try? photos.snapshot() else { return XCTFail("Cannot read Photos hierarchy") }
+        func text(_ node: XCUIElementSnapshot) -> String {
+            let value = (node.value as? String) ?? ""
+            return ([node.label, value] + node.children.map { text($0) }).joined(separator: " ")
+        }
+        let labels = text(hierarchy)
+        for (key, label) in expected where labels.localizedCaseInsensitiveContains(label) {
+            print("QA_CHECK info-" + key)
+        }
         print("QA_JOURNEY photos-information")
     }
 }
