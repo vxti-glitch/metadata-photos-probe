@@ -55,6 +55,8 @@ summary = {
         )
     ],
 }
+if (private / "providers.json").is_file():
+    summary["providers"] = json.loads((private / "providers.json").read_bytes())
 if (private / "process.json").is_file():
     summary["process"] = json.loads((private / "process.json").read_bytes())
 (private / "metrics.json").write_text(json.dumps(summary))

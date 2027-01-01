@@ -141,7 +141,7 @@ final class PickerTests: JourneyBase {
                 moment("picker-content")
                 entry.tap()
                 print("QA_TAP fixture")
-                if entry.waitForNonExistence(timeout: 1) { return }
+                if item("Review changes").waitForExistence(timeout: 1) { return }
                 let choices = app.buttons.matching(NSPredicate(format: "label IN[c] %@",
                                                                  ["Open", "Done"] as NSArray))
                 let deadline = ProcessInfo.processInfo.systemUptime + 16
@@ -151,15 +151,19 @@ final class PickerTests: JourneyBase {
                         guard point.x > app.frame.midX, app.frame.contains(point) else { continue }
                         RunLoop.current.run(until: Date().addingTimeInterval(1.3))
                         moment("selected-document")
-                        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.06)
+                        print("QA_CHECK open-\(Int(point.x))-\(Int(point.y))-of-\(Int(app.frame.width))-\(Int(app.frame.height))")
+                        button.tap()
                         print("QA_TAP open")
-                        // The editor also includes the source name. The
-                        // document browser, not that label, has to disappear.
-                        if browse.waitForNonExistence(timeout: 15) || item("Review changes").exists { return }
+                        // UIKit hides the bottom tabs while an item is selected.
+                        if item("Review changes").waitForExistence(timeout: 12) { return }
                         moment("browser-after-open")
                         print("QA_LIMIT browser-open-repeated")
-                        if button.exists && button.isHittable && button.isEnabled { button.tap() }
-                        if browse.waitForNonExistence(timeout: 16) || item("Review changes").exists { return }
+                        if button.exists && button.isHittable && button.isEnabled && entry.exists {
+                            app.coordinate(withNormalizedOffset: .zero)
+                                .withOffset(CGVector(dx: point.x - app.frame.minX,
+                                                     dy: point.y - app.frame.minY)).tap()
+                        }
+                        if item("Review changes").waitForExistence(timeout: 20) { return }
                         moment("failed-confirmation")
                         return XCTFail("System Files selection did not open")
                     }
@@ -197,12 +201,14 @@ final class PickerTests: JourneyBase {
         tap("Share copy", "share")
         see("Copy", "share-open", exact: true, timeout: 25)
         moment("share")
-        if !native(["Close", "Cancel", "Dismiss"], "cancel-share", wait: 3, strict: false) {
+        if !native(["Close", "Cancel", "Dismiss"], "cancel-share", wait: 6, strict: false) {
             app.swipeDown()
         }
         see("Share canceled.", "resume-share", timeout: 20)
         moment("share-canceled")
         tap("Export to Files", "delivery")
+        _ = see("Save", "files-export", exact: true, timeout: 25)
+        moment("destination")
         _ = native(["Save"], "save", wait: 20)
         see("Copy saved to Files.", "resume-export", timeout: 30)
         moment("sent")

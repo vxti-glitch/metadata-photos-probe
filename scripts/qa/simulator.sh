@@ -28,7 +28,7 @@ phase format "$qa_sdk/dart" format --output=none --set-exit-if-changed lib test
 phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
 entry=test/simulator_flow.dart
 runtime="26.2"
-if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
+if [[ "$QA_MODE" == Workflows || "$QA_MODE" == Documents ]]; then runtime="18.5"; fi
 driven=0
 if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performance ]]; then
   entry=test/qa/drive_main.dart
@@ -36,7 +36,9 @@ if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performan
 fi
 phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
-if [[ "$QA_MODE" == Visual ]]; then
+if [[ "$QA_MODE" == Documents ]]; then
+  destination="$(python3 "$qa_path/simulator_target.py" "$runtime" standard 2>"$QA_PRIVATE/selection.log")"
+elif [[ "$QA_MODE" == Visual ]]; then
   case "$QA_LANE" in
     standard) runtime=18.5 ;;
     pro) runtime=26.1 ;;
@@ -109,6 +111,7 @@ fi
 if [[ "$QA_MODE" != Admission ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
   ui_run documents PickerTests testDocumentEditHandoffs
+  phase providers python3 "$qa_path/provider_log.py" "$device" || qa_failed=1
   phase verify-documents python3 "$qa_path/picker_outputs.py" "$device" "$qa_app" documents || qa_failed=1
   if [[ "$QA_MODE" == Documents ]]; then
     phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
