@@ -3,6 +3,7 @@
 import io
 import json
 import math
+import re
 import shutil
 import unittest
 from hashlib import sha256
@@ -14,9 +15,11 @@ from zipfile import ZipFile
 import av
 import controller
 import evidence
+import field_checks as f
 import frames
 import local
 import numpy as np
+import reader
 import receipts
 import remote
 from plan import matrix
@@ -628,6 +631,103 @@ class Events(Scratch):
         damaged = self.d / "incomplete.mp4"
         damaged.write_bytes(file.read_bytes()[:36])
         self.assertRaises((ValueError, av.FFmpegError), frames.decode, damaged)
+
+
+class FieldControlTests(unittest.TestCase):
+    def test_registry_matches_flutter_and_independent_readers(self):
+        source = (
+            Path(__file__).resolve().parents[2] / "editor/test/simulator_fields.dart"
+        ).read_text()
+        for name, expected in (("imageFields", f.STILL), ("videoFields", f.CLIP)):
+            section = source.split("const " + name + " = {")[1].split("};")[0]
+            self.assertEqual(set(re.findall(r"'(\w+)'", section)), set(expected))
+        self.assertEqual(set(reader.IMAGE_TAGS), set(f.STILL))
+        self.assertEqual(
+            set(reader.QT_KEYS) | {k for k in f.CLIP if k.endswith("Date")}, set(f.CLIP)
+        )
+        self.assertEqual(len(f.requests()), 5)
+
+    def test_signed_altitude_and_bearing(self):
+        tags = {
+            "GPS:GPSAltitudeRef": 1,
+            "GPS:GPSAltitude": 10.2,
+            "GPS:GPSImgDirection": 89,
+            "GPS:GPSImgDirectionRef": "T",
+        }
+        fields = dict(altitude=-10.2, imageDirection=89)
+        self.assertTrue(reader.check_picture(fields, [], {}, tags, False))
+        for key, bad in (
+            ("GPS:GPSAltitudeRef", 0),
+            ("GPS:GPSImgDirectionRef", "M"),
+            ("GPS:GPSAltitude", 0),
+        ):
+            self.assertRaises(
+                ValueError,
+                reader.check_picture,
+                fields,
+                [],
+                {},
+                tags | {key: bad},
+                False,
+            )
+        self.assertTrue(reader.check_picture({}, list(fields), tags, {}, False))
+        self.assertRaises(
+            ValueError,
+            reader.check_picture,
+            {},
+            list(fields),
+            tags,
+            {"GPS:GPSAltitudeRef": 1},
+            False,
+        )
+
+    def test_movie_removal_keeps_both_scopes_and_no_stale_altitude(self):
+        name = reader.QT_KEYS["latitude"]
+        scopes = {name: ["movie", "track"]}
+        hor = "+01.250000-002.000000"
+
+        def check(text, alias, spaces=scopes):
+            original = ({name: [hor + "-2.000000/"] * 2}, scopes, {}, ["chunk"])
+            result = ({name: [text] * 2}, spaces, {}, ["chunk"])
+            with patch.object(
+                reader, "container_metadata", side_effect=[original, result]
+            ):
+                return reader.check_movie(
+                    None,
+                    None,
+                    dict(latitude=1.25, longitude=-2),
+                    ["altitude"],
+                    {},
+                    {"Keys:GPSCoordinates": alias},
+                    False,
+                )
+
+        self.assertTrue(check(hor + "/", "1.25 -2"))
+        self.assertRaises(ValueError, check, hor + "/", "1.25 -2 -2")
+        self.assertRaises(ValueError, check, hor + "-2.000000/", "1.25 -2")
+        self.assertRaises(
+            ValueError, check, hor + "/", "1.25 -2", {name: ["movie", "movie"]}
+        )
+        self.assertRaises(ValueError, check, hor + "/", "1.25 2")
+
+    def test_header_removal_disallows_lost_track_or_residual_values(self):
+        def check(after):
+            before = {"trackCreateDate": [1, 5]}
+            with patch.object(
+                reader,
+                "container_metadata",
+                side_effect=[
+                    ({}, {}, before, ["content"]),
+                    ({}, {}, {"trackCreateDate": after}, ["content"]),
+                ],
+            ):
+                return reader.check_movie(
+                    None, None, {}, ["trackCreateDate"], {}, {}, False
+                )
+
+        self.assertTrue(check([-2082844800] * 2))
+        for bad in ([], [-2082844800], [-2082844800, 5], [0, 0]):
+            self.assertRaises(ValueError, check, bad)
 
 
 if __name__ == "__main__":

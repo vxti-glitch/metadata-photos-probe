@@ -1,6 +1,9 @@
 // Swift 5.9 · HostedCorpusTests.swift · macOS test target, explicitly opted in on disposable QA workers.
 #if EDITOR_REMOTE_CORPUS && os(macOS)
 import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import ProbeCore
 
@@ -34,6 +37,106 @@ final class HostedCorpusTests: XCTestCase {
         case .readbackFailed: return "readback"
         default: return "unexpected"
         }
+    }
+
+    private struct FieldCase: Decodable {
+        let id: String
+        let original: String
+        let kind: String
+        let edits: [MetadataPatch]
+    }
+
+    // Build one additional HEIC fixture with ImageIO, including orientation and a
+    // populated EXIF item. Run with a .heif suffix as well to exercise detection.
+    private func makePhoto(_ url: URL) throws {
+        let width = 576, height = 320
+        let color = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let image = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4, space: color,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        image.setFillColor(CGColor(red: 0.16, green: 0.58, blue: 0.3, alpha: 1))
+        image.fill(CGRect(x: 0, y: 0, width: 576, height: 320))
+        image.setFillColor(CGColor(red: 0.85, green: 0.2, blue: 0.25, alpha: 1))
+        image.fill(CGRect(x: 20, y: 60, width: 310, height: 120))
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.heic.identifier as CFString, 1, nil))
+        let properties: [String: Any] = [
+            kCGImagePropertyOrientation as String: 6,
+            kCGImagePropertyTIFFDictionary as String: [kCGImagePropertyTIFFMake as String: "Lab Camera"],
+            kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifFNumber as String: 2.8],
+        ]
+        CGImageDestinationAddImage(destination, try XCTUnwrap(image.makeImage()), properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw ProbeError.writeFailed("HEIC encoder") }
+    }
+
+    func testEveryDeclaredFieldThroughRepeatedFileTransactions() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EDITOR_CI_HOST"] == "github-hosted")
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("build/qa-private")
+        let folder = root.appendingPathComponent("fixtures")
+        let files = root.appendingPathComponent("field-edits")
+        let fm = FileManager.default
+        try fm.createDirectory(at: files, withIntermediateDirectories: false)
+        let nativePhoto = files.appendingPathComponent("chart.heif")
+        try makePhoto(nativePhoto)
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
+        let table = try JSONDecoder().decode([FieldCase].self, from: Data(contentsOf: root.appendingPathComponent("requests.json")))
+        XCTAssertEqual(table.count, 5)
+        var reports: [Report] = []
+        for entry in table {
+            let input: URL
+            if entry.original == "H01" {
+                input = nativePhoto
+            } else {
+                let item = try XCTUnwrap(manifest.cases.first { $0.id == entry.original })
+                input = folder.appendingPathComponent(item.file)
+                XCTAssertEqual(try WholeFileDigest.sha256(input), item.sha256)
+            }
+            var source = input
+            let initialHash = try WholeFileDigest.sha256(input)
+            let before = try await MetadataEngine.inspect(input)
+            let allowed = Set(MetadataPatch.supportedKeys(for: before.kind))
+            XCTAssertEqual(before.kind.rawValue, entry.kind)
+            XCTAssertEqual(Set(entry.edits.flatMap { $0.values.keys }), allowed, entry.id)
+            XCTAssertEqual(Set(entry.edits.flatMap(\.removals)), allowed, entry.id)
+            XCTAssertEqual(entry.edits.count, 4)
+            for (step, patch) in entry.edits.enumerated() {
+                let id = "\(entry.id)-\(step)"
+                let hash = try WholeFileDigest.sha256(source)
+                let out = files.appendingPathComponent(id + "." + entry.kind)
+                let start = ContinuousClock.now
+                do {
+                    let edit = try await MetadataEngine.processMetadataPatch(
+                        source: source, output: out, patch: patch, integrityPolicy: .allowAdditionalMetadataChanges)
+                    try patch.validateReadback(edit.outputInspection)
+                    XCTAssertEqual(edit.outputInspection.kind, before.kind, id)
+                    XCTAssertNotEqual(edit.integrity.status, .mismatch, id)
+                    XCTAssertTrue(edit.integrity.checks.contains { $0.name == "requested metadata" && $0.status == .passed }, id)
+                    XCTAssertFalse(edit.integrity.checks.contains { $0.status == .failed }, id)
+                    XCTAssertEqual(try WholeFileDigest.sha256(source), hash, id)
+                    let outputHash = try WholeFileDigest.sha256(out)
+                    XCTAssertNotEqual(hash, outputHash, id)
+                    let d = start.duration(to: .now).components
+                    reports.append(Report(id: id, outcome: edit.integrity.status.rawValue, source: hash,
+                                          output: outputHash, kind: entry.kind, patch: patch,
+                                          elapsedMS: Double(d.seconds)*1000 + Double(d.attoseconds)/1e15))
+                    print("QA_CHECK full-\(id)-\(edit.integrity.status.rawValue)")
+                    source = out
+                } catch {
+                    let reason = category(error)
+                    print("QA_STATE full-\(id)-\(reason)")
+                    // Only field names from the static schema are eligible for diagnostic evidence.
+                    let message = String(describing: error)
+                    for key in allowed.sorted() where message.contains(key) { print("QA_STATE field-\(key)") }
+                    XCTFail("Field transaction \(id) failed at \(reason)")
+                    XCTAssertFalse(fm.fileExists(atPath: out.path), id)
+                    break
+                }
+            }
+            XCTAssertEqual(try WholeFileDigest.sha256(input), initialHash)
+        }
+        try JSONEncoder().encode(reports).write(to: root.appendingPathComponent("field-results.json"), options: .withoutOverwriting)
+        XCTAssertEqual(reports.count, 20)
     }
 
     func testFileTransactionsAcrossIndependentFormats() async throws {

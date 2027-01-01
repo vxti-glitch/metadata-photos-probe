@@ -6,6 +6,7 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
+import field_checks
 import reader as m
 import video
 
@@ -106,6 +107,7 @@ def inspect(root):
             traceback.print_exc()
     report = dict(
         cases=stages,
+        allFields=field_checks.inspect(root, files),
         counts=dict(counts),
         originals=len(files),
         negativeControls=7,
@@ -119,6 +121,7 @@ def inspect(root):
         == {k + "." + v for k, v in TYPES.items()},
         "partial copy",
     )
+    m.require(report["allFields"]["failures"] == 0, "full field sequence failed")
     print("QA_CHECK corpus-verified")
 
 

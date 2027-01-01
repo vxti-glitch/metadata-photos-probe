@@ -389,7 +389,17 @@ def container_metadata(path):
 QT_PREFIX = "com.apple.quicktime."
 QT_KEYS = {
     k: QT_PREFIX + k
-    for k in ("make", "model", "software", "title", "description", "author", "artist")
+    for k in (
+        "make",
+        "model",
+        "software",
+        "title",
+        "description",
+        "author",
+        "artist",
+        "keywords",
+        "copyright",
+    )
 }
 QT_KEYS.update(
     {
@@ -402,6 +412,7 @@ QT_KEYS.update(
         "fNumber": QT_PREFIX + "camera.lens_irisfnumber",
         "latitude": QT_PREFIX + "location.ISO6709",
         "longitude": QT_PREFIX + "location.ISO6709",
+        "altitude": QT_PREFIX + "location.ISO6709",
     }
 )
 TRACK = {"focalLength35mm", "iso", "exposureTime", "fNumber", "lensModel"}
@@ -434,6 +445,11 @@ IMAGE_TAGS = {
     "author": "XPAuthor",
     "latitude": "GPSLatitude",
     "longitude": "GPSLongitude",
+    "keywords": "XPKeywords",
+    "copyright": "Copyright",
+    "altitude": "GPSAltitude",
+    "exposureCompensation": "ExposureCompensation",
+    "imageDirection": "GPSImgDirection",
 }
 MOVIE_TAGS = {
     "make": "Make",
@@ -444,6 +460,9 @@ MOVIE_TAGS = {
     "description": "Description",
     "latitude": "GPSCoordinates",
     "longitude": "GPSCoordinates",
+    "altitude": "GPSCoordinates",
+    "keywords": "Keywords",
+    "copyright": "Copyright",
     "software": "Software",
 }
 EXTRA = {
@@ -451,6 +470,8 @@ EXTRA = {
     "IPTC",
     "GPSLatitudeRef",
     "GPSLongitudeRef",
+    "GPSAltitudeRef",
+    "GPSImgDirectionRef",
     "ColorSpace",
     "Rotation",
     "ImageWidth",
@@ -605,6 +626,11 @@ def check_camera_placement(path, expected):
     return {field: hits[field][0] for field in sorted(fields)}
 
 
+LOCATION_INDEX = {"latitude": 0, "longitude": 1, "altitude": 2}
+COORDINATE = re.compile(r"([+-]\d{2}\.\d+)([+-]\d{3}\.\d+)([+-]\d+\.\d+)?/")
+DATE_ALIASES = {"createDate": "movieCreateDate", "modifyDate": "movieModifyDate"}
+
+
 def check_movie(a, b, expected, removed, before, after, old):
     original, _, original_dates, mdat = container_metadata(a)
     raw, scope, dates, new_mdat = container_metadata(b)
@@ -620,10 +646,7 @@ def check_movie(a, b, expected, removed, before, after, old):
             "createDate",
             "modifyDate",
         ):
-            header = {
-                "createDate": "movieCreateDate",
-                "modifyDate": "movieModifyDate",
-            }.get(key, key)
+            header = DATE_ALIASES.get(key, key)
             dates_found = dates[header]
             require(
                 dates_found
@@ -641,7 +664,7 @@ def check_movie(a, b, expected, removed, before, after, old):
         place = "track" if key in TRACK else "movie"
         # This writer mirrors GPS into the movie and the one video track.
         # Verify both equal values and the two distinct scopes.
-        spaces = ["movie", "track"] if key in ("latitude", "longitude") else [place]
+        spaces = ["movie", "track"] if key in LOCATION_INDEX else [place]
         require(
             sorted(scope.get(name, [])) == spaces
             and len(values) == len(spaces)
@@ -649,10 +672,10 @@ def check_movie(a, b, expected, removed, before, after, old):
             f"{key} scope {scope.get(name)}, values {values}",
         )
         text = values[0]
-        if key in ("latitude", "longitude"):
-            match = re.fullmatch(r"([+-]\d{2}\.\d+)([+-]\d{3}\.\d+)/", text)
+        if key in LOCATION_INDEX:
+            match = COORDINATE.fullmatch(text)
             require(
-                match and equal(match[1 if key == "latitude" else 2], value, key),
+                match and equal(match[1 + LOCATION_INDEX[key]], value, key),
                 "incorrect ISO 6709 coordinate",
             )
         elif key == "fNumber":
@@ -673,12 +696,12 @@ def check_movie(a, b, expected, removed, before, after, old):
                     any(k.startswith("UserData:") for k in corresponding),
                     f"ExifTool missing {key} user data",
                 )
-            if key in {"latitude", "longitude"}:
-                index = 0 if key == "latitude" else 1
+            if key in LOCATION_INDEX:
+                index = LOCATION_INDEX[key]
                 require(
                     corresponding
                     and all(
-                        len(str(v).split()) >= 2
+                        len(str(v).split()) >= max(2, index + 1)
                         and equal(str(v).split()[index], value, key)
                         for v in corresponding.values()
                     ),
@@ -691,12 +714,48 @@ def check_movie(a, b, expected, removed, before, after, old):
                 )
             readings[key]["exiftool"] = corresponding
     for key in removed:
-        name = QT_KEYS[key]
-        occurrences = tags_for(after, MOVIE_TAGS[key], True)
-        require(
-            original.get(name) and not raw.get(name) and not occurrences,
-            f"{key} removal unverified",
-        )
+        if key not in QT_KEYS:
+            header = DATE_ALIASES.get(key, key)
+            prior = original_dates[header]
+            require(
+                prior
+                and all(t != -2082844800 for t in prior)
+                and dates[header] == [-2082844800] * len(prior),
+                f"{key} not cleared in all headers",
+            )
+        else:
+            name = QT_KEYS[key]
+            occurrences = (
+                tags_for(after, MOVIE_TAGS[key], True) if key in MOVIE_TAGS else {}
+            )
+            if key == "altitude" and "latitude" not in removed:
+                # Altitude shares ISO 6709 with both horizontal coordinates.
+                a0 = [COORDINATE.fullmatch(t) for t in original.get(name, [])]
+                b0 = [COORDINATE.fullmatch(t) for t in raw.get(name, [])]
+                require(
+                    a0
+                    and b0
+                    and all(t and t[3] for t in a0)
+                    and all(
+                        t and t[3] is None and t.groups()[:2] == a0[0].groups()[:2]
+                        for t in b0
+                    )
+                    and len(b0) == 2
+                    and sorted(scope[name]) == ["movie", "track"]
+                    and occurrences
+                    and all(len(str(v).split()) == 2 for v in occurrences.values()),
+                    "altitude removal modified the location or left a stale elevation",
+                )
+            else:
+                require(
+                    original.get(name) and not raw.get(name) and not occurrences,
+                    f"{key} removal unverified",
+                )
+                if key == "fNumber":
+                    require(
+                        "org.smpte.rdd18.lens.irisfnumber" not in raw,
+                        "uncleared alternate iris",
+                    )
         readings[key] = "absent after removal"
     if not old:
         allow = {
@@ -709,7 +768,9 @@ def check_movie(a, b, expected, removed, before, after, old):
                 original.get(name) == raw.get(name), f"unrequested change to {name}"
             )
         for name in set(original_dates) | set(dates):
-            if name not in expected:
+            if name not in {
+                DATE_ALIASES.get(k, k) for k in set(expected) | set(removed)
+            }:
                 require(
                     dates[name] == original_dates[name],
                     f"unrequested date change to {name}",
@@ -735,6 +796,16 @@ def check_picture(expected, removed, before, after, old):
                 and all(equal(item, abs(value), key) for item in values.values()),
                 "unexpected coordinate or direction",
             )
+        elif key in {"altitude", "imageDirection"}:
+            references = tags_for(after, IMAGE_TAGS[key] + "Ref")
+            reference = str(int(value < 0)) if key == "altitude" else "T"
+            require(
+                references
+                and all(str(v) == reference for v in references.values())
+                and values
+                and all(equal(v, abs(value), key) for v in values.values()),
+                f"incorrect {key} or reference",
+            )
         else:
             require(
                 values and all(equal(item, value, key) for item in values.values()),
@@ -747,6 +818,8 @@ def check_picture(expected, removed, before, after, old):
             tags_for(before, name) and not tags_for(after, name),
             f"{key} removal unverified",
         )
+        if key in LOCATION_INDEX or key == "imageDirection":
+            require(not tags_for(after, name + "Ref"), f"{key} reference remained")
         observed[key] = "absent after removal"
     for name in (
         "Orientation",
@@ -762,7 +835,9 @@ def check_picture(expected, removed, before, after, old):
         )
         require(a == b, f"{name} changed {a} {b}")
     touched = {IMAGE_TAGS[key] for key in list(expected) + list(removed)}
-    for name in set(IMAGE_TAGS.values()) - touched:
+    untouched = set(IMAGE_TAGS.values()) - touched
+    untouched.update({name + "Ref" for name in untouched if name.startswith("GPS")})
+    for name in untouched:
         a, b = (tags_for(row, name) for row in (before, after))
         if old:
             require(
