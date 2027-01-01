@@ -83,6 +83,8 @@ class ProfileBrowser extends StatefulWidget {
 }
 
 class _ProfileBrowserState extends State<ProfileBrowser> {
+  static const _categories = {'All', 'Favorites', 'Recent', 'Personal'};
+  final filters = ScrollController();
   String query = '', filter = 'All';
   final search = TextEditingController();
   bool busy = false;
@@ -96,6 +98,7 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
   @override
   void dispose() {
     search.dispose();
+    filters.dispose();
     super.dispose();
   }
 
@@ -155,6 +158,7 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
   Future<void> add(List<CameraProfile> models) async {
     if (await save(library.add(models))) {
       search.clear();
+      if (filters.hasClients) filters.jumpTo(0);
       setState(() {
         filter = 'Personal';
         query = '';
@@ -232,7 +236,12 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
               'Remove',
             ) &&
             mounted) {
-          await save(library.remove(p.id));
+          if (await save(library.remove(p.id)) &&
+              filter == 'brand:${p.brand}' &&
+              !entries.any((camera) => camera.brand == p.brand)) {
+            if (filters.hasClients) filters.jumpTo(0);
+            setState(() => filter = 'All');
+          }
         }
     }
   });
@@ -298,6 +307,18 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
   Widget build(BuildContext context) {
     final colors = AppTheme.of(context);
     final all = entries;
+    // Imported manufacturers can have the same name as a built-in category.
+    final choices = {for (final label in _categories) label: label};
+    final brands = all.map((p) => p.brand).toSet();
+    for (final brand in brands) {
+      var label = brand;
+      if (_categories.contains(label)) {
+        do {
+          label = '$label (brand)';
+        } while (brands.contains(label));
+      }
+      choices['brand:$brand'] = label;
+    }
     final items = all.where((p) {
       if (widget.selectOnly && p.id == widget.selected?.id) return false;
       final text = [
@@ -316,7 +337,7 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
             'Favorites' => library.favorites.contains(p.id),
             'Recent' => library.recent.contains(p.id),
             'Personal' => p.isCustom,
-            _ => p.brand == filter,
+            _ => filter == 'brand:${p.brand}',
           };
     }).toList();
     if (filter == 'Recent') {
@@ -433,23 +454,18 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
             ),
             SliverToBoxAdapter(
               child: SingleChildScrollView(
+                controller: filters,
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
-                    for (final f in {
-                      'All',
-                      'Favorites',
-                      'Recent',
-                      'Personal',
-                      ...all.map((p) => p.brand),
-                    })
+                    for (final f in choices.entries)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
-                          label: Text(f),
-                          selected: filter == f,
-                          onSelected: (_) => setState(() => filter = f),
+                          label: Text(f.value),
+                          selected: filter == f.key,
+                          onSelected: (_) => setState(() => filter = f.key),
                         ),
                       ),
                   ],

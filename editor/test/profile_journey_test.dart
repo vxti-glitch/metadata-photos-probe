@@ -53,6 +53,7 @@ class _Browser {
     List<CameraProfile> models, {
     bool compact = false,
     bool night = false,
+    CameraLibrary? initial,
   }) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = compact ? const Size(320, 568) : const Size(390, 844);
@@ -60,6 +61,7 @@ class _Browser {
     addTearDown(t.view.resetDevicePixelRatio);
     look = '${compact ? "small" : "standard"}-${night ? "night" : "day"}';
     await c.initialize();
+    if (initial != null) expect(await c.saveCameras(initial), isTrue);
     addTearDown(c.dispose);
     await t.pumpWidget(
       RepaintBoundary(
@@ -305,6 +307,116 @@ void main() {
       expect(b.c.cameras.custom.single.id, isNot(p.id));
       await b.manage('Export personal profiles');
       expect(b.bridge.document!['profiles'], hasLength(1));
+    },
+  );
+  Finder chip(String title) => find.widgetWithText(ChoiceChip, title);
+  testWidgets(
+    'Profile filters preserve recent order, allow removing a default and never confuse a brand with a category',
+    (t) async {
+      final b = _Browser(t);
+      final first = models.firstWhere(
+        (item) => item.model == 'iPhone 15 Pro Max',
+      );
+      final second = models.firstWhere(
+        (item) => item.model == 'iPhone 14 Pro Max',
+      );
+      final special = customCamera({
+        ...first.portable(),
+        'brand': 'Recent',
+        'model': 'Film Studio',
+      });
+      await b.open(
+        models,
+        initial: CameraLibrary(custom: [special], isolated: const [{}])
+            .star(second.id)
+            .visit(first.id)
+            .visit(second.id)
+            .setDefault(first, first.cameras.first),
+      );
+      expect(find.textContaining('Some saved profiles'), findsOneWidget);
+      await b.tap(chip('Favorites'));
+      expect(find.widgetWithText(ListTile, second.model), findsOneWidget);
+      expect(find.widgetWithText(ListTile, first.model), findsNothing);
+      await b.tap(chip('Recent'));
+      await b.capture('recent');
+      expect(
+        t
+            .widgetList<ListTile>(find.byType(ListTile))
+            .map((e) => (e.title as Text).data),
+        [second.model, first.model],
+      );
+      await b.manage('Restore automatic match');
+      expect(b.c.cameras.primary, isNull);
+      expect(b.c.cameras.lens, isNull);
+      await b.tap(chip('Personal'));
+      expect(find.widgetWithText(ListTile, special.model), findsOneWidget);
+      await b.tap(chip('Apple'));
+      await b.see(chip('Sony'));
+      await b.capture('brands');
+      expect(find.widgetWithText(ListTile, special.model), findsNothing);
+      expect(chip('Recent (brand)'), findsOneWidget);
+      await b.tap(chip('Recent (brand)'));
+      await b.capture('filtered');
+      expect(t.widgetList<ListTile>(find.byType(ListTile)).length, 1);
+      expect(find.widgetWithText(ListTile, special.model), findsOneWidget);
+      await b.option(special.model, 'Remove profile');
+      await b.tap(find.text('Remove'));
+      await b.capture('brand-empty');
+      expect(t.widget<ChoiceChip>(chip('All')).selected, isTrue);
+      expect(find.byType(ListTile), findsWidgets);
+    },
+  );
+  testWidgets('Deleting the last personal item in a brand clears that filter', (
+    t,
+  ) async {
+    final b = _Browser(t);
+    final special = customCamera({
+      ...models.first.portable(),
+      'brand': 'Test Brand',
+      'model': 'Camera Q',
+    });
+    await b.open(
+      models,
+      night: true,
+      initial: CameraLibrary(custom: [special]),
+    );
+    await b.tap(chip('Test Brand'));
+    expect(find.widgetWithText(ListTile, special.model), findsOneWidget);
+    await b.option(special.model, 'Remove profile');
+    await b.tap(find.text('Remove'));
+    await b.capture('filter-after-remove');
+    expect(b.c.cameras.custom, isEmpty);
+    expect(t.widget<ChoiceChip>(chip('All')).selected, isTrue);
+    expect(find.byType(ListTile), findsWidgets);
+  });
+  testWidgets(
+    'Malformed profile and failed settings save do not change the list or favorite state',
+    (t) async {
+      final b = _Browser(t);
+      await b.open(models);
+      b.bridge.document = {'version': 2};
+      await b.manage('Import profiles');
+      expect(
+        find.textContaining('Choose an exported camera profile'),
+        findsOneWidget,
+      );
+      await b.capture('failed-import');
+      await t.pump(const Duration(seconds: 6));
+      await t.pumpAndSettle();
+      expect(b.c.cameras.custom, isEmpty);
+      final model =
+          t.widget<ListTile>(find.byType(ListTile).first).title as Text;
+      b.bridge.stateSaveError = const FileSystemException();
+      await b.option(model.data!, 'Add to favorites');
+      await b.capture('failed-star');
+      expect(b.c.cameras.favorites, isEmpty);
+      expect(
+        find.textContaining('Couldn’t save your profiles'),
+        findsOneWidget,
+      );
+      b.bridge.stateSaveError = null;
+      await b.option(model.data!, 'Add to favorites');
+      expect(b.c.cameras.favorites, hasLength(1));
     },
   );
   testWidgets('Search, compare, duplicate and choose a personal model', (
