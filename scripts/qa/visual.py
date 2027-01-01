@@ -22,6 +22,7 @@ def main(lane):
         "admission",
         "library",
         "denied",
+        "limited",
         "documents",
         "photos",
         "renewal",

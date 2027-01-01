@@ -32,6 +32,12 @@ import Photos
         let status = UILabel(frame: CGRect(x: 12, y: 84, width: 285, height: 44))
         status.text = "Library access \(read.rawValue) \(add.rawValue)"
         status.accessibilityIdentifier = "editor.library.\(read.rawValue).\(add.rawValue)"
+        #if EDITOR_REMOTE_QA
+        if read == .limited {
+          let visible = PHAsset.fetchAssets(with: nil).count
+          status.accessibilityIdentifier = "editor.limited.\(visible)"
+        }
+        #endif
         status.backgroundColor = .systemBackground
         status.isAccessibilityElement = true
         window.addSubview(status)

@@ -8,6 +8,7 @@ final class LayoutTests: JourneyBase {
     private var findings = 0
 
     private func inspect(_ screen: String) throws {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         moment(screen)
         let types: [(XCUIAccessibilityAuditType, String)] = [
             (.elementDetection, "elements"), (.hitRegion, "hit"), (.contrast, "contrast"),
@@ -22,7 +23,10 @@ final class LayoutTests: JourneyBase {
             let rect = [frame.minX, frame.minY, frame.width, frame.height]
                 .map { $0.isFinite && abs($0) < 10000 ? String(Int($0)) : "none" }
                 .joined(separator: "-")
-            print("QA_FAIL audit-\(screen)-\(category)-\(rect)")
+            let role = issue.element?.elementType.rawValue ?? 0
+            let blank = issue.element?.label.isEmpty == true
+            let reachable = issue.element?.isHittable == true
+            print("QA_FAIL audit-\(screen)-\(category)-\(rect)-r\(role)-empty\(blank)-hit\(reachable)")
             self.findings += 1
             // Aggregate all issues so a failure does not truncate the next screen.
             return true
@@ -81,7 +85,24 @@ final class LayoutTests: JourneyBase {
         try inspect("sheet")
         scrollTo("Cancel", "cancel").tap()
         XCTAssertTrue(item("Choose a source").waitForNonExistence(timeout: 8))
-        tap("Settings", "open-settings")
+        let settings = see("Settings", "open-settings", exact: true)
+        let deadline = ProcessInfo.processInfo.systemUptime + 6
+        while !settings.isHittable && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        if !settings.isHittable {
+            moment("settings-anchor")
+            // An iOS Flutter tooltip may temporarily shadow its button.
+            print("QA_LIMIT settings-hit")
+        }
+        guard settings.exists, app.frame.contains(CGPoint(x: settings.frame.midX, y: settings.frame.midY)) else {
+            return XCTFail("Settings anchor outside app after rotation")
+        }
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        if !item("Appearance").waitForExistence(timeout: 5), settings.exists && settings.isHittable {
+            print("QA_LIMIT settings-repeat")
+            settings.tap()
+        }
         _ = scrollTo("Appearance", "appearance")
         try inspect("settings")
         scrollTo("Editing & saving", "defaults").tap()

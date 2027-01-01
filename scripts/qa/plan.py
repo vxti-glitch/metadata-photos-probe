@@ -16,6 +16,13 @@ def matrix(mode):
                 )
             ]
         }
+    if mode == "Followup":
+        return {
+            "include": [
+                dict(host="macos-15", lane="simulator", mode="Pickers", timeout=45),
+                dict(host="macos-15", lane="small", mode="Visual", timeout=34),
+            ]
+        }
     if mode == "Analysis":
         return {
             "include": [

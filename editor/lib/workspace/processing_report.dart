@@ -15,6 +15,13 @@ extension _ProcessingReport on _MetadataFormState {
     final isMismatch = output.integrity.hasMismatch;
     final needsAck = output.integrity.needsAcknowledgment && !isMismatch;
     final hasWarning = output.integrity.hasAdditionalDetailsWarning;
+    final showStorage =
+        !isMismatch &&
+        (output.autoExportFolder != null ||
+            (!controller.receiptIssue &&
+                !controller
+                    .receiptsFor(output.id)
+                    .any((r) => r.pending || r.duplicateRisk)));
     final title = isMismatch
         ? 'Integrity Check Failed'
         : (output.outputDisplayName ?? 'Processing Succeeded');
@@ -91,32 +98,34 @@ extension _ProcessingReport on _MetadataFormState {
                 ),
                 if (isMismatch && output.outputDisplayName != null)
                   Text(output.outputDisplayName!),
-                const SizedBox(height: 8),
-                Divider(height: 1, color: AppTheme.of(context).border),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(
-                      output.autoExportFolder == null
-                          ? Icons.phone_iphone_outlined
-                          : Icons.folder_outlined,
-                      size: 16,
-                      color: AppTheme.of(context).accent,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
+                if (showStorage) ...[
+                  const SizedBox(height: 8),
+                  Divider(height: 1, color: AppTheme.of(context).border),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
                         output.autoExportFolder == null
-                            ? 'Held in the app. Export to Files after reviewing the checks.'
-                            : 'Saved to: ${output.autoExportFolder}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.of(context).muted,
+                            ? Icons.phone_iphone_outlined
+                            : Icons.folder_outlined,
+                        size: 16,
+                        color: AppTheme.of(context).accent,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          output.autoExportFolder == null
+                              ? 'Held in the app. Review the checks, then choose where to save.'
+                              : 'Saved to: ${output.autoExportFolder}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.of(context).muted,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

@@ -569,6 +569,9 @@ class _DiagnosticErrorBanner extends StatelessWidget {
                     child: Text(
                       errorCode == 'ERR_MEDIA_INTEGRITY'
                           ? 'This copy failed preservation checks.'
+                          : errorCode == 'ERR_EXPORT_UNREADY' &&
+                                rawError.startsWith('Check the destination')
+                          ? 'Check your last save.'
                           : simplifyUserError(rawError),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,

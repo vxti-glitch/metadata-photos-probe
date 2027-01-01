@@ -141,7 +141,27 @@ final class PickerTests: JourneyBase {
                 moment("picker-content")
                 entry.tap()
                 print("QA_TAP fixture")
-                _ = native(["Open", "Done"], "open", wait: 2, strict: false)
+                if entry.waitForNonExistence(timeout: 1) { return }
+                _ = native(["Open", "Done"], "open", wait: 8, strict: false)
+                if !entry.waitForNonExistence(timeout: 5) {
+                    moment("browser-after-open")
+                    let choice = app.buttons.matching(NSPredicate(format: "label IN[c] %@",
+                                                       ["Open", "Done"] as NSArray))
+                        .allElementsBoundByIndex.first { button in
+                            button.isEnabled && button.isHittable && button.frame.midX > app.frame.midX
+                        }
+                    guard let choice else {
+                        return XCTFail("Files did not confirm a seeded item")
+                    }
+                    let point = choice.frame.centerPoint
+                    guard app.frame.contains(point) else {
+                        return XCTFail("Files action outside window")
+                    }
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                        .withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+                    print("QA_LIMIT open-repeated")
+                    XCTAssertTrue(entry.waitForNonExistence(timeout: 12))
+                }
                 return
             }
             if i == 0 { moment("picker-open") }
@@ -183,6 +203,53 @@ final class PickerTests: JourneyBase {
         see("Copy saved to Files.", "resume-export", timeout: 30)
         moment("sent")
         print("QA_JOURNEY files-delivery")
+    }
+
+    func testLimitedAccess() {
+        launch("--qa-reset", "--editor-qa-photos")
+        defer { app.terminate() }
+        _ = native(["Limit Access…", "Limit Access...", "Select Photos…", "Select Photos...",
+                    "Allow Limited Access", "Select Photos", "Limit Access"],
+                   "limited", wait: 28, includeSystem: true)
+        let predicate = NSPredicate(format:
+            "label BEGINSWITH[c] 'Photo,' OR label BEGINSWITH[c] 'Screenshot,' OR label BEGINSWITH[c] 'Video,'")
+        let until = ProcessInfo.processInfo.systemUptime + 18
+        var chosen = false
+        while !chosen && ProcessInfo.processInfo.systemUptime < until {
+            for owner in [app, system] {
+                let items = owner.descendants(matching: .any).matching(predicate).allElementsBoundByIndex
+                guard let first = items.first(where: { cell in
+                    cell.frame.width > 35 && cell.frame.width < app.frame.width / 2 &&
+                        cell.frame.height > 35 && app.frame.contains(cell.frame.centerPoint)
+                }) else { continue }
+                moment("limited-grid")
+                let point = first.frame.centerPoint
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                    .withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+                chosen = true
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        guard chosen else {
+            moment("limited-empty")
+            return XCTFail("No limited picker assets")
+        }
+        moment("limited-picked")
+        _ = native(["Done", "Add", "Add (1)", "Add 1 Item", "Select", "Allow", "Allow Limited Access"],
+                   "limited-add", wait: 12, includeSystem: true)
+        let status = app.staticTexts["editor.limited.1"]
+        if !status.waitForExistence(timeout: 6) {
+            moment("limited-confirm")
+            _ = native(["Allow", "Continue", "Allow Access", "OK", "Allow Limited Access"],
+                       "limited-confirm", wait: 6, strict: false, includeSystem: true)
+        }
+        if !status.waitForExistence(timeout: 14) {
+            moment("limited-missing")
+            return XCTFail("PhotoKit could not verify a one-item limited grant")
+        }
+        moment("limited-visible")
+        print("QA_JOURNEY permission-limited")
     }
 
     func testPickPhotosBatch() {

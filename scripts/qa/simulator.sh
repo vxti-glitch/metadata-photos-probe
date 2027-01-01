@@ -105,6 +105,8 @@ if [[ "$QA_MODE" != Admission ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
   ui_run denied PickerTests testDenyThenOpenFiles
   phase reset xcrun simctl privacy "$device" reset photos "$qa_app"
+  ui_run limited PickerTests testLimitedAccess
+  phase full-reset xcrun simctl privacy "$device" reset photos "$qa_app"
   ui_run library LaunchTests testDisposableLibraryAccess
 fi
 if [[ "$QA_MODE" != Pickers ]]; then

@@ -839,11 +839,10 @@ String simplifyUserError(String message) {
     return '$trimmed Make sure the field contains only numbers without symbols or units.';
   }
 
-  // No ready copy
-  if (trimmed.contains('unprocessed') ||
-      trimmed.contains('ready') ||
-      trimmed.contains('Select and process')) {
-    return 'No processed copy ready. Tap "Process file" below to generate your clean copy first, then export or share.';
+  // Keep the distinction between an unready export and an already
+  // delivered copy. Preserve the specific batch guidance.
+  if (trimmed.contains('Select and process')) {
+    return 'Select a file and process a copy before saving it.';
   }
 
   // Retained / competing metadata integrity conflict

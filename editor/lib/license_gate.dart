@@ -637,22 +637,9 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
               child: Scaffold(
                 body: _suspended
                     ? const LaunchCover()
-                    : _busy && !_hasOpened && _access == null
+                    : _busy
                     ? const LaunchCover(message: 'Checking your license…')
-                    : SafeArea(
-                        child: _busy
-                            ? const Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    CircularProgressIndicator.adaptive(),
-                                    SizedBox(height: 14),
-                                    Text('Checking your license…'),
-                                  ],
-                                ),
-                              )
-                            : _activation(context),
-                      ),
+                    : SafeArea(child: _activation(context)),
               ),
             ),
         ],

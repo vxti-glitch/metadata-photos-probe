@@ -460,7 +460,7 @@ class _SaveScreenState extends State<SaveScreen> {
           : large
           ? 'Choose fewer copies or export files separately. A ZIP must be under 4 GB.'
           : pending
-          ? 'Check the previous save below before sending again.'
+          ? 'Check your last save before trying again.'
           : incomplete
           ? 'Review the limitations for each selected file.'
           : null;

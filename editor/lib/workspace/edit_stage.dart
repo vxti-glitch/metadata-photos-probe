@@ -3,7 +3,7 @@ part of '../metadata_form.dart';
 
 extension _EditStage on _MetadataFormState {
   String _quickSummary(BuildContext context) {
-    if (_preparingDraft) return 'Preparing compatible changes…';
+    if (_preparingDraft) return 'Checking supported fields…';
     final activeDate = [
       'dateTimeOriginal',
       'movieCreateDate',
@@ -68,8 +68,9 @@ extension _EditStage on _MetadataFormState {
             ActionRow(
               key: const Key('randomizationSummary'),
               icon: CupertinoIcons.shuffle,
-              title:
-                  modes.containsValue('remove') && !modes.containsValue('set')
+              title: _preparingDraft
+                  ? 'Preparing edits'
+                  : modes.containsValue('remove') && !modes.containsValue('set')
                   ? 'Remove metadata'
                   : profileBaseline != null || _generatedDateFamily != null
                   ? 'Randomized'
@@ -87,9 +88,15 @@ extension _EditStage on _MetadataFormState {
               icon: CupertinoIcons.device_phone_portrait,
               title: 'Your phone',
               iconColor: colors.text,
-              detail: _autoMatched ? 'Auto-matched' : null,
-              detailColor: colors.success,
-              value: profile == null
+              detail: _preparingDraft
+                  ? 'Checking model…'
+                  : _autoMatched
+                  ? 'Auto-matched'
+                  : null,
+              detailColor: _preparingDraft ? colors.muted : colors.success,
+              value: _preparingDraft
+                  ? null
+                  : profile == null
                   ? 'Choose a model'
                   : '${profile!.brand} · ${profile!.model}',
               valueColor: colors.text,
@@ -108,7 +115,9 @@ extension _EditStage on _MetadataFormState {
               key: const Key('chooseMainCamera'),
               icon: CupertinoIcons.camera,
               title: 'Camera',
-              value: camera?.name ?? 'Choose a model first',
+              value: _preparingDraft
+                  ? null
+                  : camera?.name ?? 'Choose a model first',
               iconColor: colors.text,
               valueColor: colors.text,
               onTap: !enabled || profile == null
@@ -121,7 +130,7 @@ extension _EditStage on _MetadataFormState {
                 key: const Key('pickLocationMap'),
                 icon: CupertinoIcons.location,
                 title: 'Location',
-                value: location,
+                value: _preparingDraft ? null : location,
                 trailing: !enabled || _hasTimedMetadata
                     ? null
                     : IconButton(

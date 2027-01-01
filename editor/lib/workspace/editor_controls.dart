@@ -150,9 +150,31 @@ extension _EditorControls on _MetadataFormState {
     final preferred = c.bridge is DeliveryService
         ? c.preferences.destination
         : Destination.files;
-    final showOptions =
-        c.bridge is DeliveryService &&
-        (preferred != Destination.files || c.preferences.confirmSave);
+    final secondary = preferred == Destination.share
+        ? Destination.files
+        : Destination.share;
+    // Direct first handoffs stay one tap. A repeat needs the same duplicate
+    // confirmation as Save options, scoped to these copies and this destination.
+    bool needsOptions(List<MediaSession> items, Destination target) {
+      if (c.bridge is! DeliveryService) return false;
+      if (c.receiptIssue ||
+          preferred != Destination.files ||
+          c.preferences.confirmSave ||
+          items.any((s) => s.processing?.needsRecheck == true)) {
+        return true;
+      }
+      final ids = items
+          .map((item) => item.processing?.id)
+          .whereType<String>()
+          .toSet();
+      return c.receipts.any(
+        (r) =>
+            ids.contains(r.output) &&
+            r.destination == target &&
+            (r.pending || r.duplicateRisk),
+      );
+    }
+
     Future<void> openSave(List<MediaSession> copies, Destination destination) =>
         SaveScreen.open(
           context,
@@ -173,6 +195,7 @@ extension _EditorControls on _MetadataFormState {
               .firstOrNull ??
           widget.session;
       final output = current.processing;
+      final showOptions = needsOptions([current], preferred);
       final isNew = output != null && _resultIsCurrent(current);
       final canExport =
           isNew &&
@@ -204,13 +227,8 @@ extension _EditorControls on _MetadataFormState {
               key: const Key('shareFiles'),
               onPressed: !canExport
                   ? null
-                  : showOptions
-                  ? () => openSave(
-                      [current],
-                      preferred == Destination.share
-                          ? Destination.files
-                          : Destination.share,
-                    )
+                  : needsOptions([current], secondary)
+                  ? () => openSave([current], secondary)
                   : c.shareFiles,
               icon: Icon(
                 preferred == Destination.share
@@ -233,6 +251,7 @@ extension _EditorControls on _MetadataFormState {
       ];
     }
     final outputs = _newBatchOutputs();
+    final showOptions = needsOptions(outputs, preferred);
     final canExport =
         outputs.isNotEmpty &&
         outputs.every(
@@ -268,13 +287,8 @@ extension _EditorControls on _MetadataFormState {
           TextButton.icon(
             key: const Key('shareReadyBatchCopies'),
             onPressed: canExport
-                ? showOptions
-                      ? () => openSave(
-                          outputs,
-                          preferred == Destination.share
-                              ? Destination.files
-                              : Destination.share,
-                        )
+                ? needsOptions(outputs, secondary)
+                      ? () => openSave(outputs, secondary)
                       : () => widget.controller.shareSelectedBatch(
                           acknowledgeIncomplete: _acknowledgeBatchExport,
                           onlyReady: true,
