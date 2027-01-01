@@ -122,7 +122,7 @@ extension DeliveryActions on EditorController {
     _finishTransfer('Checking save history…');
     await _readDeliveries();
     _deliveryReadGeneration = generation;
-    if (!_current(generation)) return;
+    if (_disposed) return;
     final rows = <String, SaveReceipt>{};
     for (final r in receipts) {
       if (r.destination != destination || !outputs.contains(r.output)) continue;
@@ -407,7 +407,9 @@ extension DeliveryActions on EditorController {
         }
         rethrow;
       }
-      if (!_current(generation)) return;
+      // Cancel can race a committed save. Reconcile its receipt even when
+      // the cancellation made this generation ineligible for a success notice.
+      if (_disposed) return;
       await _confirmDelivery(
         generation,
         where,

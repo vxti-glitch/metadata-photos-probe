@@ -383,6 +383,56 @@ void main() {
       expect(api.requested, hasLength(1));
     },
   );
+  for (final mode in [
+    Loss.partial,
+    Loss.failed,
+    Loss.other,
+    Loss.read,
+    Loss.stale,
+    Loss.pending,
+  ]) {
+    test(
+      'A late delivery must reconcile $mode even after cancellation',
+      () async {
+        await start();
+        api.loss = mode;
+        api.waiting = Completer<void>();
+        final pending = c.deliverCopies(Destination.files, c.sessions);
+        expect(api.requested, hasLength(1));
+        await c.cancel();
+        api.waiting!.complete();
+        await pending;
+        expect(c.busy, isFalse);
+        expect(c.notice ?? '', isNot(contains('saved to Files')));
+        expect(c.notice ?? '', isNot(contains('recovered copy')));
+        api.unavailable = false;
+        await c.refreshDeliveries();
+        for (final editor in [c, EditorController(api)]) {
+          if (editor != c) {
+            addTearDown(editor.dispose);
+            await editor.initialize();
+          }
+          expect(editor.receiptIssue, isFalse);
+          if (mode == Loss.pending) {
+            expect(editor.unconfirmedSaves.single.output, nextOutputId);
+          } else {
+            expect(editor.checkRepeat(nextOutputId, Destination.files), isTrue);
+            expect(
+              editor.checkRepeat(nextOutputId, Destination.photos),
+              isFalse,
+            );
+          }
+          expect(
+            editor.checkRepeat(outputId, Destination.files),
+            mode == Loss.read || mode == Loss.stale,
+          );
+          await editor.deliverCopies(Destination.files, [editor.sessions.last]);
+          expect(api.requested, hasLength(1));
+          expect(editor.error, isNotNull);
+        }
+      },
+    );
+  }
   testWidgets(
     'A missing history result leads to explicit duplicate consent even after reload',
     (t) async {

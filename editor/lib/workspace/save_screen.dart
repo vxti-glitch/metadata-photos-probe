@@ -570,6 +570,7 @@ class _SaveScreenState extends State<SaveScreen> {
                                                 ..addAll(
                                                   issues.map((r) => r.output),
                                                 );
+                                              accepted.retainAll(chosen);
                                               submitted = false;
                                             }),
                                       child: const Text('Select failed saves'),

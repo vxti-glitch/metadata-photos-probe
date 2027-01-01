@@ -864,6 +864,8 @@ class EditorController extends ChangeNotifier {
                   ? (pendingImport == null
                         ? 'Import canceled. Your originals are unchanged.'
                         : null)
+                  : next == EditorOperation.exporting
+                  ? 'You asked to cancel. Check the destination before trying again.'
                   : 'Operation finished after cancellation was requested. Review any recovered copy before exporting.';
             }
           } catch (failure) {
