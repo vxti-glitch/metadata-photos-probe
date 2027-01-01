@@ -16,7 +16,8 @@ case "$QA_MODE" in
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Workspace ]]; then
-  : # XCTest only. No recording or external media reader.
+  # The Home screen readiness check needs Pillow even on an XCTest-only run.
+  phase python-tools python3 -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r scripts/qa/readers.txt
 elif [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
   phase independent-tools brew install --quiet ffmpeg
