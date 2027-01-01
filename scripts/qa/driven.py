@@ -660,7 +660,9 @@ def verify_series(private, root, workspace):
     records = json.loads((root / "series.json").read_bytes())
     multi = json.loads((root / "multi.json").read_bytes())
     require(
-        [row["group"] for row in records] == ["video", "removal", "partial"],
+        [row["group"] for row in records] == ["video", "removal", "partial", "reopen"]
+        and records[3]["id"] == records[1]["id"]
+        and records[3]["digest"] != records[1]["digest"],
         "missing workflow",
     )
     db_path = m.local(workspace, "workspace-v2.sqlite")
@@ -681,25 +683,31 @@ def verify_series(private, root, workspace):
         "video": "video/Motion.mp4",
         "partial": "partial/Canvas.png",
         "removal": "removal/Archive.jpg",
+        "reopen": "removal/Archive.jpg",
     }
-    require(len(list((root / "solo").iterdir())) == 3, "duplicate output")
+    require(len(list((root / "solo").iterdir())) == 4, "duplicate output")
     results = {}
     for r in records:
         name = r["group"]
         summary = manifests[r["id"]]
+        # After restoring the first version the newer export must still
+        # exist in history, backed by the exact bytes that reached Files.
+        output = summary["history"][0] if name == "reopen" else summary["processing"]
         require(
-            not summary["history"]
-            and summary["processing"]["outputDisplayName"] == r["name"],
+            len(summary["history"]) == int(name in ("reopen", "removal"))
+            and output["id"] == r["processing"]
+            and output["outputDisplayName"] == r["name"],
             "unplanned versions",
         )
         a = m.local(workspace / r["id"], summary["sourceName"], r["source"])
+        m.local(workspace / r["id"], output["outputName"], r["digest"])
         b = m.local(root / "solo", r["name"], r["digest"])
         require(
             m.digest(a)
             == originals[expected_sources[name]]
             == summary["sourceSHA256"]
             != m.digest(b)
-            == summary["processing"]["outputSHA256"],
+            == output["outputSHA256"],
             "source-output mismatch",
         )
         kind = r["kind"]
@@ -721,7 +729,31 @@ def verify_series(private, root, workspace):
             result = m.check_movie(a, b, values, removals, tags[a], tags[b], False)
             require(v.v.track_tables(a) == v.v.track_tables(b), "changed timeline")
         else:
-            if name == "removal":
+            if name == "reopen":
+                require(
+                    kind == "jpeg"
+                    and values == {"artist": "Creator"}
+                    and set(removals)
+                    == {"latitude", "longitude", "altitude", "imageDirection"},
+                    "missed privacy or credit",
+                )
+                for field, value in (
+                    ("Make", "Lab"),
+                    ("Model", "Atlas"),
+                    ("Software", "Draft"),
+                    ("Orientation", 6),
+                ):
+                    require(
+                        value in m.tags_for(tags[a], field).values()
+                        and value in m.tags_for(tags[b], field).values(),
+                        "source defaults changed",
+                    )
+                require(
+                    "Test" in m.tags_for(tags[a], "Artist").values()
+                    and "Creator" in m.tags_for(tags[b], "Artist").values(),
+                    "lost credit",
+                )
+            elif name == "removal":
                 require(
                     kind == "jpeg" and not values and removals == ["software"],
                     "unplanned removal",
@@ -767,8 +799,9 @@ def verify_series(private, root, workspace):
             preserved=True,
         )
     report["readback"] = dict(
-        files=11,
-        media=11,
+        files=12,
+        media=12,
+        versionRestored=True,
         rejected=2,
         workflows=results,
         manualPNG=4,

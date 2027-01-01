@@ -382,6 +382,19 @@ class _Drive {
           'only-software',
         );
       }
+      if (group == 'reopen') {
+        check(
+          q.patch.values.length == 1 &&
+              q.patch.values['artist'] == 'Creator' &&
+              q.patch.removals.containsAll({
+                'latitude',
+                'longitude',
+                'altitude',
+                'imageDirection',
+              }),
+          'privacy-applied',
+        );
+      }
       await shot('$group-result');
       if (out.integrity.needsAcknowledgment) {
         check(!c.canExport, 'held-$group');
@@ -410,6 +423,7 @@ class _Drive {
       records.add({
         'group': group,
         'id': s.id,
+        'processing': out.id,
         'source': s.sourceDigest,
         'name': out.outputDisplayName,
         'digest': out.outputDigest,
@@ -520,6 +534,80 @@ class _Drive {
     );
     await shot('final-home');
     await repeatedBatches();
+    // The import is already complete. Navigate through the production
+    // project list and history using the copy previously sent to Files.
+    final savedId = records[1]['id'] as String;
+    MediaSession project() => c.sessions.singleWhere((s) => s.id == savedId);
+    final prior = project().processing!;
+    await c.savePreset('Byline', MetadataPatch(values: {'artist': 'Creator'}));
+    c.dismissMessage();
+    await tap('openSettings');
+    await tap('editingDefaults');
+    await tap('defaultPreset');
+    await tap('choice_1');
+    await waitFor(() => !c.busy && c.defaultPreset?.name == 'Byline');
+    await driver.pump(const Duration(milliseconds: 450));
+    await tap('setting_removeLocation');
+    await tap('choice_1');
+    await waitFor(() => !c.busy && c.preferences.removeLocation);
+    await shot('reopen-default');
+    await tap('settingsDestinationBack');
+    await tap('localProjectsRow');
+    final retained = key('localProject_$savedId');
+    await waitFor(() => retained.evaluate().isNotEmpty);
+    await shot('project-list');
+    await tap('retained-project', finder: retained);
+    await waitFor(
+      () =>
+          c.selected?.id == savedId &&
+          key('primaryresultAction').evaluate().isNotEmpty,
+    );
+    await shot('previous');
+    await tap('primaryresultAction');
+    await waitFor(
+      () => find.text('Default preset · Byline').evaluate().isNotEmpty,
+    );
+    await shot('new-draft');
+    check(
+      c.selected?.processing?.id == prior.id && project().previous.isEmpty,
+      'draft-only',
+    );
+    await export('reopen');
+    final next = project().processing!;
+    check(
+      next.id != prior.id &&
+          project().previous.single.id == prior.id &&
+          next.outputDigest != prior.outputDigest &&
+          c.unconfirmedSaves.isEmpty &&
+          !c.hasWorkToResume,
+      'saved-new-version',
+    );
+    await tap('openSettings');
+    await tap('activityRow');
+    await tap('versionDetails');
+    final earlier = key('version_${prior.id}');
+    await waitFor(() => earlier.evaluate().isNotEmpty);
+    await shot('versions');
+    await tap('previous-version', finder: earlier);
+    await shot('confirm-version');
+    await tap('confirm-version', finder: find.text('Check and reopen'));
+    await waitFor(
+      () => !c.busy && find.text('Compare copies').evaluate().isNotEmpty,
+    );
+    await shot('checked-version');
+    final restored = project();
+    check(
+      restored.processing?.id == prior.id &&
+          restored.processing?.outputDigest == prior.outputDigest &&
+          restored.previous.single.id == next.id &&
+          restored.processing?.needsRecheck == false &&
+          c.sessions.length == 11 &&
+          c.selected == null &&
+          c.queue.isEmpty &&
+          c.unconfirmedSaves.isEmpty &&
+          !c.hasWorkToResume,
+      'switched-and-retained',
+    );
   }
 
   Future<void> goHome() async {

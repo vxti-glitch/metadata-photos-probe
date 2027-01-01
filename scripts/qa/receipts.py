@@ -572,7 +572,10 @@ def verify(directory, job, summary):
             )
         if mode == "Workflows":
             expect(
-                result["files"] == 11
+                result["files"] == result["media"] == 12
+                and result["versionRestored"] is True
+                and result["workflows"]["reopen"]["removed"] == 4
+                and result["workflows"]["reopen"]["fields"] == 1
                 and result["repeated"]["files"] == 8
                 and result["repeated"]["fields"] >= 130
                 and result["repeated"]["shifted"] == 4
