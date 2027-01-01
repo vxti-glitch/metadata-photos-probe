@@ -105,6 +105,23 @@ def corpus(root):
             "partial/Unsupported.webp",
         )
     }
+    with m.Image.open(root / "tall.jpg") as frame:
+        stamps = m.Image.Exif()
+        stamps[0x0132] = "1997:06:14 15:22:01"
+        stamps[0x8769] = {
+            0x9003: "1998:06:14 14:22:01",
+            0x9004: "1999:06:14 13:22:01",
+        }
+        frame.save(root / "different.jpg", quality=90, exif=stamps)
+    for dest, names in (
+        ("odd", ("blue.png", "tall.jpg")),
+        ("conflict", ("blue.png", "tall.jpg", "different.jpg", "h.mp4")),
+    ):
+        (root / dest).mkdir()
+        for name in names:
+            case = f"{dest}/{name}"
+            shutil.copyfile(root / name, root / case)
+            original[case] = m.digest(root / case)
     (root / "expected.json").write_text(json.dumps(original))
     move = ["blue.png", "tall.jpg", "h.mp4", "u.mov", "slim.png"]
     for i in range(50):
@@ -423,6 +440,96 @@ def independent(private, root, workspace):
     print("QA_CHECK verified-batch")
 
 
+def separate_batches(multi, originals, manifests, workspace, root):
+    inputs = []
+    require(
+        [r["group"] for r in multi] == ["odd"] * 2 + ["conflict"] * 4,
+        "wrong consecutive batches",
+    )
+    for label in ("plan", "processing"):
+        require(
+            len({r[label] for r in multi if r[label]}) == 6, "reused plan or output"
+        )
+    for group, sink in (("odd", "copies"), ("conflict", "saved")):
+        rows = [r for r in multi if r["group"] == group]
+        require(
+            Counter(r["source"] for r in rows)
+            == Counter(
+                value for key, value in originals.items() if key.startswith(group + "/")
+            ),
+            "wrong batch sources",
+        )
+        require(
+            Counter(r["name"] for r in rows)
+            == Counter(f.name for f in (root / sink).iterdir() if f.is_file()),
+            "extra delivered copy",
+        )
+        for r in rows:
+            state = manifests[r["id"]]
+            output = state["processing"]
+            require(
+                not state["history"]
+                and state["sourceSHA256"] == r["source"]
+                and output["outputSHA256"] == r["digest"]
+                and output["outputDisplayName"] == r["name"]
+                and output["planID"] == r["plan"]
+                and output["id"] == r["processing"],
+                "stale batch receipt",
+            )
+            project = workspace / r["id"]
+            source = m.local(project, state["sourceName"], r["source"])
+            m.local(project, output["outputName"], r["digest"])
+            copy = m.local(root / sink, r["name"], r["digest"])
+            inputs.append((r, source, copy))
+    tags = m.independent_tags([p for _, a, b in inputs for p in (a, b)])
+    profiles = {}
+    fields = 0
+    conflicting = 0
+    for r, a, b in inputs:
+        profile = v.validate_plan(r)
+        require(
+            profile == profiles.setdefault(r["group"], profile), "shared values drifted"
+        )
+        kind = r["kind"]
+        require(
+            m.digest(a) != m.digest(b)
+            and not m.differences(m.media(a, kind), m.media(b, kind)),
+            "repeated media changed or untouched",
+        )
+        values = r["patch"]["values"]
+        if kind == "mp4":
+            result = m.check_movie(a, b, values, [], tags[a], tags[b], False)
+            require(v.v.track_tables(a) == v.v.track_tables(b), "timeline changed")
+        else:
+            if r["source"] == originals["conflict/different.jpg"]:
+                conflicting += 1
+                for key, stamp in (
+                    ("ModifyDate", "1997:06:14 15:22:01"),
+                    ("DateTimeOriginal", "1998:06:14 14:22:01"),
+                    ("CreateDate", "1999:06:14 13:22:01"),
+                ):
+                    require(
+                        stamp in m.tags_for(tags[a], key).values()
+                        and stamp not in m.tags_for(tags[b], key).values(),
+                        "unresolved dates",
+                    )
+            result = m.check_picture(values, [], tags[a], tags[b], False)
+        require(set(result["fields"]) == set(values), "unverified repeat field")
+        fields += len(values)
+    require(conflicting == 1, "missing date control")
+    return dict(
+        batches=2,
+        files=6,
+        fields=fields,
+        interrupted=2,
+        retained=2,
+        conflicting=conflicting,
+        unique=True,
+        formats=dict(Counter(r["kind"] for r in multi)),
+        status=dict(Counter(r["status"] for r in multi)),
+    )
+
+
 def verify_series(private, root, workspace):
     report = observe(private, root)
     require(report["workflows"]["events"][-1][1] == "complete", "driver stopped early")
@@ -430,6 +537,7 @@ def verify_series(private, root, workspace):
     for label, expected in originals.items():
         require(m.digest(root / label) == expected, "source changed during session")
     records = json.loads((root / "series.json").read_bytes())
+    multi = json.loads((root / "multi.json").read_bytes())
     require(
         [row["group"] for row in records] == ["video", "removal", "partial"],
         "missing workflow",
@@ -445,7 +553,7 @@ def verify_series(private, root, workspace):
             for key, body in db.execute("SELECT id,body FROM manifests")
         }
     require(
-        set(manifests) == {r["id"] for r in records} and len(manifests) == 3,
+        set(manifests) == {r["id"] for r in records + multi} and len(manifests) == 9,
         "unexpected project",
     )
     expected_sources = {
@@ -538,7 +646,12 @@ def verify_series(private, root, workspace):
             preserved=True,
         )
     report["readback"] = dict(
-        files=3, media=3, rejected=2, workflows=results, manualPNG=4
+        files=9,
+        media=9,
+        rejected=2,
+        workflows=results,
+        manualPNG=4,
+        repeated=separate_batches(multi, originals, manifests, workspace, root),
     )
     (private / "checks.json").write_text(json.dumps(report))
     print("QA_CHECK verified-consecutive")

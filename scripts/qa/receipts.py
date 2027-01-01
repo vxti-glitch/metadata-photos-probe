@@ -477,7 +477,13 @@ def verify(directory, job, summary):
             )
         if mode == "Workflows":
             expect(
-                result["files"] >= 3
+                result["files"] == 9
+                and result["repeated"]["files"] == 6
+                and result["repeated"]["fields"] >= 100
+                and result["repeated"]["interrupted"] == 2
+                and result["repeated"]["retained"] == 2
+                and result["repeated"]["conflicting"] == 1
+                and result["repeated"]["unique"] is True
                 and result["rejected"] >= 2
                 and result["manualPNG"] == 4,
                 "partial batch and PNG text",

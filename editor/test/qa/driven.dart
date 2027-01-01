@@ -42,6 +42,7 @@ Future<void> driveDisposableApp(String phase, String root) async {
 // termination into the lost-reply window even when simctl takes 45s.
 class _DelayedReply extends NativeMediaBridge {
   int committed = 0;
+  int? stopAt;
   Future<void> Function()? onHeld;
   @override
   Future<MediaSession> executePlan({
@@ -62,7 +63,7 @@ class _DelayedReply extends NativeMediaBridge {
       sourceDigest: sourceDigest,
       automaticSave: automaticSave,
     );
-    if (++committed == 4) {
+    if (++committed == (stopAt ?? 4) && onHeld != null) {
       await onHeld!();
     }
     return receipt;
@@ -73,7 +74,7 @@ class _Drive {
   _Drive(this.driver, this.phase, this.root);
   final LiveWidgetController driver;
   late final c = EditorController(
-    phase == 'checkpoint' || phase == 'profile'
+    phase == 'checkpoint' || phase == 'profile' || phase == 'workflows'
         ? _DelayedReply()
         : NativeMediaBridge(),
   );
@@ -425,17 +426,7 @@ class _Drive {
         ],
       });
       file('series.json').writeAsStringSync(jsonEncode(records), flush: true);
-      await tap('backToHome');
-      await waitFor(
-        () =>
-            key('browseFiles').evaluate().isNotEmpty ||
-            key('discardDraft').evaluate().isNotEmpty,
-      );
-      if (key('discardDraft').evaluate().isNotEmpty) await tap('discardDraft');
-      await waitFor(
-        () => c.selected == null && key('browseFiles').evaluate().isNotEmpty,
-      );
-      c.dismissMessage();
+      await goHome();
     }
 
     await open('video');
@@ -527,6 +518,238 @@ class _Drive {
       'consecutive',
     );
     await shot('final-home');
+    await repeatedBatches();
+  }
+
+  Future<void> goHome() async {
+    await tap('backToHome');
+    await waitFor(
+      () =>
+          key('browseFiles').evaluate().isNotEmpty ||
+          key('discardDraft').evaluate().isNotEmpty,
+    );
+    if (key('discardDraft').evaluate().isNotEmpty) await tap('discardDraft');
+    await waitFor(
+      () => c.selected == null && key('browseFiles').evaluate().isNotEmpty,
+    );
+    c.dismissMessage();
+  }
+
+  Future<void> repeatedBatches() async {
+    final delayed = c.bridge as _DelayedReply;
+    final all = <String>{for (final s in c.sessions) s.id};
+    final archive = <Map<String, Object?>>[];
+    for (final group in ['odd', 'conflict']) {
+      final cancel = group == 'conflict';
+      final count = cancel ? 4 : 2;
+      final sink = cancel ? 'saved' : 'copies';
+      final theme = cancel ? 'dark' : 'light';
+      final start = delayed.committed;
+      final started = all.length;
+      stage('import-$group');
+      file('source').writeAsStringSync(group);
+      await tap('browseFiles');
+      await waitFor(
+        () =>
+            !c.busy &&
+            c.sessions.length == started + count &&
+            key('primaryeditAction').evaluate().isNotEmpty,
+      );
+      check(
+        c.isBatchMode && c.pendingImport == null && c.selected != null,
+        'new-$group',
+      );
+      final selected = c.selected!.id;
+      await shot('$group-editor');
+      await tap('openSettings');
+      await tap('appearanceRow');
+      await tap('theme-$theme', finder: key('appearance_$theme'));
+      await waitFor(() => c.appearance == theme);
+      await shot('$group-appearance');
+      await tap('settingsDestinationBack');
+      await tap('settingsBackButton');
+      await waitFor(
+        () => key('primaryeditAction').hitTestable().evaluate().isNotEmpty,
+      );
+      check(
+        c.selected?.id == selected && c.isBatchMode && c.appearance == theme,
+        'retained-$group',
+      );
+      await shot('$group-return');
+      await tap('primaryeditAction');
+      await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
+      await shot('$group-review');
+      final held = Completer<void>();
+      final release = Completer<void>();
+      if (cancel) {
+        delayed.stopAt = start + 2;
+        delayed.onHeld = () async {
+          held.complete();
+          await release.future.timeout(const Duration(seconds: 130));
+        };
+      }
+      await tap('primaryreviewAction');
+      stage('start-$group');
+      if (cancel) {
+        try {
+          await waitFor(
+            () =>
+                held.isCompleted &&
+                c.queueRunningCount == 1 &&
+                key('cancel').evaluate().isNotEmpty,
+            seconds: 100,
+          );
+          check(
+            c.queue.length == count &&
+                c.queueCompletedCount == 1 &&
+                c.queueWaitingCount == 2,
+            'half-committed',
+          );
+          await Scrollable.ensureVisible(
+            key('cancel').evaluate().single,
+            alignment: .5,
+          );
+          await waitFor(
+            () => key('cancel').hitTestable().evaluate().length == 1,
+          );
+          await shot('before-cancel');
+          await driver.tap(key('cancel'));
+          await waitFor(() => c.cancellationRequested);
+          await shot('stop-request');
+        } finally {
+          release.complete();
+        }
+        stage('reconcile');
+        await waitFor(
+          () => !c.busy && key('openRecovery').evaluate().isNotEmpty,
+        );
+        await shot('stop-complete');
+        check(
+          c.queueCompletedCount == 1 &&
+              c.queueWaitingCount == 2 &&
+              c.queueAttentionCount == 1 &&
+              c.completedCopies.length == 1,
+          'delayed-receipt',
+        );
+        final plans = [for (final r in c.queue) r.planId];
+        final names = [for (final r in c.queue) r.reservedName];
+        await tap('openRecovery');
+        await waitFor(() => find.text('Check copy').evaluate().isNotEmpty);
+        await shot('stop-held');
+        await tap('check-existing', finder: find.text('Check copy'));
+        await waitFor(() => !c.busy && c.queueCompletedCount == 2);
+        check(
+          c.completedCopies.length == 2 &&
+              c.queueWaitingCount == 2 &&
+              delayed.committed == start + 2 &&
+              c.queueAttentionCount == 0,
+          'verified-existing',
+        );
+        await shot('stop-verified');
+        await tap('resumeWaiting');
+        stage('finish-series');
+        await waitFor(
+          () => !c.busy && c.queueCompletedCount == count,
+          seconds: 120,
+        );
+        check(
+          c.queue.asMap().entries.every(
+            (e) =>
+                e.value.planId == plans[e.key] &&
+                e.value.reservedName == names[e.key],
+          ),
+          'stable-plan',
+        );
+        await shot('stop-resumed');
+        await tap('close-recovery', finder: find.byTooltip('Back').last);
+        await waitFor(
+          () => key('backToHome').hitTestable().evaluate().length == 1,
+        );
+      }
+      await waitFor(
+        () => !c.busy && c.queueCompletedCount == count,
+        seconds: 120,
+      );
+      final copies = c.completedCopies;
+      check(
+        !c.hasWorkToResume &&
+            copies.length == count &&
+            c.queue.length == count &&
+            delayed.committed == start + count &&
+            c.queue.every(
+              (r) =>
+                  r.attempt == 1 &&
+                  r.matches(copies.singleWhere((s) => s.id == r.sessionId)),
+            ) &&
+            copies.every((s) => all.add(s.id)) &&
+            all.length == c.sessions.length,
+        'exact-$group',
+      );
+      await shot('$group-finished');
+      file('sink').writeAsStringSync(sink);
+      await c.deliverCopies(
+        Destination.files,
+        copies,
+        acknowledgedIds: {
+          for (final s in copies)
+            if (s.processing!.integrity.needsAcknowledgment) s.processing!.id,
+        },
+      );
+      check(
+        copies.every(
+              (s) =>
+                  c.receipts
+                      .where(
+                        (r) =>
+                            r.output == s.processing!.id &&
+                            r.outcome == SaveOutcome.saved &&
+                            r.destination == Destination.files,
+                      )
+                      .length ==
+                  1,
+            ) &&
+            c.unconfirmedSaves.isEmpty,
+        'one-each-$group',
+      );
+      archive.addAll([
+        for (final s in copies)
+          {
+            'group': group,
+            'plan': c.queue.singleWhere((r) => r.sessionId == s.id).planId,
+            'processing': s.processing!.id,
+            'id': s.id,
+            'name': s.processing!.outputDisplayName,
+            'kind': s.inspection.kind.name,
+            'digest': s.processing!.outputDigest,
+            'source': s.sourceDigest,
+            'status': s.processing!.integrity.status.name,
+            'patch': c.queue
+                .singleWhere((r) => r.sessionId == s.id)
+                .patch
+                .toMap(),
+            'limitations': s.processing!.integrity.limitations,
+            'unavailable': [
+              for (final k in s.processing!.integrity.checks)
+                if (k.status == 'notChecked') k.name,
+            ],
+            'rejected': [
+              for (final k in s.processing!.integrity.checks)
+                if (k.status == 'failed' || k.status == 'warning') k.name,
+            ],
+          },
+      ]);
+      file('multi.json').writeAsStringSync(jsonEncode(archive), flush: true);
+      await shot('$group-saved');
+      await goHome();
+      await shot('$group-home');
+    }
+    check(
+      archive.length == 6 &&
+          c.sessions.length == 9 &&
+          c.appearance == 'dark' &&
+          !c.hasWorkToResume,
+      'batch-series',
+    );
   }
 
   Future<void> assignNames() async {
