@@ -43,6 +43,18 @@ class Scratch(unittest.TestCase):
 
 
 class Isolation(Scratch):
+    def test_powershell_and_python_launchers_accept_the_same_modes(self):
+        for scope, modes in (
+            ("local", local.MODES),
+            ("remote", controller.REMOTE_MODES),
+        ):
+            script = (local.ROOT / f"run-{scope}-qa.ps1").read_text(encoding="utf8")
+            declaration = re.search(r"ValidateSet\(([^)]+)\)", script)
+            self.assertIsNotNone(declaration)
+            self.assertCountEqual(re.findall(r"'(\w+)'", declaration[1]), modes)
+        self.assertIn("Diagnostics", controller.REMOTE_MODES)
+        self.assertIn("Controls", controller.REMOTE_MODES)
+
     def test_all_command_plans_have_checks(self):
         for m in local.MODES:
             self.assertGreaterEqual(len(local.local_plan(m)), 3)
