@@ -470,6 +470,12 @@ def verify(directory, job, summary):
             and inspector["confirmedHandoffs"] == 1
             and not inspector["manualFiles"]
             and not inspector["fromLibrary"]
+            and inspector["previewChecks"] == 1
+            and all(
+                ["CHECK", f"{order}-{kind}-size"] in tests["inspector"]["markers"]
+                for order in ("original", "swapped")
+                for kind in ("movie", "image")
+            )
             and ["JOURNEY", "observe-no-export"] in tests["inspector"]["markers"]
             and ["JOURNEY", "compare-and-swap"] in tests["inspector"]["markers"],
             "inspection changed projects or did not compare",
@@ -479,6 +485,7 @@ def verify(directory, job, summary):
             and movie["fromLibrary"] == movie["manualFiles"] == 1
             and movie["confirmedHandoffs"] == 2
             and movie["fields"] >= inspector["fields"] + 17
+            and movie["previewChecks"] == 2
             and ["JOURNEY", "library-to-files"] in tests["movie"]["markers"],
             "Photos MP4 cancel then manual export",
         )

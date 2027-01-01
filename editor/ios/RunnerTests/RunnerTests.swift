@@ -1301,6 +1301,30 @@ class RunnerTests: XCTestCase {
     }
   }
 
+  func testMoviePreviewUsesInteriorFrameForFadeIn() async throws {
+    for ext in ["mov", "mp4"] {
+      let source = folder.appendingPathComponent("leader.\(ext)")
+      let png = folder.appendingPathComponent("still-\(ext).png")
+      // Generated grayscale frame zero is black. At 1/4 second (7.5
+      // frames), both adjacent frames are bright even after H.264 loss.
+      try await syntheticMP4(source, fileType: ext == "mov" ? .mov : .mp4, frames: 30)
+      let digest = try WholeFileDigest.sha256(source)
+      let saved = await InspectionReport.moviePreview(source, output: png)
+      XCTAssertTrue(saved)
+      let imageSource = try XCTUnwrap(CGImageSourceCreateWithURL(png as CFURL, nil))
+      let frame = try XCTUnwrap(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
+      var pixel = [UInt8](repeating: 0, count: 4)
+      try pixel.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+        let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1,
+          bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(frame, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      }
+      XCTAssertGreaterThan(pixel[0], 24, "The preview was black for \(ext)")
+      XCTAssertEqual(try WholeFileDigest.sha256(source), digest)
+    }
+  }
+
   func testRealMoviePreviewAndStreamReportDoNotAlterSamples() async throws {
     for ext in ["mov","mp4"] {
       let provider = folder.appendingPathComponent("inspection.\(ext)")

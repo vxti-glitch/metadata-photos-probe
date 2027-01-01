@@ -33,9 +33,24 @@ final class PickerTests: JourneyBase {
         return false
     }
 
+    private func openSources(_ name: String) {
+        // A returning Flutter route can still expose the previous activation
+        // point during the slide. Use the media card's current visible bounds.
+        XCTAssertTrue(item("File information").waitForNonExistence(timeout: 12))
+        let card = see(home, name)
+        let files = see("Browse Files", name + "-anchor", exact: true)
+        XCTAssertTrue(card.isHittable && files.isHittable)
+        let target = card.frame.intersection(app.frame)
+        XCTAssertGreaterThan(target.height, 0)
+        XCTAssertLessThan(target.midY, files.frame.minY)
+        let point = CGVector(dx: target.midX - app.frame.minX, dy: target.midY - app.frame.minY)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+        print("QA_TAP \(name)")
+        see("Choose a source", name + "-sheet")
+    }
+
     private func pickerSource(_ photos: Bool) {
-        tap(home, "choose")
-        see("Choose a source", "source")
+        openSources("choose")
         tap(photos ? "Original photos and videos" : "Choose from your device", "source-picked")
     }
 
@@ -506,7 +521,7 @@ final class PickerTests: JourneyBase {
     func testInspectOriginalAndCompareWithoutProjects() {
         activate()
         defer { app.terminate() }
-        tap(home, "choose-inspection")
+        openSources("choose-inspection")
         tap("Inspect in Photos", "observe")
         chooseMovie("reading")
         if !item("File information").waitForExistence(timeout: 3) {
@@ -529,7 +544,7 @@ final class PickerTests: JourneyBase {
         XCTAssertTrue(item("Review report").waitForNonExistence(timeout: 10))
         goBack("Back", name: "dismiss-report", destination: home)
         print("QA_JOURNEY observe-no-export")
-        tap(home, "choose-files")
+        openSources("choose-files")
         tap("Inspect files", "compare-files")
         chooseSample("TestCard", compare: true)
         see("File information", "dual-inspector", timeout: 40)
@@ -540,6 +555,8 @@ final class PickerTests: JourneyBase {
         let second = first == "TestCard.png" ? "TestFilm.mp4" : "TestCard.png"
         see("A · " + first, "first-file")
         see("B · " + second, "second-file")
+        see("576 × 1024", "original-movie-size")
+        see("1125 × 2436", "original-image-size")
         moment("differences")
         tap("Swap files", "swap")
         // Wait for both updated semantic labels, independent of tap latency.
@@ -547,6 +564,8 @@ final class PickerTests: JourneyBase {
         see("B · " + first, "new-right")
         XCTAssertFalse(item("A · " + first).exists)
         XCTAssertFalse(item("B · " + second).exists)
+        see("576 × 1024", "swapped-movie-size")
+        see("1125 × 2436", "swapped-image-size")
         moment("swapped")
         goBack("Back", name: "close-comparison", destination: home)
         print("QA_JOURNEY compare-and-swap")

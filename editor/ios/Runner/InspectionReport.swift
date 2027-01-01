@@ -128,10 +128,26 @@ struct InspectionReport {
     }
 
     static func moviePreview(_ url: URL, output: URL) async -> Bool {
-        let generator = AVAssetImageGenerator(asset: localAsset(url))
+        let asset = localAsset(url)
+        let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 512, height: 512)
-        guard let frame = try? await generator.image(at: .zero).image, !Task.isCancelled,
+        // A fade or leader can leave the opening frame black. Keep the
+        // request close to the start, with a bounded decode window.
+        var thumbnail: CGImage?
+        if let duration = try? await asset.load(.duration),
+           duration.seconds.isFinite, duration.seconds > 0.12, !Task.isCancelled {
+            let time = CMTime(seconds: min(0.6, duration.seconds / 4), preferredTimescale: 600)
+            generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
+            generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 30)
+            thumbnail = try? await generator.image(at: time).image
+        }
+        if thumbnail == nil && !Task.isCancelled {
+            generator.requestedTimeToleranceBefore = .positiveInfinity
+            generator.requestedTimeToleranceAfter = .positiveInfinity
+            thumbnail = try? await generator.image(at: .zero).image
+        }
+        guard let frame = thumbnail, !Task.isCancelled,
               frame.width <= 512, frame.height <= 512,
               let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(destination, frame, nil)

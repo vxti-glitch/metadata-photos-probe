@@ -11,10 +11,31 @@ from collections import Counter
 from pathlib import Path
 from uuid import UUID
 
+import numpy as np
 import verify as v
 
 m = v.m
 require = m.require
+
+
+def require_movie_preview(shots, phase):
+    # The Lab movie starts black, then shows a mint rectangle on purple.
+    # Observe the captured UI, independently of the app's preview path.
+    names = ["summary"] if phase == "inspector" else ["editor", "review"]
+    for name in names:
+        with m.Image.open(shots / f"{phase}-{name}.png") as image:
+            rgb = image.convert("RGB").resize((270, 580))
+        r, g, b = np.asarray(rgb, dtype=np.int16)[70:245].transpose(2, 0, 1)
+        purple = (
+            (b - r > 48) & (b - g > 46) & (r > 35) & (r < 125) & (g > 28) & (g < 110)
+        )
+        mint = (
+            (g - r > 60) & (g - b > 22) & (r > 50) & (r < 153) & (b > 126) & (b < 228)
+        )
+        require(
+            purple.sum() > 100 and mint.sum() > 100, f"missing {phase}-{name} preview"
+        )
+    return len(names)
 
 
 def inspect(data, lab, phase, external):
@@ -285,5 +306,9 @@ if __name__ == "__main__":
         "separate fixture container required",
     )
     info[phase] = inspect(root, private, phase, other / "Documents")
+    if phase in ("inspector", "movie"):
+        info[phase]["previewChecks"] = require_movie_preview(
+            private.parent / "qa-public" / "screens", phase
+        )
     summary.write_text(json.dumps(info))
     print("QA_CHECK", phase + "-readback")
