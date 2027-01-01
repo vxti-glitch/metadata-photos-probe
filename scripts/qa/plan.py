@@ -5,6 +5,13 @@ from pathlib import Path
 
 
 def matrix(mode):
+    if mode == "Recovery":
+        return {
+            "include": [
+                dict(host="macos-15", lane="interruption", mode="Driven", timeout=43),
+                dict(host="macos-15", lane="series", mode="Workflows", timeout=40),
+            ]
+        }
     if mode == "Inventory":
         return {
             "include": [
@@ -24,6 +31,7 @@ def matrix(mode):
         "Pickers": ["simulator"],
         "Journeys": ["simulator"],
         "Driven": ["simulator"],
+        "Workflows": ["simulator"],
     }
     if mode not in lanes:
         raise ValueError("Unknown QA mode")

@@ -46,7 +46,7 @@ case "$QA_LANE" in
    fi
    ;;
  sanitizers) source scripts/qa/diagnostics.sh ;;
- simulator) source scripts/qa/simulator.sh ;;
+ simulator|series|interruption) source scripts/qa/simulator.sh ;;
  release) source scripts/qa/release.sh ;;
  *) exit 2 ;;
 esac

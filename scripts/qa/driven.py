@@ -74,6 +74,37 @@ def corpus(root):
             "-movflags",
             "+faststart",
         )
+    # The only media exposed to the automation provider are generated controls.
+    for case in ("partial", "video", "removal"):
+        (root / case).mkdir()
+    shutil.copyfile(root / "h.mp4", root / "video" / "Motion.mp4")
+    shutil.copyfile(root / "blue.png", root / "partial" / "Canvas.png")
+    (root / "partial" / "Damaged.jpg").write_bytes(
+        b"\xff\xd8\xff\xe1\x01\x00Exif\x00\x00"
+    )
+    (root / "partial" / "Unsupported.webp").write_bytes(b"RIFF\x04\x00\x00\x00WEBP")
+    remove_path = root / "removal" / "Archive.jpg"
+    # Keep this control self-contained: known orientation, unrelated EXIF,
+    # no location and no other tag store.
+    with m.Image.open(root / "tall.jpg") as frame:
+        tags = m.Image.Exif()
+        tags[0x010F] = "Lab"
+        tags[0x0110] = "Atlas"
+        tags[0x0112] = 6
+        tags[0x0131] = "Draft"
+        tags[0x013B] = "Test"
+        frame.save(remove_path, quality=92, exif=tags)
+    original = {
+        case: m.digest(root / case)
+        for case in (
+            "video/Motion.mp4",
+            "partial/Canvas.png",
+            "removal/Archive.jpg",
+            "partial/Damaged.jpg",
+            "partial/Unsupported.webp",
+        )
+    }
+    (root / "expected.json").write_text(json.dumps(original))
     move = ["blue.png", "tall.jpg", "h.mp4", "u.mov", "slim.png"]
     for i in range(50):
         src = root / move[i % 5]
@@ -151,7 +182,7 @@ def drive(sim, app, private, root, phase):
         require(re.fullmatch("[a-z-]+", name), "unapproved label")
         run(*sim, "io", device, "screenshot", "--type=png", sub / f"qa-{name}.png")
 
-    mode = "--qa-reset" if phase == "checkpoint" else "--qa-offline"
+    mode = "--qa-offline" if phase == "restart" else "--qa-reset"
     with (private / ("movie-" + phase + ".txt")).open("wb") as stream:
         recording = subprocess.Popen(
             [
@@ -167,11 +198,11 @@ def drive(sim, app, private, root, phase):
         )
         try:
             time.sleep(0.65)
-            run(*sim, "launch", device, app, mode, "--qa-drive-" + phase)
+            run(*sim, "launch", device, app, mode, "--qa-drive-" + phase, limit=120)
             index = 0
             while time.monotonic() - started < 900:
                 if not events.is_file():
-                    require(time.monotonic() - started < 65, "missing engine startup")
+                    require(time.monotonic() - started < 145, "missing engine startup")
                     time.sleep(0.1)
                     continue
                 records = events.read_bytes().split(b"\n")[:-1]
@@ -184,7 +215,7 @@ def drive(sim, app, private, root, phase):
                     )
                     if name == "interrupt" and phase == "checkpoint":
                         require(3 <= count < 50, "termination timing")
-                        run(*sim, "terminate", device, app)
+                        run(*sim, "terminate", device, app, limit=155)
                         print("QA_JOURNEY interrupted-processing")
                         return
                     print("QA_STEP", name, ms, count, flush=True)
@@ -338,12 +369,119 @@ def independent(private, root, workspace):
     print("QA_CHECK verified-batch")
 
 
+def verify_series(private, root, workspace):
+    report = observe(private, root)
+    require(report["workflows"]["events"][-1][1] == "complete", "driver stopped early")
+    originals = json.loads((root / "expected.json").read_bytes())
+    for label, expected in originals.items():
+        require(m.digest(root / label) == expected, "source changed during session")
+    records = json.loads((root / "series.json").read_bytes())
+    require(
+        [row["group"] for row in records] == ["video", "removal", "partial"],
+        "missing workflow",
+    )
+    db_path = m.local(workspace, "workspace-v2.sqlite")
+    with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+        require(
+            db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
+            "invalid journal",
+        )
+        manifests = {
+            key: json.loads(body)
+            for key, body in db.execute("SELECT id,body FROM manifests")
+        }
+    require(
+        set(manifests) == {r["id"] for r in records} and len(manifests) == 3,
+        "unexpected project",
+    )
+    expected_sources = {
+        "video": "video/Motion.mp4",
+        "partial": "partial/Canvas.png",
+        "removal": "removal/Archive.jpg",
+    }
+    require(len(list((root / "solo").iterdir())) == 3, "duplicate output")
+    results = {}
+    for r in records:
+        name = r["group"]
+        summary = manifests[r["id"]]
+        require(
+            not summary["history"]
+            and summary["processing"]["outputDisplayName"] == r["name"],
+            "unplanned versions",
+        )
+        a = m.local(workspace / r["id"], summary["sourceName"], r["source"])
+        b = m.local(root / "solo", r["name"], r["digest"])
+        require(
+            m.digest(a)
+            == originals[expected_sources[name]]
+            == summary["sourceSHA256"]
+            != m.digest(b)
+            == summary["processing"]["outputSHA256"],
+            "source-output mismatch",
+        )
+        kind = r["kind"]
+        values, removals = r["patch"]["values"], r["patch"]["removals"]
+        require(
+            not m.differences(m.media(a, kind), m.media(b, kind)), "failed preservation"
+        )
+        tags = m.independent_tags([a, b])
+        require(
+            not r["rejected"] and r["status"] in {"verified", "incomplete"},
+            "accepted invalid proof",
+        )
+        if name == "video":
+            require(
+                kind == "mp4" and values["software"] == "Studio 2.0",
+                "missing manual change",
+            )
+            v.validate_plan(r)
+            result = m.check_movie(a, b, values, removals, tags[a], tags[b], False)
+            require(v.v.track_tables(a) == v.v.track_tables(b), "changed timeline")
+        else:
+            if name == "removal":
+                require(
+                    kind == "jpeg" and not values and removals == ["software"],
+                    "unplanned removal",
+                )
+                for field, value in (
+                    ("Make", "Lab"),
+                    ("Model", "Atlas"),
+                    ("Artist", "Test"),
+                    ("Orientation", 6),
+                ):
+                    require(
+                        value in m.tags_for(tags[a], field).values()
+                        and value in m.tags_for(tags[b], field).values(),
+                        "lost retained field",
+                    )
+            else:
+                require(
+                    kind == "png" and not removals and not m.tags_for(tags[a], "Model"),
+                    "missing screen",
+                )
+                v.validate_plan(r)
+            result = m.check_picture(values, removals, tags[a], tags[b], False)
+        require(
+            set(result["fields"]) == set(values) | set(removals), "unverified field"
+        )
+        results[name] = dict(
+            kind=kind,
+            status=r["status"],
+            fields=len(values),
+            removed=len(removals),
+            preserved=True,
+        )
+    report["readback"] = dict(files=3, media=3, rejected=2, workflows=results)
+    (private / "checks.json").write_text(json.dumps(report))
+    print("QA_CHECK verified-consecutive")
+
+
 if __name__ == "__main__":
     device, app, step = sys.argv[1:]
     require(
         os.environ.get("EDITOR_CI_HOST") == "github-hosted"
         and os.environ.get("EDITOR_REMOTE_QA") == "1"
-        and os.environ.get("QA_LANE") == "simulator",
+        and os.environ.get("QA_LANE") in ("simulator", "series", "interruption"),
         "disposable Simulator only",
     )
     sim = ["xcrun", "simctl"]
@@ -376,7 +514,9 @@ if __name__ == "__main__":
         corpus(root)
     elif step == "verify":
         independent(private, root, base / "MediaWorkspace2")
-    elif step in {"checkpoint", "restart"}:
+    elif step == "verify-series":
+        verify_series(private, root, base / "MediaWorkspace2")
+    elif step in {"checkpoint", "restart", "workflows"}:
         drive(sim, app, private, root, step)
     else:
         raise ValueError("Unknown stage")

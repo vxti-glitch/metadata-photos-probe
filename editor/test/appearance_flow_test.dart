@@ -4,11 +4,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/license_gate.dart';
 import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/settings_destinations.dart';
+
+import 'package:metadata_editor/support/diagnostics_screen.dart';
 
 import 'fake_media_bridge.dart';
 import 'license_gate_test.dart' show FakeLicenseBridge, active;
@@ -38,6 +41,61 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   if (capture) setUpAll(loadAssets);
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+  for (final (index, scale) in [(0, 2.0), (1, 1.0), (3, 1.7), (8, 2.0)]) {
+    testWidgets(
+      'Diagnostics protects the error label and copy action at ${displays[index].$1} x $scale',
+      (t) async {
+        configure(
+          t,
+          displays[index],
+          dark: index.isOdd,
+          scale: scale,
+          reduce: true,
+          bold: true,
+          index: index,
+        );
+        final c = EditorController(FakeMediaBridge());
+        addTearDown(c.dispose);
+        await c.initialize();
+        c.recordError('Integrity verification mismatch');
+        c.dismissMessage();
+        final key = GlobalKey();
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: AppTheme.lightTheme(),
+              darkTheme: AppTheme.darkTheme(),
+              home: DiagnosticsSettingsPage(controller: c),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final action = find.widgetWithText(TextButton, 'Copy error');
+        await Scrollable.ensureVisible(t.element(action), alignment: .6);
+        await t.pumpAndSettle();
+        final error = t.takeException();
+        if (capture) {
+          await frame(
+            t,
+            key,
+            'error-${displays[index].$1}',
+            folder: 'diagnostics',
+          );
+        }
+        final title = t.getRect(find.text('Recent errors'));
+        final copy = t.getRect(action);
+        expect(copy.right, lessThanOrEqualTo(displays[index].$1 - 24));
+        expect(title.width, greaterThanOrEqualTo(70 * scale));
+        expect(copy.overlaps(title), isFalse);
+        expect(error, isNull);
+        expect(action.hitTestable(), findsOneWidget);
+      },
+      variant: ios,
+    );
+  }
+
   for (final (index, scale) in [
     (1, 1.0),
     (0, 1.0),
@@ -107,9 +165,15 @@ void main() {
           expect(c.appearance, 'light');
           await press(t, 'appearance_system');
           expect(c.appearance, 'system');
-          await t.drag(find.byType(Scrollable).last, const Offset(0, -400));
-          await t.pumpAndSettle();
           final toggle = find.byKey(const Key('haptics'));
+          if (toggle.evaluate().isEmpty) {
+            await t.scrollUntilVisible(
+              toggle,
+              112,
+              scrollable: find.byType(Scrollable).last,
+            );
+            await t.pumpAndSettle();
+          }
           await Scrollable.ensureVisible(t.element(toggle), alignment: .5);
           await t.pumpAndSettle();
           await snap('switches');

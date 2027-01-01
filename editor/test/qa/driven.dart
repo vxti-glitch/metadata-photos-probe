@@ -15,6 +15,7 @@ import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/license_gate.dart';
 import 'package:metadata_editor/media_bridge.dart';
+import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
 
@@ -37,10 +38,45 @@ Future<void> driveDisposableApp(String phase, String root) async {
   }
 }
 
+// Hold one real native reply after the durable commit. This forces the
+// termination into the lost-reply window even when simctl takes 45s.
+class _LostReply extends NativeMediaBridge {
+  int committed = 0;
+  void Function()? onHeld;
+  @override
+  Future<MediaSession> executePlan({
+    required String sessionId,
+    required String planId,
+    required int attempt,
+    required MetadataPatch patch,
+    required String expectedName,
+    required String sourceDigest,
+    required bool automaticSave,
+  }) async {
+    final receipt = await super.executePlan(
+      sessionId: sessionId,
+      planId: planId,
+      attempt: attempt,
+      patch: patch,
+      expectedName: expectedName,
+      sourceDigest: sourceDigest,
+      automaticSave: automaticSave,
+    );
+    if (++committed == 4) {
+      onHeld!();
+      await Future<void>.delayed(const Duration(seconds: 210));
+      throw TimeoutException('Lost reply test was not interrupted');
+    }
+    return receipt;
+  }
+}
+
 class _Drive {
   _Drive(this.driver, this.phase, this.root);
   final LiveWidgetController driver;
-  final c = EditorController(NativeMediaBridge());
+  late final c = EditorController(
+    phase == 'checkpoint' ? _LostReply() : NativeMediaBridge(),
+  );
   final String phase;
   final String root;
   int memory({bool peak = false}) {
@@ -194,7 +230,7 @@ class _Drive {
         ),
       ),
     );
-    if (phase == 'checkpoint') {
+    if (phase == 'checkpoint' || phase == 'workflows') {
       await waitFor(() => find.byType(EditableText).evaluate().length == 1);
       await shot('welcome');
       await tap('enter', finder: find.byType(EditableText));
@@ -223,6 +259,8 @@ class _Drive {
         await checkpoint();
       case 'restart':
         await recover();
+      case 'workflows':
+        await workflows();
       default:
         throw StateError('Unsupported phase');
     }
@@ -232,6 +270,221 @@ class _Drive {
     );
     await driver.pump(const Duration(milliseconds: 680));
     event('complete');
+  }
+
+  Future<void> workflows() async {
+    check(
+      c.sessions.isEmpty && c.appearance == 'dark' && !c.automaticSave,
+      'fresh-workspace',
+    );
+    final model = (await loadCameraProfiles()).firstWhere(
+      (p) => p.id == 'apple-iphone-15-pro-max',
+    );
+    check(
+      await c.saveCameras(
+        CameraLibrary(primary: model.id, lens: model.cameras.first.id),
+      ),
+      'primary-camera',
+    );
+    final records = <Map<String, Object?>>[];
+    Future<void> open(String group) async {
+      file('source').writeAsStringSync(group);
+      stage('select-$group');
+      await tap('browseFiles');
+      if (group == 'partial') {
+        await waitFor(() => !c.busy && c.pendingImport != null);
+        check(
+          c.pendingImport!.ids.length == 1 &&
+              c.pendingImport!.errors.isNotEmpty &&
+              c.selected == null,
+          'isolated-rejection',
+        );
+        await shot('partial');
+        await tap('incompleteImport');
+        await waitFor(() => key('openPrepared').evaluate().isNotEmpty);
+        await shot('rejected');
+        await tap('openPrepared');
+      }
+      await waitFor(
+        () =>
+            !c.busy &&
+            c.selected != null &&
+            key('primaryeditAction').evaluate().isNotEmpty,
+      );
+      check(
+        c.pendingImport == null &&
+            !c.isBatchMode &&
+            c.selected!.processing == null &&
+            c.sessions.length == records.length + 1,
+        'selected-$group',
+      );
+      await shot('$group-editor');
+    }
+
+    Future<void> replaceField(String name, String text) async {
+      await tap(name);
+      final editable = find.descendant(
+        of: key(name),
+        matching: find.byType(EditableText),
+      );
+      await waitFor(() => editable.evaluate().length == 1);
+      final state = driver.state<EditableTextState>(editable);
+      state.updateEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        ),
+      );
+      await driver.pump(const Duration(milliseconds: 420));
+      check(state.widget.controller.text == text, 'manual-$name');
+      await shot('$name-typing');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await driver.pump(const Duration(milliseconds: 480));
+    }
+
+    Future<void> export(String group) async {
+      await tap('primaryeditAction');
+      await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
+      await shot('$group-review');
+      await tap('primaryreviewAction');
+      stage('processing-$group');
+      await waitFor(
+        () =>
+            !c.busy &&
+            c.selected?.processing != null &&
+            key('exportFiles').evaluate().isNotEmpty,
+        seconds: 100,
+      );
+      final s = c.selected!, out = s.processing!, q = c.queue.single;
+      check(
+        q.matches(s) &&
+            q.finished &&
+            !out.integrity.hasMismatch &&
+            !out.needsRecheck,
+        'plan-$group',
+      );
+      if (group == 'video') {
+        check(
+          q.patch.values['software'] == 'Studio 2.0' &&
+              q.patch.values['model'] == model.model &&
+              q.patch.values['make'] == 'Apple',
+          'manual-movie',
+        );
+      }
+      if (group == 'removal') {
+        check(
+          q.patch.removals.length == 1 &&
+              q.patch.removals.single == 'software' &&
+              q.patch.values.isEmpty,
+          'only-software',
+        );
+      }
+      await shot('$group-result');
+      if (out.integrity.needsAcknowledgment) {
+        check(!c.canExport, 'held-$group');
+        await tap('acknowledge');
+        await waitFor(() => c.acknowledged && c.canExport);
+        await shot('$group-accepted');
+      }
+      check(c.canExport && !c.preferences.confirmSave, 'ready-$group');
+      file('sink').writeAsStringSync('solo');
+      await tap('exportFiles');
+      await waitFor(
+        () =>
+            !c.busy &&
+            c.receipts.any(
+              (r) =>
+                  r.output == out.id &&
+                  r.outcome == SaveOutcome.saved &&
+                  r.destination == Destination.files,
+            ),
+      );
+      check(
+        c.receipts.where((r) => r.output == out.id).length == 1,
+        'one-copy-$group',
+      );
+      await shot('$group-saved');
+      records.add({
+        'group': group,
+        'id': s.id,
+        'source': s.sourceDigest,
+        'name': out.outputDisplayName,
+        'digest': out.outputDigest,
+        'kind': s.inspection.kind.name,
+        'patch': q.patch.toMap(),
+        'status': out.integrity.status.name,
+        'limitations': out.integrity.limitations,
+        'unavailable': [
+          for (final k in out.integrity.checks)
+            if (k.status == 'notChecked') k.name,
+        ],
+        'rejected': [
+          for (final k in out.integrity.checks)
+            if (k.status == 'failed' || k.status == 'warning') k.name,
+        ],
+      });
+      file('series.json').writeAsStringSync(jsonEncode(records), flush: true);
+      await tap('backToHome');
+      await waitFor(
+        () =>
+            key('browseFiles').evaluate().isNotEmpty ||
+            key('discardDraft').evaluate().isNotEmpty,
+      );
+      if (key('discardDraft').evaluate().isNotEmpty) await tap('discardDraft');
+      await waitFor(
+        () => c.selected == null && key('browseFiles').evaluate().isNotEmpty,
+      );
+      c.dismissMessage();
+    }
+
+    await open('video');
+    await tap('manualEditing');
+    await driver.pump(const Duration(milliseconds: 520));
+    await tap('advancedMetadata');
+    await driver.pump(const Duration(milliseconds: 540));
+    await replaceField('software', 'Studio 2.0');
+    await tap('undoEdit');
+    await driver.pump(const Duration(milliseconds: 260));
+    check(
+      driver.widget<TextField>(key('software')).controller!.text !=
+          'Studio 2.0',
+      'undo-manual',
+    );
+    await tap('redoEdit');
+    await driver.pump(const Duration(milliseconds: 260));
+    check(
+      driver.widget<TextField>(key('software')).controller!.text ==
+          'Studio 2.0',
+      'redo-manual',
+    );
+    await export('video');
+    await c.setAppearance('light');
+    await open('removal');
+    await tap('manualEditing');
+    await driver.pump(const Duration(milliseconds: 470));
+    await tap('privacyScrubFromManual');
+    await tap('expand-camera', finder: find.text('Camera and software'));
+    await driver.pump(const Duration(milliseconds: 370));
+    await tap('remove-software');
+    await shot('select-software');
+    await tap('removalOnly');
+    await shot('removal-only');
+    await tap('applyPrivacyScrub');
+    await driver.pump(const Duration(milliseconds: 460));
+    await export('removal');
+    await open('partial');
+    await c.setAppearance('dark');
+    await shot('partial-dark');
+    await export('partial');
+    check(
+      records.length == 3 &&
+          c.sessions.length == 3 &&
+          c.queueCompletedCount == 1 &&
+          !c.hasWorkToResume &&
+          c.unconfirmedSaves.isEmpty,
+      'consecutive',
+    );
+    await shot('final-home');
   }
 
   Future<void> checkpoint() async {
@@ -291,7 +544,7 @@ class _Drive {
     await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
     await shot('review');
     var notified = false;
-    void changed() {
+    (c.bridge as _LostReply).onHeld = () {
       if (!notified && c.queueCompletedCount >= 3 && c.queueRunningCount == 1) {
         notified = true;
         file('plan.json').writeAsStringSync(
@@ -300,9 +553,7 @@ class _Drive {
         );
         event('interrupt', c.queueCompletedCount);
       }
-    }
-
-    c.addListener(changed);
+    };
     await tap('primaryreviewAction');
     stage('begin-writes');
     await waitFor(
@@ -310,7 +561,7 @@ class _Drive {
       seconds: 175,
     );
     // The parent must terminate this process while more jobs are outstanding.
-    await Future<void>.delayed(const Duration(seconds: 24));
+    await Future<void>.delayed(const Duration(seconds: 195));
     throw TimeoutException('Process not interrupted');
   }
 
@@ -351,8 +602,8 @@ class _Drive {
     frozen('restart');
     event('recovered', c.queueCompletedCount);
     check(
-      c.queueCompletedCount >= 3 &&
-          c.queueWaitingCount > 0 &&
+      c.queueCompletedCount == 4 &&
+          c.queueWaitingCount == 46 &&
           c.queueAttentionCount == 0,
       'unfinished',
     );

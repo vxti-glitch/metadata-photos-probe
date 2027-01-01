@@ -12,7 +12,7 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Admission|Pickers|Journeys|Driven|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Admission|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Admission ]]; then
@@ -27,10 +27,12 @@ phase wire python3 "$QA_ROOT/scripts/generate-editor-wire.py" --check --dart "$q
 phase format "$qa_sdk/dart" format --output=none --set-exit-if-changed lib test
 phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
 entry=test/simulator_flow.dart
-if [[ "$QA_MODE" == Driven ]]; then entry=test/qa/drive_main.dart; fi
+runtime="26.2"
+if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
+if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows ]]; then entry=test/qa/drive_main.dart; fi
 phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
-destination="$(python3 "$QA_ROOT/scripts/select-simulator.py" 26.2 2>"$QA_PRIVATE/selection.log")"
+destination="$(python3 "$QA_ROOT/scripts/select-simulator.py" "$runtime" 2>"$QA_PRIVATE/selection.log")"
 device="${destination##*id=}"
 app_path="$qa_derived/Build/Products/Debug-iphonesimulator/Runner.app"
 target=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug
@@ -61,15 +63,18 @@ ui_run() {
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/$lane.log" 1 "$name" || qa_failed=1
   phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
 }
-if [[ "$QA_MODE" == Driven ]]; then
+if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows ]]; then
+  stages=(checkpoint restart)
+  verify=verify
+  if [[ "$QA_MODE" == Workflows ]]; then stages=(workflows); verify=verify-series; fi
   phase drive-seed python3 "$qa_path/driven.py" "$device" "$qa_app" seed
-  for lane in checkpoint restart; do
+  for lane in "${stages[@]}"; do
     phase "$lane" python3 "$qa_path/driven.py" "$device" "$qa_app" "$lane" || qa_failed=1
     phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
     if [[ "$qa_failed" == 1 ]]; then break; fi
   done
   if [[ "$qa_failed" == 0 ]]; then
-    phase independent python3 "$qa_path/driven.py" "$device" "$qa_app" verify || qa_failed=1
+    phase independent python3 "$qa_path/driven.py" "$device" "$qa_app" "$verify" || qa_failed=1
   fi
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"

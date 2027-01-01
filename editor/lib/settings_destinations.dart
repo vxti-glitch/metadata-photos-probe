@@ -149,9 +149,12 @@ class SettingsItem extends StatelessWidget {
             // A fixed icon or checkmark stays aligned even at Dynamic Type
             // sizes. Only variable-width content may need a separate line.
             final scale = MediaQuery.textScalerOf(context).scale(15) / 15;
-            final stackTrailing = trailing is Row
-                ? constraints.maxWidth < 70 + 155 * scale
-                : toggle != null && constraints.maxWidth < 103 + 124 * scale;
+            final stackTrailing = switch (trailing) {
+              Row() => constraints.maxWidth < 70 + 155 * scale,
+              TextButton() => constraints.maxWidth < 72 + 175 * scale,
+              Switch() => constraints.maxWidth < 103 + 124 * scale,
+              _ => false,
+            };
             final details = Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [

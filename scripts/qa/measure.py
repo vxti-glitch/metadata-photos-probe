@@ -76,6 +76,7 @@ if read("code-coverage"):
     if not ios["Runner"]["covered"]:
         raise ValueError("Missing app Swift coverage")
 if (
-    os.environ["QA_MODE"] not in ("Admission", "Driven") and not summary["launchProbe"]
+    os.environ["QA_MODE"] not in ("Admission", "Driven", "Workflows")
+    and not summary["launchProbe"]
 ) or not summary["codeSign"]["identity"]:
     raise ValueError("Missing simulator proof")
