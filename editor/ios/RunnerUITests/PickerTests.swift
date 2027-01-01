@@ -157,7 +157,7 @@ final class PickerTests: JourneyBase {
             moment("result")
             let export = see("Export to Files", "export")
             if !export.isEnabled {
-                let accept = untilHittable("I accept the stated", "acknowledge", tries: 12)
+                let accept = untilHittable("I accept these limitations", "acknowledge", tries: 12)
                 moment("checks")
                 accept.tap()
                 XCTAssertTrue(export.isEnabled)

@@ -19,6 +19,7 @@ MediaSession fixture({
     model: 'Test Camera',
   ),
   bool failedCheck = false,
+  List<String>? limitations,
   Map<String, String> additionalMetadata = const {},
   Map<String, String> additionalStructure = const {},
 }) {
@@ -76,7 +77,8 @@ MediaSession fixture({
                   ),
               ],
               status == IntegrityStatus.incomplete
-                  ? ['Opaque metadata semantics are not qualified.']
+                  ? limitations ??
+                        ['Opaque metadata semantics are not qualified.']
                   : [],
             ),
           ),

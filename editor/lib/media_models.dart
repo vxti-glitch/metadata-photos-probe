@@ -211,6 +211,16 @@ class IntegrityReport {
   final IntegrityStatus status;
   final List<IntegrityCheck> checks;
   final List<String> limitations;
+
+  // Only shorten known native caveats. The review always retains the full
+  // report, and unfamiliar warnings must remain visible before approval.
+  String limitationSummary(String original) => switch (original) {
+    'Opaque EXIF maker notes and XMP fields not exposed by ImageIO are not fully qualified; this result cannot certify arbitrary originals.' => 'Some camera and editing tags can’t be checked. Compare the details with the original.',
+    'Opaque PNG eXIf/TIFF tags, maker notes and SubIFD graphs are not fully qualified; this result cannot certify arbitrary originals.' => 'Some embedded photo details can’t be checked. Compare them with the original.',
+    'HEIC iloc/iinf/iref/iprp item graph, primary item, transformations, tiles, auxiliary images, depth and HDR gain maps require an independent full HEIF verifier.' => 'Check the image, depth effects and HDR against the original. These may differ.',
+    'Track signatures do not prove preservation of all opaque container atoms, edit-list semantics, Dolby Vision/HDR side data, metadata namespaces or AVFoundation-invisible tracks.' => 'Some tracks and tags can’t be checked. Compare playback, edits and HDR with the original.',
+    _ => original,
+  };
   bool get hasMismatch =>
       status == IntegrityStatus.mismatch ||
       checks.any(

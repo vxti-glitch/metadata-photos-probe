@@ -151,10 +151,18 @@ extension _ProcessingReport on _MetadataFormState {
               style: TextStyle(color: AppTheme.of(context).error, fontSize: 13),
             ),
           ],
-          if (hasWarning || controller.preferences.expandChecks)
+          if (hasWarning ||
+              needsAck ||
+              isMismatch ||
+              controller.preferences.expandChecks)
             _integritySummary(output.integrity, output.id),
           if (needsAck) ...[
-            const SizedBox(height: 12),
+            if (output.integrity.limitations.isEmpty)
+              const Footnote(
+                'Some checks couldn’t run. Review the details before saving.',
+              ),
+            for (final text in output.integrity.limitations)
+              Footnote(output.integrity.limitationSummary(text)),
             Material(
               color: Colors.transparent,
               child: CheckboxListTile(
@@ -165,15 +173,8 @@ extension _ProcessingReport on _MetadataFormState {
                     ? null
                     : (v) => controller.acknowledge(v ?? false),
                 title: const Text(
-                  'I accept the stated preservation limitations',
+                  'I accept these limitations',
                   style: TextStyle(fontSize: 13),
-                ),
-                subtitle: Text(
-                  output.integrity.limitations.join('\n'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.of(context).muted,
-                  ),
                 ),
               ),
             ),

@@ -328,6 +328,9 @@ class _SaveScreenState extends State<SaveScreen> {
     final active = chosen.contains(output.id);
     final needs = output.integrity.needsAcknowledgment;
     final warning = output.integrity.hasAdditionalDetailsWarning;
+    final fullDetails = output.integrity.limitations.where(
+      (text) => output.integrity.limitationSummary(text) != text,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -368,7 +371,19 @@ class _SaveScreenState extends State<SaveScreen> {
                 if (warning)
                   const Footnote('Other details may also have changed.'),
                 for (final limitation in output.integrity.limitations)
-                  Footnote(limitation),
+                  Footnote(output.integrity.limitationSummary(limitation)),
+                if (fullDetails.isNotEmpty)
+                  ExpansionTile(
+                    key: Key('technicalLimitations_${output.id}'),
+                    initiallyExpanded: c.preferences.expandChecks,
+                    tilePadding: EdgeInsets.zero,
+                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                    title: const Text(
+                      'Technical details',
+                      style: TextStyle(fontSize: 14),
+                    ),
+                    children: [for (final text in fullDetails) Footnote(text)],
+                  ),
                 for (final check in output.integrity.checks.where(
                   (k) => c.preferences.expandChecks || k.status != 'passed',
                 ))
