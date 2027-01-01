@@ -111,6 +111,8 @@ final class MapInteractionTests: XCTestCase {
             picker.view.frame = CGRect(origin: .zero, size: size)
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
+                picker.overrideUserInterfaceStyle = style
+                host.view.updateTraitsIfNeeded()
                 for scale in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
                     picker.traitOverrides.preferredContentSizeCategory = scale
                     picker.view.updateTraitsIfNeeded()

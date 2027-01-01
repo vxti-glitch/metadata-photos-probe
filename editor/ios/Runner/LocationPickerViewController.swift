@@ -12,7 +12,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
     private let onSelect: (CLLocationCoordinate2D?) -> Void
     private var mapView: MKMapView!
     private var annotation: MKPointAnnotation?
-    private let instructionView = UIView()
+    private let instructionView = UIScrollView()
     private let pinHint = "Tap to drop a pin. Touch and hold to drag it. Search needs internet."
     private let instructionLabel = UILabel()
     private var search: MKLocalSearch?
@@ -40,6 +40,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         mapView = MKMapView(frame: view.bounds)
         mapView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         mapView.delegate = self
+        mapView.insetsLayoutMarginsFromSafeArea = false
         mapView.accessibilityHint = "Tap the map to place a location pin."
         view.addSubview(mapView)
         searchBar.delegate = self
@@ -61,6 +62,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             searchBar.topAnchor.constraint(equalTo: guide.topAnchor, constant: 8),
+            searchBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
             searchBar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
             searchBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -12),
             locate.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 8),
@@ -68,7 +70,6 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
             locate.widthAnchor.constraint(equalToConstant: 46),
             locate.heightAnchor.constraint(equalToConstant: 46)
         ])
-        mapView.layoutMargins = UIEdgeInsets(top: 118, left: 12, bottom: 64, right: 12)
 
         let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         mapView.addGestureRecognizer(gesture)
@@ -96,15 +97,31 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         instructionLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(instructionView)
         instructionView.addSubview(instructionLabel)
+        instructionView.contentInsetAdjustmentBehavior = .never
+        instructionView.isDirectionalLockEnabled = true
+        instructionLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        let content = instructionView.contentLayoutGuide
+        let frame = instructionView.frameLayoutGuide
+        // Let a short coordinate fit its text. Longer announcements at
+        // accessibility sizes scroll without covering the whole map.
+        let fit = frame.heightAnchor.constraint(equalTo: content.heightAnchor)
+        fit.priority = .defaultHigh
+        let third = frame.heightAnchor.constraint(lessThanOrEqualTo: guide.heightAnchor, multiplier: 1.0 / 3)
+        third.priority = UILayoutPriority(850)
+        let touchRoom = frame.topAnchor.constraint(greaterThanOrEqualTo: locate.bottomAnchor, constant: 56)
+        touchRoom.priority = UILayoutPriority(980)
+        let minimum = frame.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimum.priority = UILayoutPriority(990)
         NSLayoutConstraint.activate([
-            instructionView.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
-            instructionView.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            instructionView.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            instructionView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            instructionLabel.leadingAnchor.constraint(equalTo: instructionView.leadingAnchor, constant: 14),
-            instructionLabel.trailingAnchor.constraint(equalTo: instructionView.trailingAnchor, constant: -14),
-            instructionLabel.topAnchor.constraint(equalTo: instructionView.topAnchor, constant: 10),
-            instructionLabel.bottomAnchor.constraint(equalTo: instructionView.bottomAnchor, constant: -10)
+            fit, third, touchRoom, minimum,
+            instructionView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            instructionView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
+            instructionView.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -16),
+            content.widthAnchor.constraint(equalTo: frame.widthAnchor),
+            instructionLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            instructionLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            instructionLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            instructionLabel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10)
         ])
 
         if let lat = initialLat, let lng = initialLng, abs(lat) <= 90, abs(lng) <= 180 {
@@ -112,6 +129,16 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
             setPin(at: coord)
             mapView.setRegion(MKCoordinateRegion(center: coord, latitudinalMeters: 2000, longitudinalMeters: 2000), animated: false)
         }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Keep the map's attribution and built-in controls clear of both panels.
+        let space = view.safeAreaLayoutGuide.layoutFrame
+        let top = max(0, locate.frame.maxY - view.bounds.minY + 8)
+        let bottom = max(0, view.bounds.maxY - instructionView.frame.minY + 8)
+        let margins = UIEdgeInsets(top: top, left: space.minX + 12, bottom: bottom, right: view.bounds.maxX - space.maxX + 12)
+        if mapView.layoutMargins != margins { mapView.layoutMargins = margins }
     }
 
     @objc private func cancelTapped() {
@@ -161,6 +188,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
     }
 
     private func message(_ text: String) {
+        instructionView.setContentOffset(.zero, animated: false)
         instructionLabel.text = text
         instructionView.accessibilityLabel = text
         UIAccessibility.post(notification: .announcement, argument: text)
