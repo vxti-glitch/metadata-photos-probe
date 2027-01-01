@@ -122,6 +122,28 @@ def reason(error):
     return "unknown"
 
 
+def inspect_individual_png(root, source):
+    folder = root / "field-only"
+    outputs = {key: m.local(folder, key + ".png") for key in STILL}
+    m.require(
+        len(outputs) == 33 and set(outputs.values()) == set(folder.iterdir()),
+        "uncounted single fields",
+    )
+    tags = m.independent_tags([source, *outputs.values()])
+    reference = m.media(source, "png")
+    for key, current in outputs.items():
+        m.require(
+            not m.differences(reference, m.media(current, "png")),
+            "single media changed",
+        )
+        proof = m.check_picture(
+            {key: STILL[key]}, [], tags[source], tags[current], False
+        )
+        m.require(set(proof["fields"]) == {key}, "missed field")
+    print("QA_CHECK PNG-single-readback-33")
+    return len(outputs)
+
+
 def inspect(root, files):
     folder = root / "field-edits"
     planned = requests()
@@ -202,6 +224,7 @@ def inspect(root, files):
             "uncounted field outputs",
         )
     return dict(
+        isolatedPNG=inspect_individual_png(root, files["S00"]),
         failures=failures,
         writes=writes,
         removals=removals,
