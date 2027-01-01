@@ -70,6 +70,18 @@ def nameOf(environment, test):
     return name or environment
 
 
+def lane_label(lane, host):
+    if host == "macos-26" and lane in {
+        "native",
+        "corpus",
+        "interruption",
+        "simulator",
+        "presentation",
+    }:
+        return lane + "-26"
+    return lane
+
+
 def compile_results(folder):
     campaign = load(folder / "campaign.json")
     src = campaign["source"]
@@ -138,13 +150,7 @@ def compile_results(folder):
         info = read(d / "inventory.json")
         lane = info.get("QA_LANE", "unknown")
         job_name = lane + " / " + info.get("QA_HOST", "")
-        if info.get("QA_HOST") == "macos-26" and lane in {
-            "native",
-            "corpus",
-            "interruption",
-            "simulator",
-        }:
-            lane += "-26"
+        lane = lane_label(lane, info.get("QA_HOST"))
         summary = read(d / "summary.json")
         tests = read(d / "tests.json")
         metrics = read(d / "metrics.json")

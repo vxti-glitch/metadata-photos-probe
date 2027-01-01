@@ -166,8 +166,8 @@ def verify_windows(w, local, campaign):
             "fixture coverage",
         )
     if "visual" in stages:
-        from local import TOOLS
         from contrast import compare_baseline
+        from local import TOOLS
 
         # Older controls predate this gate. Bind the comparison to the tested branch.
         if campaign["source"]["dirty"]:

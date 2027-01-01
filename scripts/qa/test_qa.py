@@ -1266,6 +1266,17 @@ class Events(Scratch):
             local.save(folder / "run.json", here)
             self.assertRaises(ValueError, controller.validate, folder, SHA, "All")
 
+    def test_every_all_lane_has_its_own_receipts_and_visual_namespace(self):
+        import report
+
+        labels = [
+            report.lane_label(row["lane"], row["host"])
+            for row in matrix("All")["include"]
+        ]
+        self.assertEqual(sorted(labels), sorted(set(labels)))
+        self.assertIn("presentation", labels)
+        self.assertIn("presentation-26", labels)
+
     def test_report_does_not_inherit_stale_success(self):
         import report
 
