@@ -75,9 +75,34 @@ final class MapInteractionTests: XCTestCase {
 
     func testLargestTextLeavesRoomForAnInteractiveMap() throws {
         let layouts: [(String, CGFloat, CGFloat)] = [("compact", 320, 460), ("wide", 667, 288), ("regular", 393, 524)]
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         for (name, width, height) in layouts {
             let size = CGSize(width: width, height: height)
             let picker = LocationPickerViewController(initialLat: nil, initialLng: nil) { _ in XCTFail("No point applied") }
+            // Attach to a real hierarchy so UIKit propagates appearance and
+            // font metrics. Render the unscaled content, excluding window chrome.
+            let holder = UIView(frame: CGRect(origin: .zero, size: size))
+            holder.center = CGPoint(x: host.view.bounds.midX, y: host.view.bounds.midY)
+            holder.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
+            host.view.addSubview(holder)
+            host.addChild(picker)
+            holder.addSubview(picker.view)
+            picker.didMove(toParent: host)
+            defer {
+                picker.willMove(toParent: nil)
+                picker.view.removeFromSuperview()
+                picker.removeFromParent()
+                holder.removeFromSuperview()
+            }
             let label = try status(picker)
             let panel = try XCTUnwrap(label.superview)
             let locate = try XCTUnwrap(picker.view.subviews.compactMap { $0 as? UIButton }.first)
@@ -85,11 +110,15 @@ final class MapInteractionTests: XCTestCase {
             let hint = label.text ?? ""
             picker.view.frame = CGRect(origin: .zero, size: size)
             for style in [UIUserInterfaceStyle.light, .dark] {
-                picker.view.overrideUserInterfaceStyle = style
+                window.overrideUserInterfaceStyle = style
                 for scale in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
-                    let category = UITraitCollection(preferredContentSizeCategory: scale)
-                    picker.view.traitOverrides.preferredContentSizeCategory = scale
-                    label.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: category)
+                    picker.traitOverrides.preferredContentSizeCategory = scale
+                    picker.view.updateTraitsIfNeeded()
+                    label.updateTraitsIfNeeded()
+                    XCTAssertEqual(label.traitCollection.userInterfaceStyle, style)
+                    XCTAssertEqual(label.traitCollection.preferredContentSizeCategory, scale)
+                    if scale == .large { XCTAssertLessThan(label.font.pointSize, 20) }
+                    else { XCTAssertGreaterThan(label.font.pointSize, 35) }
                     let condition = [name, style == .dark ? "dark" : "light", scale == .large ? "regular" : "largest"].joined(separator: "-")
                     for text in [hint, "Location access is off. Drop a pin or use coordinates. You can also change access in Settings."] {
                         label.text = text

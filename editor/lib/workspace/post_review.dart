@@ -30,7 +30,14 @@ class CompareCopy extends StatefulWidget {
 class _CompareCopyState extends State<CompareCopy> {
   OutputReview? actual;
   bool busy = false, failed = false, changed = true;
-  String query = '';
+  final filter = TextEditingController();
+
+  @override
+  void dispose() {
+    filter.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -57,8 +64,15 @@ class _CompareCopyState extends State<CompareCopy> {
   }
 
   Widget copyPreview(Uint8List? picture) {
-    Widget missing() => const Center(
-      child: Text('Preview unavailable', textAlign: TextAlign.center),
+    Widget missing() => ColoredBox(
+      color: AppTheme.of(context).raised,
+      child: Center(
+        child: Text(
+          'No preview',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppTheme.of(context).muted),
+        ),
+      ),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
@@ -90,11 +104,11 @@ class _CompareCopyState extends State<CompareCopy> {
     );
     final checks = output.integrity;
     final tags = actual?.tags ?? [];
+    final query = filter.text.trim().toLowerCase();
     final shown = tags
         .where(
-          (e) => '${e.group} ${e.name} ${e.value}'.toLowerCase().contains(
-            query.trim().toLowerCase(),
-          ),
+          (e) =>
+              '${e.group} ${e.name} ${e.value}'.toLowerCase().contains(query),
         )
         .toList();
     final remaining = {
@@ -114,34 +128,43 @@ class _CompareCopyState extends State<CompareCopy> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      MediaPreview(session: original, height: 145),
-                      const SectionLabel('Original'),
-                      Text(original.displayName),
-                      Footnote(original.inspection.sizeLabel),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      copyPreview(actual?.preview),
-                      const SectionLabel('Edited'),
-                      Text(output.outputDisplayName ?? 'Edited copy'),
-                      Footnote(output.inspection.sizeLabel),
-                    ],
-                  ),
-                ),
-              ],
+            LayoutBuilder(
+              builder: (context, box) {
+                final left = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    MediaPreview(session: original, height: 145),
+                    const SectionLabel('Original'),
+                    Text(original.displayName),
+                    Footnote(original.inspection.sizeLabel),
+                  ],
+                );
+                final right = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    copyPreview(actual?.preview),
+                    const SectionLabel('Edited'),
+                    Text(output.outputDisplayName ?? 'Edited copy'),
+                    Footnote(output.inspection.sizeLabel),
+                  ],
+                );
+                if (box.maxWidth <
+                    MediaQuery.textScalerOf(context).scale(16) * 15) {
+                  return Column(
+                    children: [left, const SizedBox(height: 12), right],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: left),
+                    const SizedBox(width: 12),
+                    Expanded(child: right),
+                  ],
+                );
+              },
             ),
+            const SizedBox(height: 12),
             InsetGroup(
               children: [
                 ExpansionTile(
@@ -212,31 +235,25 @@ class _CompareCopyState extends State<CompareCopy> {
                 const Footnote('No additional readable tags reported.'),
               if (tags.isNotEmpty) ...[
                 TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'Search remaining tags',
-                    prefixIcon: Icon(CupertinoIcons.search),
+                  controller: filter,
+                  decoration: InputDecoration(
+                    hintText: MediaQuery.textScalerOf(context).scale(16) > 25
+                        ? 'Search'
+                        : 'Search tags',
+                    prefixIcon: const Icon(CupertinoIcons.search),
                   ),
-                  onChanged: (text) => setState(() => query = text),
+                  onChanged: (_) => setState(() {}),
                 ),
                 if (shown.isEmpty) const Footnote('No matches.'),
-                ListView.builder(
-                  shrinkWrap: true,
-                  primary: false,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: shown.length,
-                  itemBuilder: (_, i) {
-                    final tag = shown[i];
-                    return ListTile(
-                      title: Text(tag.name),
-                      subtitle: SelectableText(tag.value),
-                      leading:
-                          Inspection.privacyCategory(tag.group, tag.name) ==
-                              null
-                          ? null
-                          : Icon(CupertinoIcons.eye, color: colors.accent),
-                    );
-                  },
-                ),
+                for (final tag in shown)
+                  ListTile(
+                    title: Text(tag.name),
+                    subtitle: SelectableText(tag.value),
+                    leading:
+                        Inspection.privacyCategory(tag.group, tag.name) == null
+                        ? null
+                        : Icon(CupertinoIcons.eye, color: colors.accent),
+                  ),
               ],
             ],
           ],
