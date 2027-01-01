@@ -278,7 +278,7 @@ final class WorkspaceLedger {
 
     func writeEditor(_ state: [String: Any]) throws {
         try NativeSessionStore.validateEditorState(state)
-        guard state["schemaVersion"] as? Int == 1,
+        guard NativeSessionStore.isVersionOne(state["schemaVersion"]),
               try Self.encode(state).count <= Self.maxRow else { throw NativeMediaError.invalidArgument }
         var settings = state
         for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs),("activity",Bucket.history)] {
@@ -298,7 +298,7 @@ final class WorkspaceLedger {
     func loadEditor() throws -> [String: Any] {
         guard let value = try read(.settings, "editor") else { return [:] }
         guard var state = try JSONSerialization.jsonObject(with: value) as? [String:Any],
-              state["schemaVersion"] as? Int == 1 else { throw NativeMediaError.storage }
+              NativeSessionStore.isVersionOne(state["schemaVersion"]) else { throw NativeMediaError.storage }
         for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs),("activity",Bucket.history)] {
             var records: [Any] = []
             for row in try entries(bucket) {

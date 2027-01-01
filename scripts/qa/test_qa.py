@@ -43,6 +43,36 @@ CHECK = dict(
 
 
 class LineReports(unittest.TestCase):
+    def test_committed_coverage_is_independent_of_later_edits(self):
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(local, "ROOT", Path(tmp)),
+            patch.object(local, "EDITOR", Path(tmp) / "editor"),
+        ):
+            root = Path(tmp)
+            app = root / "editor" / "lib"
+            app.mkdir(parents=True)
+            source = app / "sample.dart"
+            source.write_text("void f() {\n print(42);\n}\n", encoding="utf8")
+            local.git("init", "-q", cwd=root)
+            local.git("add", "editor/lib/sample.dart", cwd=root)
+            # Only the tree used by CI line checks matters. The temporary repo
+            # needs no network access, identity, commit hooks or signing settings.
+            tree = local.git("write-tree", cwd=root)
+            trace = root / "sample.lcov"
+            trace.write_text(
+                "SF:lib/sample.dart\nDA:2,1\nLF:1\nLH:1\nend_of_record\n",
+                encoding="utf8",
+            )
+            source.write_text("void f() {}\n", encoding="utf8")
+            (app / "second.dart").write_text("// later\n", encoding="utf8")
+            self.assertRaises(ValueError, local.coverage, [trace])
+            row = local.coverage([trace], tree)
+            self.assertEqual(row["covered"], 1)
+            self.assertEqual(row["absent"], [])
+            with self.assertRaises(ValueError):
+                local.coverage([trace], "HEAD")
+
     def test_archive_ignores_columns_noncode_and_unselected_sources(self):
         input = (
             "/a.swift:\n  1: *\n 2: 0\n 3: 10 [\n(1,4,0)\n]\n 4: 0\n/b.swift:\n 1: 20\n"
@@ -1359,14 +1389,14 @@ class Events(Scratch):
             EDITOR_REMOTE_QA="1",
         )
         with (
-            patch.dict(ready.os.environ, {}, clear=True),
+            patch.object(ready.os, "environ", {}),
             patch.object(ready, "wait", side_effect=TimeoutError),
             patch.object(ready.subprocess, "run") as run,
         ):
             self.assertRaises(TimeoutError, ready.ensure, d)
             run.assert_not_called()
         with (
-            patch.dict(ready.os.environ, env, clear=True),
+            patch.object(ready.os, "environ", env),
             patch.object(ready, "wait", side_effect=TimeoutError) as waiting,
             patch.object(ready.subprocess, "run") as run,
         ):

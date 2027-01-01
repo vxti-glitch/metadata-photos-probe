@@ -83,7 +83,7 @@ extension WorkspaceLedger {
         }
         guard let data = try read(.settings, "editor") else { return }
         guard var settings = try JSONSerialization.jsonObject(with: data) as? [String:Any],
-              settings["schemaVersion"] as? Int == 1 else { throw NativeMediaError.storage }
+              NativeSessionStore.isVersionOne(settings["schemaVersion"]) else { throw NativeMediaError.storage }
         if all {
             settings.removeValue(forKey: "selection")
             settings.removeValue(forKey: "rejectedJobs")

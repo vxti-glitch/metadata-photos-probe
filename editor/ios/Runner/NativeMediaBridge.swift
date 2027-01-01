@@ -182,27 +182,11 @@ final class NativeMediaBridge: NSObject {
             case WorkspaceWire.ShareDocument.method:
                 let request = try WorkspaceWire.ShareDocument(call.arguments)
                 let document = try WorkspaceDocument(kind: request.kind)
-                let token = try start { response in
-                    if let reply = response as? [String: Any] { result(WorkspaceWire.reply(reply)) }
-                    else { result(response) }
-                }
-                do {
-                    let output = try document.stage(request.payload)
-                    documentToRelease = (document, output)
-                    try presentShare(urls: [output], token: token)
-                } catch { finish(token, value: Self.flutterError(error)) }
+                try sendDocument(document, payload: request.payload, share: true, result: result)
             case WorkspaceWire.WriteDocument.method:
                 let request = try WorkspaceWire.WriteDocument(call.arguments)
                 let document = try WorkspaceDocument(kind: request.kind)
-                let token = try start { response in
-                    if let reply = response as? [String: Any] { result(WorkspaceWire.reply(reply)) }
-                    else { result(response) }
-                }
-                do {
-                    let output = try document.stage(request.payload)
-                    documentToRelease = (document, output)
-                    try presentExport(urls: [output], token: token)
-                } catch { finish(token, value: Self.flutterError(error)) }
+                try sendDocument(document, payload: request.payload, share: false, result: result)
             case WorkspaceWire.ReadDocument.method:
                 let request = try WorkspaceWire.ReadDocument(call.arguments)
                 let document = try WorkspaceDocument(kind: request.kind)
@@ -827,21 +811,27 @@ final class NativeMediaBridge: NSObject {
         return resources[index]
     }
 
+    private func sendDocument(_ document: WorkspaceDocument, payload: [String: Any],
+                              share: Bool, result: @escaping FlutterResult) throws {
+        let token = try start { response in
+            if let reply = response as? [String: Any] { result(WorkspaceWire.reply(reply)) }
+            else { result(response) }
+        }
+        task = Task {
+            do {
+                let output = try await document.stage(payload)
+                documentToRelease = (document, output)
+                try Task.checkCancellation()
+                if share { try presentShare(urls: [output], token: token) }
+                else { try presentExport(urls: [output], token: token) }
+                task = nil
+            } catch { finish(token, value: Self.flutterError(error)) }
+        }
+    }
+
     private func presentPresetImport(result: @escaping FlutterResult) throws {
         try presentSingleFile(types: [.json], result: result) { url in
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            var coordinationError: NSError?, readError: Error?, preset: [String: Any]?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { selected in
-                do {
-                    try NativeSessionStore.requireRegularFile(selected, maximumBytes: 32_768)
-                    guard let parsed = try JSONSerialization.jsonObject(with: Data(contentsOf: selected)) as? [String: Any] else { throw NativeMediaError.invalidArgument }
-                    try NativeSessionStore.validatePreset(parsed); preset = parsed
-                } catch { readError = error }
-            }
-            guard coordinationError == nil, readError == nil, let preset else { throw NativeMediaError.invalidArgument }
-            try Task.checkCancellation()
-            return preset
+            try await WorkspaceDocument.readLegacyPreset(url)
         }
     }
 

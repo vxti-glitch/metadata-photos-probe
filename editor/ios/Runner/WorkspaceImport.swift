@@ -167,27 +167,34 @@ final class ProviderLease: @unchecked Sendable {
     }
 
     func copy(_ input: URL, to output: URL, limit: Int64, progress: ImportFeedback?) async throws {
+        try await coordinated(input) { url in
+            try ProviderCopy.write(url, to: output, limit: limit, progress: progress)
+        }
+    }
+
+    func coordinated<T: Sendable>(_ input: URL, _ access: @Sendable (URL) throws -> T) async throws -> T {
         try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
-            try read(input, to: output, limit: limit, progress: progress)
-            try Task.checkCancellation()
+            return try read(input, access)
         }, onCancel: { self.coordinator.cancel() })
     }
 
-    private func read(_ input: URL, to output: URL, limit: Int64, progress: ImportFeedback?) throws {
+    private func read<T>(_ input: URL, _ access: (URL) throws -> T) throws -> T {
         let deadline = DispatchWorkItem { [weak self] in self?.timeout() }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180, execute: deadline)
         defer { deadline.cancel() }
         var coordinationError: NSError?
-        var copyError: Error?
+        var result: Result<T, Error>?
         coordinator.coordinate(readingItemAt: input, options: [], error: &coordinationError) { coordinated in
             lock.lock()
             done = true
             let stopped = expired
             lock.unlock()
             guard !stopped else { return }
-            do { try ProviderCopy.write(coordinated, to: output, limit: limit, progress: progress) }
-            catch { copyError = error }
+            result = Result {
+                try Task.checkCancellation()
+                return try access(coordinated)
+            }
         }
         lock.lock()
         done = true
@@ -195,8 +202,8 @@ final class ProviderLease: @unchecked Sendable {
         lock.unlock()
         try Task.checkCancellation()
         if timedOut { throw ImportIssue.timeout }
-        if let copyError { throw copyError }
-        if coordinationError != nil { throw ImportIssue.unavailable }
+        guard coordinationError == nil, let result else { throw ImportIssue.unavailable }
+        return try result.get()
     }
 }
 

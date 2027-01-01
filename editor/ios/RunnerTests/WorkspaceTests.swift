@@ -451,7 +451,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertGreaterThan(spaced.count, WorkspaceDocument.maximum)
         let heavy = presets(length: 1024)
         XCTAssertThrowsError(try group.encoded(heavy))
-        let output = try group.stage(portable)
+        let output = try await group.stage(portable)
         defer { group.release(output) }
         XCTAssertLessThanOrEqual(try Data(contentsOf: output).count, WorkspaceDocument.maximum)
         let reopened = try await group.read(output)
@@ -493,10 +493,68 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies() async throws {
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let legacy = old.appendingPathComponent("editor-state.json")
+        let list = old.appendingPathComponent("manifest.json")
+        let malformed = Data(#"{"schemaVersion":true,"appearance":"light"}"#.utf8)
+        let manifest = Data(#"{"schemaVersion":true,"sessions":[]}"#.utf8)
+        try malformed.write(to: legacy)
+        try manifest.write(to: list)
+        let result = try await workspace().loadEditorState()
+        XCTAssertNil(result["appearance"])
+        XCTAssertEqual(result["isolatedNativeRecords"] as? Int, 2)
+        XCTAssertEqual(result["schemaVersion"] as? Int, 1)
+        XCTAssertEqual(try Data(contentsOf: legacy), malformed)
+        XCTAssertEqual(try Data(contentsOf: list), manifest)
+        let db = try WorkspaceLedger(root: root)
+        XCTAssertEqual(try db.read(.broken, "editor"), malformed)
+        XCTAssertEqual(try db.read(.broken, "manifest"), manifest)
+        XCTAssertThrowsError(try db.writeEditor(["schemaVersion": true]))
+    }
+
+    func testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation() async throws {
+        let patch: [String: Any] = ["values": ["iso": 200], "removals": [String]()]
+        let preset: [String: Any] = ["name": "Noon", "id": UUID().uuidString, "patch": patch, "schemaVersion": 1]
+        let input = folder.appendingPathComponent("document.json")
+        var data = try JSONSerialization.data(withJSONObject: preset)
+        try data.write(to: input)
+        let item = try await WorkspaceDocument.readLegacyPreset(input)
+        XCTAssertEqual(item["name"] as? String, "Noon")
+        data.append(Data(repeating: 32, count: 32_768 - data.count))
+        try data.write(to: input)
+        _ = try await WorkspaceDocument.readLegacyPreset(input)
+        data.append(32)
+        try data.write(to: input)
+        do {
+            _ = try await WorkspaceDocument.readLegacyPreset(input)
+            XCTFail("Legacy preset was larger than 32 KiB")
+        } catch NativeMediaError.invalidArgument { }
+        let bytes = try JSONSerialization.data(withJSONObject: ["document": "cameras", "version": 1, "profiles": []] as [String: Any])
+        let current = bytes + Data(repeating: 32, count: WorkspaceDocument.maximum - bytes.count)
+        try current.write(to: input)
+        _ = try await WorkspaceDocument.cameras.read(input)
+        try (current + Data([32])).write(to: input)
+        do {
+            _ = try await WorkspaceDocument.cameras.read(input)
+            XCTFail("A file exceeded the read budget")
+        } catch NativeMediaError.unsupported { }
+        XCTAssertThrowsError(try WorkspaceDocument.cameras.encoded(["document": "cameras", "version": true]))
+        let canceled = Task { () throws -> URL in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await WorkspaceDocument.presets.stage(["document": "presets", "version": 1, "items": [preset]])
+        }
+        do {
+            let file = try await canceled.value
+            WorkspaceDocument.presets.release(file)
+            XCTFail("Canceled staging should not produce a file")
+        } catch is CancellationError { }
+    }
+
     func testReviewedDocumentRoundTripHasFixedNameAndBounds() async throws {
         let exchange = WorkspaceDocument.cameras
         let payload: [String: Any] = ["document": "cameras", "version": 1, "profiles": [["model": "One"]]]
-        let output = try exchange.stage(payload)
+        let output = try await exchange.stage(payload)
         defer { exchange.release(output) }
         XCTAssertEqual(output.lastPathComponent, "Camera-Profiles.json")
         let data = try await exchange.read(output)

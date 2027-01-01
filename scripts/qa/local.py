@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import platform
@@ -13,6 +14,7 @@ import sys
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 
@@ -258,7 +260,73 @@ def dart_trace(file):
         raise ValueError("Truncated Dart trace")
 
 
-def coverage(paths):
+@lru_cache(maxsize=8)
+def committed_source(sha, folder, suffix):
+    """Read the tested revision, even when the next run is already being edited."""
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("Expected a complete revision for coverage")
+    path = folder.relative_to(ROOT).as_posix()
+    records = subprocess.check_output(
+        ["git", "--no-replace-objects", "ls-tree", "-rz", sha, "--", path + "/"],
+        cwd=ROOT,
+        timeout=45,
+    )
+    paths = []
+    ids = []
+    for row in records.split(b"\0"):
+        if not row:
+            continue
+        header, raw = row.split(b"\t", 1)
+        mode, kind, key = header.split()
+        name = raw.decode("utf8")
+        if name.endswith(suffix):
+            if (
+                mode not in (b"100644", b"100755")
+                or kind != b"blob"
+                or not name.startswith(path + "/")
+            ):
+                raise ValueError("Unexpected source entry for coverage")
+            paths.append(name[len(path) + 1 :])
+            ids.append(key)
+    if not ids:
+        raise ValueError("No tracked sources for coverage")
+    blobs = io.BytesIO(
+        subprocess.check_output(
+            ["git", "--no-replace-objects", "cat-file", "--batch"],
+            input=b"\n".join(ids) + b"\n",
+            cwd=ROOT,
+            timeout=45,
+        )
+    )
+    result = {}
+    for name, key in zip(paths, ids, strict=True):
+        oid, kind, size = blobs.readline().split()
+        code = blobs.read(int(size))
+        if (
+            oid != key
+            or kind != b"blob"
+            or len(code) != int(size)
+            or blobs.read(1) != b"\n"
+        ):
+            raise ValueError("Unexpected coverage source data")
+        result[name] = code.decode("utf8")
+    if blobs.read(1):
+        raise ValueError("Trailing coverage source data")
+    return result
+
+
+def coverage(paths, sha=None):
+    sources = (
+        {
+            "lib/" + k: v
+            for k, v in committed_source(sha, EDITOR / "lib", ".dart").items()
+        }
+        if sha is not None
+        else {
+            p.relative_to(EDITOR).as_posix(): p.read_text(encoding="utf8")
+            for p in (EDITOR / "lib").rglob("*.dart")
+        }
+    )
     seen = {}
     for file in paths:
         records = 0
@@ -273,7 +341,9 @@ def coverage(paths):
         raise ValueError("Empty coverage")
     per = {}
     for name, points in sorted(seen.items()):
-        lines = (EDITOR / name).read_text(encoding="utf8").splitlines()
+        if name not in sources:
+            raise ValueError("Unknown coverage source")
+        lines = sources[name].splitlines()
         if points and max(points) > len(lines):
             raise ValueError("Coverage outside Dart source")
         header = lines[:5]
@@ -292,11 +362,7 @@ def coverage(paths):
             missing=sorted(i for i, n in points.items() if not n),
             generated=generated,
         )
-    missing = sorted(
-        p.relative_to(EDITOR).as_posix()
-        for p in (EDITOR / "lib").rglob("*.dart")
-        if p.relative_to(EDITOR).as_posix() not in per
-    )
+    missing = sorted(sources.keys() - per.keys())
     return dict(
         perFile=per,
         absent=missing,

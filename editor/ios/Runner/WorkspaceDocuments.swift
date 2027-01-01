@@ -32,7 +32,14 @@ enum WorkspaceDocument: String, CaseIterable {
             }
             data = Data((lines.joined(separator: "\n") + "\n").utf8)
         } else {
-            data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .prettyPrinted])
+            // Portable files use the same compact UTF-8 and literal slashes
+            // as the size check in Flutter. Keep reports easy to read.
+            if readable, !NativeSessionStore.isVersionOne(payload["version"]) {
+                throw NativeMediaError.invalidArgument
+            }
+            let options: JSONSerialization.WritingOptions = readable
+                ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .prettyPrinted]
+            data = try JSONSerialization.data(withJSONObject: payload, options: options)
         }
         guard !data.isEmpty, data.count <= Self.maximum else {
             throw NativeMediaError.unsupported("This document is too large. Export fewer items at once.")
@@ -41,14 +48,17 @@ enum WorkspaceDocument: String, CaseIterable {
     }
 
     // The Files picker gets a dedicated temporary document. Never reuse a source filename.
-    func stage(_ payload: [String: Any]) throws -> URL {
+    func stage(_ payload: [String: Any]) async throws -> URL {
+        try Task.checkCancellation()
         let data = try encoded(payload)
+        try Task.checkCancellation()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
             attributes: [.protectionKey: FileProtectionType.complete])
         let file = folder.appendingPathComponent(filename)
         do {
             try data.write(to: file, options: [.atomic, .completeFileProtection])
+            try Task.checkCancellation()
             return file
         } catch {
             release(file)
@@ -67,33 +77,57 @@ enum WorkspaceDocument: String, CaseIterable {
         }
     }
 
-    func read(_ file: URL) async throws -> [String: Any] {
-        guard readable else { throw NativeMediaError.invalidArgument }
+    // The acquiring task owns the security scope until the File Provider
+    // releases its accessor, even if a waiting request is canceled.
+    private static func configuration(_ file: URL, limit: Int) async throws -> [String: Any] {
+        try Task.checkCancellation()
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-        var failure: NSError?
-        var result: [String: Any]?
-        NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &failure) { url in
-            do {
-                try NativeSessionStore.requireRegularFile(url, maximumBytes: Int64(Self.maximum))
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                guard let data = try handle.read(upToCount: Self.maximum + 1), data.count <= Self.maximum,
-                      let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      (payload["document"] as? String == self.rawValue ||
-                       (self == .presets && payload["document"] == nil && payload["schemaVersion"] as? Int == 1)) else { return }
-                try NativeSessionStore.validateEditorState(payload)
-                if self == .presets, payload["document"] == nil {
-                    try NativeSessionStore.validatePreset(payload)
-                    result = ["document": self.rawValue, "version": 1, "items": [payload]]
-                } else {
-                    result = payload
-                }
-            } catch { result = nil }
+        let data = try await ProviderLease().coordinated(file) { url -> Data in
+            try NativeSessionStore.requireRegularFile(url, maximumBytes: Int64(limit))
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            var bytes = Data()
+            while let chunk = try handle.read(upToCount: min(65_536, limit + 1 - bytes.count)), !chunk.isEmpty {
+                try Task.checkCancellation()
+                bytes.append(chunk)
+                guard bytes.count <= limit else { throw NativeMediaError.invalidArgument }
+            }
+            return bytes
         }
-        guard failure == nil, let result else {
+        guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NativeMediaError.invalidArgument
+        }
+        try NativeSessionStore.validateEditorState(payload)
+        try Task.checkCancellation()
+        return payload
+    }
+
+    static func readLegacyPreset(_ file: URL) async throws -> [String: Any] {
+        do {
+            let payload = try await configuration(file, limit: 32_768)
+            try NativeSessionStore.validatePreset(payload)
+            return payload
+        } catch is CancellationError { throw CancellationError() }
+        catch let issue as ImportIssue { throw issue }
+        catch { throw NativeMediaError.invalidArgument }
+    }
+
+    func read(_ file: URL) async throws -> [String: Any] {
+        guard readable else { throw NativeMediaError.invalidArgument }
+        do {
+            let payload = try await Self.configuration(file, limit: Self.maximum)
+            if self == .presets, payload["document"] == nil {
+                try NativeSessionStore.validatePreset(payload)
+                return ["document": rawValue, "version": 1, "items": [payload]]
+            }
+            guard payload["document"] as? String == rawValue,
+                  NativeSessionStore.isVersionOne(payload["version"]) else { throw NativeMediaError.invalidArgument }
+            return payload
+        } catch is CancellationError { throw CancellationError() }
+        catch let issue as ImportIssue { throw issue }
+        catch {
             throw NativeMediaError.unsupported("Choose a matching Metadata Editor configuration up to 1 MB.")
         }
-        return result
     }
 }

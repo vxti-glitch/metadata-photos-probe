@@ -77,7 +77,7 @@ struct WorkspaceMigration {
         guard let bytes else { return [] }
         let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String:Any]
         if let version = object?["schemaVersion"] as? Int, version > 1 { throw NativeMediaError.storage }
-        guard object?["schemaVersion"] as? Int == 1, let rows = object?["sessions"] as? [Any],
+        guard NativeSessionStore.isVersionOne(object?["schemaVersion"]), let rows = object?["sessions"] as? [Any],
               rows.count <= NativeSessionStore.maximumSessions else {
             try isolate("manifest", bytes)
             return []
@@ -91,7 +91,7 @@ struct WorkspaceMigration {
         guard let bytes else { return nil }
         let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String:Any]
         if let version = object?["schemaVersion"] as? Int, version > 1 { throw NativeMediaError.storage }
-        guard var object, object["schemaVersion"] as? Int == 1 else {
+        guard var object, NativeSessionStore.isVersionOne(object["schemaVersion"]) else {
             try isolate("editor", bytes)
             return nil
         }

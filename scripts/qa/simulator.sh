@@ -138,7 +138,7 @@ if [[ "$driven" == 1 ]]; then
 fi
 if [[ "$QA_MODE" == Workspace ]]; then
   phase workspace "${target[@]}" -only-testing:RunnerTests/WorkspaceTests -resultBundlePath "$QA_PRIVATE/workspace.xcresult" test-without-building || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 38 testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 40 testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

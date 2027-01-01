@@ -7,7 +7,7 @@ from collections import Counter
 
 import line_coverage
 from capture_clock import verify_clock
-from local import coverage, flutter_cases, load, local_plan
+from local import committed_source, coverage, flutter_cases, load, local_plan
 from plan import matrix
 from remote import allowed, recheck
 
@@ -175,7 +175,8 @@ def verify_windows(w, local, campaign):
         expect(
             cov
             == coverage(
-                w / (key + ".lcov") for key in sorted(flutter_stages & expected)
+                (w / (key + ".lcov") for key in sorted(flutter_stages & expected)),
+                None if campaign["source"]["dirty"] else campaign["source"]["sha"],
             ),
             "Dart coverage differs from trace",
         )
@@ -269,7 +270,7 @@ def validate(folder, sha, mode, version=None):
             or any(r["code"] for r in data["phases"].values())
         ):
             raise ValueError("A required check failed")
-        verify(directory, job, data)
+        verify(directory, job, data, sha)
         if version and job["lane"] == "release":
             r = load(directory / "release.json")
             expect(
@@ -303,7 +304,7 @@ def required(job):
             ).split()
         )
         if mode == "Workspace":
-            return stages | {"workspace"}, {"workspace": 38}
+            return stages | {"workspace"}, {"workspace": 40}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -365,16 +366,21 @@ def test_counts(data, minimum):
         expect(len(data.get(name, {}).get("tests", [])) >= n, "missing cases " + name)
 
 
-def verify_lines(row, folder, stages=None):
+def verify_lines(row, folder, stages=None, sha=None):
     """Recompute the distinct-line totals, file membership and simulator exclusions."""
     summary = line_coverage.merge([row])
     expect(summary["covered"] > 0, "empty Swift coverage")
-    names = {p.name for p in folder.glob("*.swift")}
+    sources = (
+        committed_source(sha, folder, ".swift")
+        if sha is not None
+        else {p.name: p.read_text(encoding="utf-8") for p in folder.glob("*.swift")}
+    )
+    names = set(sources)
     expect(set(summary["perFile"]) == names, "Swift coverage file list")
     omitted = row["omittedSimulatorOnly"]
     expect(set(omitted) <= names, "unknown Swift source")
     for name, data in summary["perFile"].items():
-        code = (folder / name).read_text(encoding="utf-8")
+        code = sources[name]
         skip = (
             line_coverage.excluded(code)
             if stages is not None and folder != line_coverage.MAC
@@ -416,7 +422,7 @@ def verify_lines(row, folder, stages=None):
     )
 
 
-def verify(directory, job, summary):
+def verify(directory, job, summary, sha=None):
     lane, mode = job["lane"], job["mode"]
     stages, counts = required(job)
     missing = stages - set(summary["phases"])
@@ -487,7 +493,7 @@ def verify(directory, job, summary):
         )
     if lane == "native" or mode == "Simulator":
         cov = read("coverage")["swift"]
-        verify_lines(cov, line_coverage.MAC)
+        verify_lines(cov, line_coverage.MAC, sha=sha)
         if mode not in ("Quick", "Native"):
             media = read("media")
             expect(
@@ -505,11 +511,13 @@ def verify(directory, job, summary):
             "simulator identity",
         )
         verify_lines(
-            read("coverage")["ios"]["Runner"], line_coverage.IOS, {"workspace"}
+            read("coverage")["ios"]["Runner"], line_coverage.IOS, {"workspace"}, sha
         )
         cases = {c["test"] for c in tests["workspace"]["tests"]}
         expect(
             {
+                "testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies",
+                "testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation",
                 "testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow",
                 "testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent",
             }
@@ -536,12 +544,13 @@ def verify(directory, job, summary):
             read("coverage")["ios"]["Runner"],
             line_coverage.IOS,
             set(UI[mode].split()) | extras.get(mode, set()),
+            sha,
         )
     if mode in {"Workflows", "Driven", "Performance"}:
         phases = {"restart"} if lane == "upgrade" else set(UI[mode].split())
         modules = read("coverage")["ios"]
-        verify_lines(modules["Runner"], line_coverage.IOS, phases)
-        verify_lines(modules["ProbeCore"], line_coverage.MAC, phases)
+        verify_lines(modules["Runner"], line_coverage.IOS, phases, sha)
+        verify_lines(modules["ProbeCore"], line_coverage.MAC, phases, sha)
     metrics = read("metrics")
     expect(
         metrics["codeSign"]["identity"]

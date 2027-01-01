@@ -704,9 +704,15 @@ actor NativeSessionStore {
         return url
     }
 
+    // JSON booleans also bridge to NSNumber and true casts to Int(1).
+    static func isVersionOne(_ raw: Any?) -> Bool {
+        guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return false }
+        return n as? Int == 1
+    }
+
     static func validatePreset(_ preset: [String: Any]) throws {
         try validateEditorState(preset)
-        guard preset["schemaVersion"] as? Int == 1,
+        guard isVersionOne(preset["schemaVersion"]),
               let id = preset["id"] as? String, UUID(uuidString: id) != nil,
               let name = preset["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               name.utf8.count <= 128, let raw = preset["patch"] as? [String: Any] else { throw NativeMediaError.invalidArgument }
