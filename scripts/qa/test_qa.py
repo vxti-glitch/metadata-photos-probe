@@ -271,7 +271,7 @@ class Isolation(Scratch):
             set(j["lane"] for j in matrix("Visual")["include"]),
         )
         self.assertEqual(matrix("All")["include"][-4:], matrix("Visual")["include"])
-        for mode in ("Modern", "Documents"):
+        for mode in ("Modern", "Documents", "Presentation"):
             for job in matrix(mode)["include"]:
                 self.assertIn(job, matrix("All")["include"])
         for m in ("release live", "", "publish"):

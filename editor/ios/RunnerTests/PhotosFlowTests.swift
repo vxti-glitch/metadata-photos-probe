@@ -27,6 +27,61 @@ final class PhotosFlowTests: XCTestCase {
         throw NativeMediaError.notFound
     }
 
+    #if EDITOR_QA_PRESENTATION
+    // Separate disposable library, one synthetic video, no map data. Keep a
+    // local byte-for-byte copy for the independent readers on this runner.
+    func testExportForPhotosInfoPanel() async throws {
+        XCTAssertEqual(PHPhotoLibrary.authorizationStatus(for: .readWrite), .authorized)
+        let fm = FileManager.default
+        let documents = try XCTUnwrap(fm.urls(for: .documentDirectory, in: .userDomainMask).first)
+        let source = documents.appendingPathComponent("Sample.mp4")
+        let before = try WholeFileDigest.sha256(source)
+        let folder = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let service = try await editorTestLicense()
+        let store = NativeSessionStore(authorize: {
+            try await MainActor.run {
+                guard service.allowsAccess else { throw NativeMediaError.invalidArgument }
+            }
+        }, root: folder.appendingPathComponent("workspace"), previousRoot: folder.appendingPathComponent("prior"))
+        let imported = try await store.importFile(source)
+        XCTAssertEqual(imported.sourceSHA256, before)
+        let patch = MetadataPatch(values: [
+            "make": .string("Apple"), "model": .string("iPhone 15 Pro Max"),
+            "lensModel": .string("iPhone 15 Pro Max back triple camera 6.765mm f/1.78"),
+            "fNumber": .number(1.78), "focalLength35mm": .number(24),
+            "software": .string("17.4.1"), "iso": .number(275), "exposureTime": .number(1.0/120),
+            "dateTimeOriginal": .string("2026-12-01T14:24:38+00:00")
+        ])
+        let result = try await store.processMetadata(sessionID: imported.id, patch: patch)
+        let output = try XCTUnwrap(result.processing)
+        let pending = try await store.prepareDelivery(.photos, items: [(imported.id, output.id, true)])
+        let copy = try XCTUnwrap(pending.files.first)
+        try await PhotosResource.addPermission()
+        try await PhotosResource.add(pending.files)
+        try await store.finishDelivery(pending, outcome: .saved)
+        let resource = try await original(copy.lastPathComponent, isVideo: true)
+        let verified = try await store.importPhotoResource(resource)
+        try patch.validateReadback(verified.inspection)
+        XCTAssertEqual(verified.sourceSHA256, output.outputSHA256)
+        XCTAssertNotEqual(verified.sourceSHA256, before)
+        XCTAssertEqual(try WholeFileDigest.sha256(source), before)
+        let assets = PHAsset.fetchAssets(with: .video, options: nil)
+        let saved = (0..<assets.count).map { assets.object(at: $0) }.filter { asset in
+            PHAssetResource.assetResources(for: asset).contains { $0.originalFilename == copy.lastPathComponent }
+        }
+        XCTAssertEqual(saved.count, 1)
+        let clip = try XCTUnwrap(saved.first)
+        XCTAssertEqual(clip.duration, 6, accuracy: 0.1)
+        XCTAssertEqual(clip.pixelWidth, 576)
+        XCTAssertEqual(clip.pixelHeight, 1024)
+        XCTAssertNil(clip.location)
+        try fm.copyItem(at: copy, to: documents.appendingPathComponent("Evidence.mp4"))
+        print("QA_CHECK presentation-readback")
+    }
+    #endif
+
     #if EDITOR_QA_PLACES
     func testSimulatorUserInterfaceSavedExactlyOneCopy() async throws {
         XCTAssertEqual(PHPhotoLibrary.authorizationStatus(for: .readWrite), .authorized)

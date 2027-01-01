@@ -92,6 +92,7 @@ if (private / "process.json").is_file():
 if os.environ["QA_MODE"] in {
     "Simulator",
     "Places",
+    "Presentation",
     "Documents",
     "Visual",
     "Keychain",

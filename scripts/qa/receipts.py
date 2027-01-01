@@ -15,6 +15,7 @@ UI = {
     "Keychain": "startup admission renewal",
     "Visual": "layout",
     "Documents": "documents",
+    "Presentation": "library gallery",
     "Places": "library maps inspector movie",
     "PickerControl": "inplace duplicate direct external",
     "Driven": "checkpoint restart",
@@ -307,6 +308,9 @@ def required(job):
             stages.update(["text-scale", "appearance"])
         if mode == "Keychain":
             counts["license"] = 24
+        if mode == "Presentation":
+            stages.update(["seed", "verify-card"])
+            counts["added"] = 1
         if mode == "Places":
             stages.update(
                 "seed comparator verify-inspector verify-movie verify-pins".split()
@@ -440,6 +444,15 @@ def verify(directory, job, summary):
         and metrics["model"].startswith("iPhone "),
         "simulator identity",
     )
+    if mode == "Presentation":
+        expect(
+            read("checks") == dict(verifiedOriginals=1, fields=9, verifiedTracks=2)
+            and ["CHECK", "presentation-readback"] in tests["added"]["markers"]
+            and ["CHECK", "presentation-independent"] in tests["verify-card"]["markers"]
+            and ["JOURNEY", "photos-information"] in tests["gallery"]["markers"]
+            and "gallery-information" in read("visual")["gallery"]["screens"],
+            "Photos information and resource readback",
+        )
     if mode == "Visual":
         expect(metrics.get("rangesStored") is True, "switch persisted after one tap")
         trace = metrics.get("launchViews", [])

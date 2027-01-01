@@ -12,7 +12,7 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Admission|Places|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Admission|Presentation|Places|PickerControl|Documents|Pickers|Journeys|Driven|Workflows|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
 if [[ "$QA_MODE" == Admission || "$QA_MODE" == Visual ]]; then
@@ -30,7 +30,7 @@ phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
 entry=test/simulator_flow.dart
 runtime="26.2"
 if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
-if [[ "$QA_MODE" == Documents || ( "$QA_MODE" == Driven && "$QA_HOST" == macos-26 ) ]]; then runtime="26.5"; fi
+if [[ "$QA_MODE" == Documents || "$QA_MODE" == Presentation || ( "$QA_MODE" == Driven && "$QA_HOST" == macos-26 ) ]]; then runtime="26.5"; fi
 driven=0
 if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performance ]]; then
   entry=test/qa/drive_main.dart
@@ -38,7 +38,7 @@ if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performan
 fi
 phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
-if [[ "$QA_MODE" == Documents || "$QA_MODE" == Places ]]; then
+if [[ "$QA_MODE" == Documents || "$QA_MODE" == Presentation || "$QA_MODE" == Places ]]; then
   destination="$(python3 "$qa_path/simulator_target.py" "$runtime" standard 2>"$QA_PRIVATE/selection.log")"
 elif [[ "$QA_MODE" == Visual ]]; then
   case "$QA_LANE" in
@@ -134,6 +134,16 @@ if [[ "$QA_MODE" == Visual ]]; then
   if [[ "$container" == */CoreSimulator/Devices/*/data/Containers/Data/Application/* ]]; then
     export QA_VIEW_CLOCK="$container/Library/Caches/editor-launch-clock.json"
   fi
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
+if [[ "$QA_MODE" == Presentation ]]; then
+  phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
+  ui_run library LaunchTests testDisposableLibraryAccess
+  phase added python3 "$qa_path/bounded.py" 300 "${target[@]}" "-only-testing:RunnerTests/PhotosFlowTests/testExportForPhotosInfoPanel" -resultBundlePath "$QA_PRIVATE/added.xcresult" test-without-building || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/added.log" 1 testExportForPhotosInfoPanel || qa_failed=1
+  phase verify-card python3 "$qa_path/presentation.py" "$device" "$qa_app" || qa_failed=1
+  ui_run gallery PresentationTests testInformationInDisposablePhotos
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi

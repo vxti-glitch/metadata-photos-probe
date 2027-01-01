@@ -29,6 +29,7 @@ def main(lane):
         "maps",
         "inspector",
         "movie",
+        "gallery",
         "documents",
         "inplace",
         "duplicate",
