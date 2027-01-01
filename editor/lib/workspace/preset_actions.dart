@@ -35,11 +35,24 @@ extension PresetActions on EditorController {
     }
   }
 
+  String? renameIssue(String id, String value) {
+    final name = value.trim().toLowerCase();
+    // Older libraries may already contain duplicates. Allow favorites and folder changes.
+    final prior = presets.where((p) => p.id == id).firstOrNull;
+    if (prior?.name.trim().toLowerCase() == name) return null;
+    if (presets.any((p) => p.id != id && p.name.trim().toLowerCase() == name)) {
+      return 'That name is already in use.';
+    }
+    return null;
+  }
+
   Future<void> changePreset(SavedPreset item) =>
       _run(EditorOperation.deleting, (_) async {
         final next = List.of(presets);
         final i = next.indexWhere((p) => p.id == item.id);
         if (i < 0) throw const FormatException('Reopen your saved presets.');
+        final issue = renameIssue(item.id, item.name);
+        if (issue != null) throw FormatException(issue);
         next[i] = SavedPreset.decode(item.toMap());
         await _commitPresets(next, 'Preset updated.');
       });

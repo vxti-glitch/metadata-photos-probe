@@ -78,7 +78,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
   late final report = Inspection(widget.source, widget.allowed);
   final text = <String, TextEditingController>{};
   final modes = <String, String>{};
-  String query = '';
+  final search = TextEditingController();
   String? notice, error, presetId;
   bool loading = false;
   @override
@@ -92,6 +92,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
 
   @override
   void dispose() {
+    search.dispose();
     for (final c in text.values) {
       c.dispose();
     }
@@ -273,7 +274,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
           (f) =>
               widget.allowed.contains(f.key) &&
               '${f.label} ${f.group} ${f.key}'.toLowerCase().contains(
-                query.trim().toLowerCase(),
+                search.text.trim().toLowerCase(),
               ),
         )
         .toList();
@@ -362,11 +363,12 @@ class _OverrideEditorState extends State<OverrideEditor> {
             if (notice != null) Footnote(notice!),
             const SizedBox(height: 12),
             TextField(
+              controller: search,
               decoration: const InputDecoration(
                 prefixIcon: Icon(CupertinoIcons.search),
                 hintText: 'Find a field',
               ),
-              onChanged: (v) => setState(() => query = v),
+              onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 12),
             if (fields.isEmpty)

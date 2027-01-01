@@ -146,6 +146,8 @@ class SettingsItem extends StatelessWidget {
           builder: (context, constraints) {
             final stackTrailing =
                 trailing != null &&
+                trailing is! IconButton &&
+                trailing is! PopupMenuButton &&
                 (constraints.maxWidth < 320 ||
                     MediaQuery.textScalerOf(context).scale(15) > 21);
             final details = Row(

@@ -151,8 +151,6 @@ def drive(sim, app, private, root, phase):
         require(re.fullmatch("[a-z-]+", name), "unapproved label")
         run(*sim, "io", device, "screenshot", "--type=png", sub / f"qa-{name}.png")
 
-    env = os.environ.copy()
-    env["SIMCTL_CHILD_EDITOR_QA_DRIVE"] = phase
     mode = "--qa-reset" if phase == "checkpoint" else "--qa-offline"
     with (private / ("movie-" + phase + ".txt")).open("wb") as stream:
         recording = subprocess.Popen(
@@ -169,7 +167,7 @@ def drive(sim, app, private, root, phase):
         )
         try:
             time.sleep(0.65)
-            run(*sim, "launch", device, app, mode, env=env)
+            run(*sim, "launch", device, app, mode, "--qa-drive-" + phase)
             index = 0
             while time.monotonic() - started < 900:
                 if not events.is_file():
@@ -203,6 +201,16 @@ def drive(sim, app, private, root, phase):
                 time.sleep(0.055)
             raise TimeoutError("drive exceeded limit")
         except Exception:
+            for mark in ("native", "handshake"):
+                print(
+                    "QA_STATE",
+                    mark
+                    + (
+                        "-seen"
+                        if (root / (phase + "." + mark)).is_file()
+                        else "-missing"
+                    ),
+                )
             screen("stopped")
             raise
         finally:

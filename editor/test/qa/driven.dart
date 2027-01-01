@@ -16,9 +16,9 @@ import 'package:metadata_editor/media_bridge.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
 
-Future<void> driveDisposableApp() async {
+Future<void> driveDisposableApp(String phase, String root) async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
-  final run = _Drive(LiveWidgetController(binding));
+  final run = _Drive(LiveWidgetController(binding), phase, root);
   final previous = FlutterError.onError;
   FlutterError.onError = (details) {
     run.uiIssue = true;
@@ -36,12 +36,19 @@ Future<void> driveDisposableApp() async {
 }
 
 class _Drive {
-  _Drive(this.driver);
+  _Drive(this.driver, this.phase, this.root);
   final LiveWidgetController driver;
   final c = EditorController(NativeMediaBridge());
-  final phase = Platform.environment['EDITOR_QA_DRIVE']!;
-  final root =
-      '${Platform.environment['HOME']}/Library/Application Support/UserInterfaceLab';
+  final String phase;
+  final String root;
+  int memory({bool peak = false}) {
+    try {
+      return peak ? ProcessInfo.maxRss : ProcessInfo.currentRss;
+    } on UnsupportedError {
+      return -1;
+    }
+  }
+
   final watch = Stopwatch()..start();
   String current = 'start';
   bool uiIssue = false;
@@ -52,8 +59,8 @@ class _Drive {
       watch.elapsedMilliseconds,
       name,
       count,
-      ProcessInfo.currentRss,
-      ProcessInfo.maxRss,
+      memory(),
+      memory(peak: true),
     ];
     file('$phase.events').writeAsStringSync(
       '${jsonEncode(row)}\n',

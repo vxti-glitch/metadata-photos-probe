@@ -77,6 +77,7 @@ Future<String?> presetPrompt(
   String label, {
   String initial = '',
   bool optional = false,
+  String? Function(String)? validate,
 }) async {
   var value = initial;
   return showDialog<String>(
@@ -85,7 +86,7 @@ Future<String?> presetPrompt(
       builder: (ctx, update) {
         final issue = optional && value.trim().isEmpty
             ? null
-            : validatePresetName(value);
+            : validatePresetName(value) ?? validate?.call(value);
         return AlertDialog(
           scrollable: true,
           title: Text(title),
@@ -97,6 +98,8 @@ Future<String?> presetPrompt(
             decoration: InputDecoration(
               labelText: label,
               errorText: value.isEmpty ? null : issue,
+              errorMaxLines: 4,
+              helperMaxLines: 3,
               helperText: optional ? 'Leave empty to remove the folder' : null,
             ),
           ),
@@ -213,7 +216,14 @@ class PresetLibrary extends StatefulWidget {
 class _PresetLibraryState extends State<PresetLibrary> {
   EditorController get c => widget.controller;
   bool get enabled => c.ready && !c.busy;
-  String query = '';
+  final search = TextEditingController();
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   String? folder;
   bool favorites = false;
   PresetChoice? awaiting;
@@ -375,6 +385,7 @@ class _PresetLibraryState extends State<PresetLibrary> {
             'Rename preset',
             'Name',
             initial: item.name,
+            validate: (value) => c.renameIssue(item.id, value),
           );
           if (name != null && mounted) {
             await c.changePreset(item.revised(name: name));
@@ -541,7 +552,7 @@ class _PresetLibraryState extends State<PresetLibrary> {
             ..sort();
       final current = folders.contains(folder) ? folder : null;
       bool matches(String s) =>
-          s.toLowerCase().contains(query.toLowerCase().trim());
+          s.toLowerCase().contains(search.text.toLowerCase().trim());
       final visible = c.presets
           .where(
             (p) =>
@@ -575,7 +586,8 @@ class _PresetLibraryState extends State<PresetLibrary> {
           for (var i = 0; i < c.damagedPresets; i++) damaged(i),
         TextField(
           key: const Key('presetSearch'),
-          onChanged: (s) => setState(() => query = s),
+          controller: search,
+          onChanged: (_) => setState(() {}),
           textInputAction: TextInputAction.search,
           decoration: const InputDecoration(
             hintText: 'Search presets and workflows',

@@ -16,7 +16,9 @@ class ProfileEditor extends StatefulWidget {
 
 class _LensDraft {
   _LensDraft([ProfileCamera? item])
-    : position = item?.id ?? 'main',
+    : nameEdited =
+          item != null && item.name != _ProfileEditorState.positions[item.id],
+      position = item?.id ?? 'main',
       name = item?.name ?? 'Main Camera',
       model = item?.fields['lensModel']?.toString() ?? '',
       focal = item?.fields['focalLength']?.toString() ?? '',
@@ -24,6 +26,7 @@ class _LensDraft {
       aperture = item?.fields['fNumber']?.toString() ?? '';
 
   String position, name, model, focal, equivalent, aperture;
+  bool nameEdited;
   num _read(String input) {
     final n = num.tryParse(input.trim().replaceAll(',', '.'));
     if (n == null || !n.isFinite) {
@@ -81,9 +84,13 @@ class _ProfileEditorState extends State<ProfileEditor> {
     String value,
     ValueChanged<String> update, {
     bool number = false,
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-    child: TextFormField(
+    Key? key,
+  }) {
+    final media = MediaQuery.of(context);
+    final externalLabel =
+        media.textScaler.scale(16) > 20 || media.size.width < 355;
+    final input = TextFormField(
+      key: key,
       initialValue: value,
       onChanged: update,
       maxLength: number ? 14 : 96,
@@ -93,12 +100,34 @@ class _ProfileEditorState extends State<ProfileEditor> {
           ? const TextInputType.numberWithOptions(decimal: true)
           : TextInputType.text,
       decoration: InputDecoration(
-        labelText: label,
+        labelText: externalLabel ? null : label,
         counterText: '',
         border: InputBorder.none,
       ),
-    ),
-  );
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: externalLabel
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: AppTheme.of(context).muted,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Semantics(label: label, child: input),
+              ],
+            )
+          : input,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -116,13 +145,20 @@ class _ProfileEditorState extends State<ProfileEditor> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: [
           const SectionLabel('Device'),
-          InsetGroup(
-            children: [
-              _input('Manufacturer', brand, (s) => brand = s),
-              _input('Model', model, (s) => model = s),
-              _input('Make, if different', make, (s) => make = s),
-              _input('Lens maker, if different', lensMake, (s) => lensMake = s),
-            ],
+          // Re-read the draft when ListView remounts an off-screen group.
+          Builder(
+            builder: (_) => InsetGroup(
+              children: [
+                _input('Manufacturer', brand, (s) => brand = s),
+                _input('Model', model, (s) => model = s),
+                _input('Make, if different', make, (s) => make = s),
+                _input(
+                  'Lens maker, if different',
+                  lensMake,
+                  (s) => lensMake = s,
+                ),
+              ],
+            ),
           ),
           const Footnote(
             'Custom entries are marked as personal. Leave measurements blank when you don’t know them.',
@@ -130,73 +166,83 @@ class _ProfileEditorState extends State<ProfileEditor> {
           for (final (index, l) in lenses.indexed)
             KeyedSubtree(
               key: ObjectKey(l),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: SectionLabel('Camera ${index + 1}')),
-                      if (lenses.length > 1)
-                        IconButton(
-                          tooltip: 'Remove this lens',
-                          onPressed: () => setState(() => lenses.remove(l)),
-                          icon: const Icon(CupertinoIcons.minus_circle),
-                        ),
-                    ],
-                  ),
-                  InsetGroup(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 4,
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: l.position,
-                            isExpanded: true,
-                            items: [
-                              for (final e in positions.entries)
-                                DropdownMenuItem(
-                                  value: e.key,
-                                  enabled: !lenses.any(
-                                    (other) =>
-                                        other != l && other.position == e.key,
+              child: Builder(
+                builder: (_) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: SectionLabel('Camera ${index + 1}')),
+                        if (lenses.length > 1)
+                          IconButton(
+                            tooltip: 'Remove this lens',
+                            onPressed: () => setState(() => lenses.remove(l)),
+                            icon: const Icon(CupertinoIcons.minus_circle),
+                          ),
+                      ],
+                    ),
+                    InsetGroup(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 4,
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: l.position,
+                              isExpanded: true,
+                              items: [
+                                for (final e in positions.entries)
+                                  DropdownMenuItem(
+                                    value: e.key,
+                                    enabled: !lenses.any(
+                                      (other) =>
+                                          other != l && other.position == e.key,
+                                    ),
+                                    child: Text(e.value),
                                   ),
-                                  child: Text(e.value),
-                                ),
-                            ],
-                            onChanged: (value) {
-                              if (value != null) {
-                                setState(() => l.position = value);
-                              }
-                            },
+                              ],
+                              onChanged: (value) {
+                                if (value != null) {
+                                  setState(() {
+                                    if (!l.nameEdited) {
+                                      l.name = positions[value]!;
+                                    }
+                                    l.position = value;
+                                  });
+                                }
+                              },
+                            ),
                           ),
                         ),
-                      ),
-                      _input('Camera name', l.name, (s) => l.name = s),
-                      _input('Lens description', l.model, (s) => l.model = s),
-                      _input(
-                        'Aperture (ƒ-number)',
-                        l.aperture,
-                        (s) => l.aperture = s,
-                        number: true,
-                      ),
-                      _input(
-                        'Actual focal length (mm)',
-                        l.focal,
-                        (s) => l.focal = s,
-                        number: true,
-                      ),
-                      _input(
-                        '35 mm equivalent (mm)',
-                        l.equivalent,
-                        (s) => l.equivalent = s,
-                        number: true,
-                      ),
-                    ],
-                  ),
-                ],
+                        _input('Camera name', l.name, (s) {
+                          l.name = s;
+                          l.nameEdited = true;
+                        }, key: ValueKey(l.position)),
+                        _input('Lens description', l.model, (s) => l.model = s),
+                        _input(
+                          'Aperture (ƒ-number)',
+                          l.aperture,
+                          (s) => l.aperture = s,
+                          number: true,
+                        ),
+                        _input(
+                          'Actual focal length (mm)',
+                          l.focal,
+                          (s) => l.focal = s,
+                          number: true,
+                        ),
+                        _input(
+                          '35 mm equivalent (mm)',
+                          l.equivalent,
+                          (s) => l.equivalent = s,
+                          number: true,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           if (lenses.length < positions.length)

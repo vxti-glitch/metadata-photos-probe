@@ -31,7 +31,7 @@ def matrix(mode):
         "include": [
             dict(
                 host="macos-26"
-                if lane == "sanitizers" or mode == "Admission"
+                if lane == "sanitizers" or mode in {"Admission", "Driven"}
                 else "macos-15",
                 lane=lane,
                 mode=mode,

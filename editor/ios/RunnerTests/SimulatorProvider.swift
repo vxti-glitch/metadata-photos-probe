@@ -2,17 +2,26 @@
 #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
 import CryptoKit
 import Foundation
+import Flutter
 
 @MainActor
 enum SimulatorProvider {
-    static func mountFixtures(on media: NativeMediaBridge) {
-        let environment = ProcessInfo.processInfo.environment
-        guard ["checkpoint", "restart", "workflows"].contains(environment["EDITOR_QA_DRIVE"] ?? ""),
-              ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--qa-") }) else { return }
+    static func mountFixtures(on media: NativeMediaBridge, messenger: FlutterBinaryMessenger) {
+        let args = ProcessInfo.processInfo.arguments
+        guard let phase = ["checkpoint", "restart", "workflows"].first(where: {
+            args.contains("--qa-drive-" + $0)
+        }) else { return }
         let fm = FileManager.default
         let root = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("UserInterfaceLab", isDirectory: true)
         guard fm.fileExists(atPath: root.appendingPathComponent("disposable").path) else { return }
+        let setup = FlutterMethodChannel(name: "editor.qa.disposable.v1", binaryMessenger: messenger)
+        fm.createFile(atPath: root.appendingPathComponent(phase + ".native").path, contents: nil)
+        setup.setMethodCallHandler { call, result in
+            guard call.method == "setup" else { return result(FlutterMethodNotImplemented) }
+            fm.createFile(atPath: root.appendingPathComponent(phase + ".handshake").path, contents: nil)
+            result([phase, root.path])
+        }
         media.selectDocuments = {
             guard let name = try? String(contentsOf: root.appendingPathComponent("source"), encoding: .utf8),
                   ["volume", "partial", "video", "photo", "removal", "odd", "conflict"].contains(name) else { return [] }

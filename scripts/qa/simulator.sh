@@ -26,14 +26,16 @@ phase dependencies "$qa_sdk/flutter" --suppress-analytics pub get --enforce-lock
 phase wire python3 "$QA_ROOT/scripts/generate-editor-wire.py" --check --dart "$qa_sdk/dart"
 phase format "$qa_sdk/dart" format --output=none --set-exit-if-changed lib test
 phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
-phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target=test/simulator_flow.dart
+entry=test/simulator_flow.dart
+if [[ "$QA_MODE" == Driven ]]; then entry=test/qa/drive_main.dart; fi
+phase configure "$qa_sdk/flutter" --suppress-analytics build ios --simulator --debug --config-only --no-codesign --target="$entry"
 phase sync ruby "$QA_ROOT/scripts/editor-sync-project.rb"
 destination="$(python3 "$QA_ROOT/scripts/select-simulator.py" 26.2 2>"$QA_PRIVATE/selection.log")"
 device="${destination##*id=}"
 app_path="$qa_derived/Build/Products/Debug-iphonesimulator/Runner.app"
 target=(xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug
   -destination "$destination" -derivedDataPath "$qa_derived" -parallel-testing-enabled NO
-  -enableCodeCoverage YES FLUTTER_TARGET=test/simulator_flow.dart CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
+  -enableCodeCoverage YES FLUTTER_TARGET="$entry" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
 phase compile "${target[@]}" build-for-testing
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 phase boot xcrun simctl bootstatus "$device" -b
