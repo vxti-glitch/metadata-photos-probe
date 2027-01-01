@@ -581,33 +581,37 @@ final class ProbeCoreTests: XCTestCase {
                     ["make", "model", "lensModel", "focalLength35mm"],
                     ["iso", "exposureTime", "fNumber", "whiteBalance"],
                     ["dateTimeOriginal", "offsetTimeOriginal"],
-                    ["latitude", "longitude"]
+                    ["latitude", "longitude"], ["artist"], ["dateTimeOriginal"], ["offsetTimeOriginal"],
+                    ["author"], ["comments"], ["rating"], ["title"]
                 ]
-                func properties(_ url: URL) throws -> String {
-                    let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
-                    let values = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil))
-                    return canonicalValue(values as NSDictionary)
-                }
-                print("Generated \(name) source \(try properties(input))")
+                print("QA_STATE photo-\(name)-failed")
                 if kind == .heic {
-                    let bytes = try Data(contentsOf: input)
-                    if let start = bytes.range(of: Data("<?xpacket".utf8))?.lowerBound {
-                        let header = String(decoding: bytes[start...].prefix(640), as: UTF8.self)
-                        print("Synthetic packet header \(header)")
-                        if let end = bytes.range(of: Data("<?xpacket end".utf8))?.lowerBound {
-                            print("Synthetic packet end \(Array(bytes[end...].prefix(24)))")
+                    let other = try HEICMetadataWriter.hasCompetingMetadata(input)
+                    let clean = try HEICMetadataWriter.canResolveDescriptiveMirrors(input)
+                    print("QA_STATE photo-stores-\(other)-known-\(clean)")
+                    let data = try Data(contentsOf: input)
+                    for token in ["xpacket", "xmpmeta", "DateCreated", "DateTimeOriginal",
+                                  "xmp:CreateDate", "photoshop:", "xmp:ModifyDate", "CreatorTool", "x:xmptk"] {
+                        if data.range(of: Data(token.utf8)) != nil {
+                            print("QA_STATE photo-has-" + token.replacingOccurrences(of: ":", with: ""))
                         }
                     }
-                    print("Generated HEIC alternate item \(try HEICMetadataWriter.hasCompetingMetadata(input)), date-only or absent \(try HEICMetadataWriter.canResolveDescriptiveMirrors(input))")
                 }
                 for (index, fields) in ([Array(patch.values.keys)] + groups).enumerated() {
                     let subset = MetadataPatch(values: patch.values.filter { fields.contains($0.key) })
                     let diagnostic = folder.appendingPathComponent("group-\(index)." + name)
                     try StillContainerMetadata.write(source: input, output: diagnostic, kind: kind, patch: subset)
                     let result = try await MediaIntegrity.compareMetadata(source: input, output: diagnostic, patch: subset)
-                    print("Generated \(name) group \(index) \(result.status.rawValue) \(fields.sorted())")
+                    print("QA_STATE photo-\(name)-group-\(index)-\(result.status.rawValue)")
                     if result.status == .mismatch {
-                        print("Generated \(name) properties \(try properties(diagnostic))")
+                        try pngDiagnostics(input, diagnostic, key: "\(name)-\(index)")
+                        for check in result.checks where check.status == .failed {
+                            let key = fields.first(where: { check.name.hasSuffix(" " + $0) })
+                            let mark = ["ImageIO non-target properties": "properties", "requested metadata": "requested",
+                                        "retained embedded metadata": "retained", "image presentation": "presentation",
+                                        "exposed embedded location": "location"][check.name] ?? key ?? "other"
+                            print("QA_STATE photo-\(name)-\(index)-\(mark)")
+                        }
                     }
                 }
                 throw error
