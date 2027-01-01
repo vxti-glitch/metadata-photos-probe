@@ -12,7 +12,7 @@ PUBLIC = PRIVATE.parent / "qa-public"
 
 
 def execute(*args):
-    return subprocess.check_output(args, timeout=160)
+    return subprocess.check_output(args, timeout=420)
 
 
 def main(lane):
@@ -64,7 +64,7 @@ def main(lane):
         "-crf",
         "18",
         "-preset",
-        "fast",
+        "veryfast",
         "-movflags",
         "+faststart",
         "-n",

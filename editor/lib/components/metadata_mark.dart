@@ -1,5 +1,62 @@
 // Dart · metadata_mark.dart · Flutter
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// Continue the native launch storyboard during cold reads. In the app
+/// switcher the same cover hides editor contents, keys and activity.
+class LaunchCover extends StatelessWidget {
+  const LaunchCover({super.key, this.message});
+  final String? message;
+
+  @override
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: SystemUiOverlayStyle.light,
+    child: ColoredBox(
+      color: const Color(0xFF0B111B),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const Center(child: MetadataMark(size: 96)),
+          if (message != null)
+            LayoutBuilder(
+              builder: (context, box) {
+                final y = box.maxHeight / 2 + 62;
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(20, y, 20, 0),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        const SizedBox(
+                          width: 112,
+                          child: LinearProgressIndicator(
+                            color: Color(0xFF62AFFF),
+                            backgroundColor: Color(0xFF303948),
+                            minHeight: 2,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            message!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: Color(0xFFE2E6EF),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    ),
+  );
+}
 
 class MetadataMark extends StatelessWidget {
   const MetadataMark({super.key, this.size = 34});

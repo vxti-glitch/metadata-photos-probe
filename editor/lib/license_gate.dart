@@ -635,22 +635,24 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
           if (!allowed)
             BlockSemantics(
               child: Scaffold(
-                body: SafeArea(
-                  child: _suspended
-                      ? const SizedBox.expand()
-                      : _busy
-                      ? const Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              CircularProgressIndicator.adaptive(),
-                              SizedBox(height: 14),
-                              Text('Checking your license…'),
-                            ],
-                          ),
-                        )
-                      : _activation(context),
-                ),
+                body: _suspended
+                    ? const LaunchCover()
+                    : _busy && !_hasOpened && _access == null
+                    ? const LaunchCover(message: 'Checking your license…')
+                    : SafeArea(
+                        child: _busy
+                            ? const Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    CircularProgressIndicator.adaptive(),
+                                    SizedBox(height: 14),
+                                    Text('Checking your license…'),
+                                  ],
+                                ),
+                              )
+                            : _activation(context),
+                      ),
               ),
             ),
         ],

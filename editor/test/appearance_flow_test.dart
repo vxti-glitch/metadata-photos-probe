@@ -1,0 +1,234 @@
+// Dart · appearance_flow_test.dart · iOS layout, focus and startup transitions.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:metadata_editor/editor_app.dart';
+import 'package:metadata_editor/editor_controller.dart';
+import 'package:metadata_editor/license_gate.dart';
+import 'package:metadata_editor/media_models.dart';
+import 'package:metadata_editor/settings_destinations.dart';
+
+import 'fake_media_bridge.dart';
+import 'license_gate_test.dart' show FakeLicenseBridge, active;
+import 'qa/matrix.dart' show frame, configure, displays, press;
+import 'qa/visual_windows.dart' show loadAssets;
+
+final capture =
+    Platform.isWindows && Platform.environment.containsKey('EDITOR_QA_OUTPUT');
+
+class _Slow extends FakeMediaBridge {
+  final read = Completer<void>();
+  final engine = Completer<void>();
+  @override
+  Future<Map<String, Object?>> loadEditorState() async {
+    await read.future;
+    return super.loadEditorState();
+  }
+
+  @override
+  Future<MediaCapabilities> capabilities() async {
+    await engine.future;
+    return super.capabilities();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  if (capture) setUpAll(loadAssets);
+  final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+  for (final (index, scale) in [
+    (1, 1.0),
+    (0, 1.0),
+    (3, 1.0),
+    (0, 2.0),
+    (8, 1.7),
+  ]) {
+    final width = displays[index].$1;
+    for (final dark in [false, true]) {
+      final prefix = '$width-$scale-${dark ? "night" : "day"}';
+      testWidgets(
+        'Appearance settings align and announce switches on $prefix',
+        (t) async {
+          configure(
+            t,
+            displays[index],
+            dark: dark,
+            scale: scale,
+            reduce: scale > 1,
+            bold: scale > 1,
+            index: index,
+          );
+          final c = EditorController(FakeMediaBridge());
+          addTearDown(c.dispose);
+          final key = GlobalKey();
+          Future<void> snap(String name) async {
+            if (capture) {
+              await frame(t, key, '$prefix-$name', folder: 'appearance');
+            }
+          }
+
+          await t.pumpWidget(
+            RepaintBoundary(
+              key: key,
+              child: MetadataEditorApp(controller: c),
+            ),
+          );
+          await t.pumpAndSettle();
+          await press(t, 'openSettings');
+          final row = find.byKey(const Key('appearanceRow'));
+          if (row.evaluate().isEmpty) {
+            await t.scrollUntilVisible(
+              row,
+              120,
+              scrollable: find.byType(Scrollable).last,
+            );
+          }
+          await Scrollable.ensureVisible(t.element(row), alignment: .4);
+          await t.pumpAndSettle();
+          await snap('main');
+          final appearanceBox = t.getRect(row);
+          final detail = t.getRect(
+            find.descendant(of: row, matching: find.text('System')),
+          );
+          await press(t, 'appearanceRow');
+          await snap('mode');
+          final selected = find.byKey(const Key('appearance_system'));
+          final selectedMark = find.descendant(
+            of: selected,
+            matching: find.byIcon(Icons.check_rounded),
+          );
+          final distance =
+              t.getRect(selected).right - t.getCenter(selectedMark).dx;
+          await press(t, 'appearance_dark');
+          expect(c.appearance, 'dark');
+          await press(t, 'appearance_light');
+          expect(c.appearance, 'light');
+          await press(t, 'appearance_system');
+          expect(c.appearance, 'system');
+          await t.drag(find.byType(Scrollable).last, const Offset(0, -400));
+          await t.pumpAndSettle();
+          final toggle = find.byKey(const Key('haptics'));
+          await Scrollable.ensureVisible(t.element(toggle), alignment: .5);
+          await t.pumpAndSettle();
+          await snap('switches');
+          expect(t.takeException(), isNull);
+          expect(distance, lessThan(48), reason: 'check belongs to its choice');
+          if (scale == 1 && width >= 375) {
+            expect(
+              appearanceBox.right - detail.right,
+              lessThan(66),
+              reason: 'current appearance on the right',
+            );
+            expect(
+              t.getCenter(toggle).dx,
+              greaterThan(width * .67),
+              reason: 'toggle in the trailing column',
+            );
+          }
+          final tile = find.ancestor(
+            of: toggle,
+            matching: find.byType(SettingsItem),
+          );
+          expect(t.getSize(tile).height, greaterThanOrEqualTo(44));
+          final previous = c.preferences.haptics;
+          void named(bool expected) {
+            final target = find.bySemanticsLabel(RegExp('Haptics'));
+            expect(target, findsOneWidget);
+            expect(
+              t.getSemantics(target),
+              isSemantics(
+                label: 'Haptics\nLight feedback when processing finishes.',
+                hasTapAction: true,
+                hasToggledState: true,
+                isToggled: expected,
+              ),
+            );
+          }
+
+          named(previous);
+          await t.tap(find.text("Haptics"));
+          await t.pumpAndSettle();
+          expect(c.preferences.haptics, !previous);
+          named(!previous);
+          await t.tap(toggle);
+          await t.pumpAndSettle();
+          expect(c.preferences.haptics, previous);
+          await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+          await press(t, 'settingsDestinationBack');
+          await press(t, 'settingsBackButton');
+          expect(find.byKey(const Key('openSettings')), findsOneWidget);
+        },
+        variant: ios,
+      );
+    }
+  }
+  testWidgets(
+    'Cold launch and inactive switcher never flash a white or empty screen before a stored dark preference',
+    (t) async {
+      configure(
+        t,
+        displays[1],
+        dark: false,
+        scale: 1,
+        reduce: false,
+        bold: false,
+        index: 1,
+      );
+      final lab = _Slow()
+        ..editorState = {'schemaVersion': 1, 'appearance': 'dark'};
+      final bridge = FakeLicenseBridge()..pending = Completer<LicenseAccess>();
+      final c = EditorController(lab);
+      addTearDown(c.dispose);
+      final key = GlobalKey();
+      Future<void> snap(String name) async {
+        if (capture) await frame(t, key, name, folder: 'cold');
+      }
+
+      await t.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: MetadataEditorApp(
+            controller: c,
+            applicationBuilder: (_, child) =>
+                ZlarpLicenseGate(bridge: bridge, child: child!),
+          ),
+        ),
+      );
+      await t.pump(const Duration(milliseconds: 30));
+      await snap('a-check');
+      final darkGate = find.byType(MetadataMark).evaluate().isNotEmpty;
+      bridge.pending!.complete(active());
+      await t.pump();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 45));
+      await snap('b-prefs');
+      final before = find.byType(LaunchCover).evaluate().isNotEmpty;
+      lab.read.complete();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 16));
+      await snap('c-open');
+      final after = Theme.of(t.element(find.byKey(const Key('homeGlow'))))
+          .brightness;
+      lab.engine.complete();
+      await t.pumpAndSettle();
+      await snap('d-ready');
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect(find.text('Select photos or videos'), findsNothing);
+      await snap('e-covered');
+      final covered = find.byType(MetadataMark).evaluate().isNotEmpty;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      await snap('f-resumed');
+      expect(find.text('Select photos or videos'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      expect(
+        [darkGate, before, after, covered],
+        [true, true, Brightness.dark, true],
+      );
+    },
+    variant: ios,
+  );
+}

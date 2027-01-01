@@ -2,7 +2,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show FrameTiming;
+import 'dart:ui' show FrameTiming, ImageByteFormat;
+
+import 'package:flutter/rendering.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,6 +51,7 @@ class _Drive {
     }
   }
 
+  final surface = GlobalKey();
   final watch = Stopwatch()..start();
   String current = 'start';
   bool uiIssue = false;
@@ -129,7 +132,7 @@ class _Drive {
     while (watch.elapsedMilliseconds < limit) {
       await driver
           .pump(const Duration(milliseconds: 85))
-          .timeout(const Duration(seconds: 18));
+          .timeout(const Duration(seconds: 45));
       if (uiIssue ||
           c.statePersistenceError != null ||
           (!errors && c.error != null)) {
@@ -142,13 +145,21 @@ class _Drive {
   }
 
   Future<void> shot(String label, {bool settled = true}) async {
-    if (settled) await driver.pump(const Duration(milliseconds: 550));
+    await driver.pump(Duration(milliseconds: settled ? 550 : 16));
+    // A full simctl screenshot can stall for tens of seconds under heavy
+    // runner load. Snapshot the rendered Flutter layer inside the app. The
+    // separate simctl recording includes the keyboard and system sheets.
+    final layer =
+        surface.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await layer.toImage(pixelRatio: 2);
+    try {
+      final bytes = (await image.toByteData(format: ImageByteFormat.png))!;
+      await file('$phase-$label.png')
+          .writeAsBytes(bytes.buffer.asUint8List(), flush: true);
+    } finally {
+      image.dispose();
+    }
     event('view-$label');
-    await waitFor(
-      () => file('ack-$phase-$label').existsSync(),
-      seconds: 24,
-      errors: true,
-    );
   }
 
   Finder key(String name) => find.byKey(Key(name));
@@ -175,9 +186,12 @@ class _Drive {
     if (!file('disposable').existsSync()) throw StateError('Wrong workspace');
     stage('launch');
     runApp(
-      MetadataEditorApp(
-        controller: c,
-        applicationBuilder: (_, child) => ZlarpLicenseGate(child: child!),
+      RepaintBoundary(
+        key: surface,
+        child: MetadataEditorApp(
+          controller: c,
+          applicationBuilder: (_, child) => ZlarpLicenseGate(child: child!),
+        ),
       ),
     );
     if (phase == 'checkpoint') {

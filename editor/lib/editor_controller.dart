@@ -163,6 +163,9 @@ class EditorController extends ChangeNotifier {
   String? statePersistenceError;
   String appearance = 'system';
   int _appearanceRevision = 0;
+  bool _readAppearance = false;
+  bool get awaitingAppearance =>
+      starting && !_readAppearance && _appearanceRevision == 0;
   bool _deferredAppearancePersistence = false;
   bool _stateRestored = false;
   Map<String, Object?> _editorState = {};
@@ -917,6 +920,7 @@ class EditorController extends ChangeNotifier {
     }
     _editorState = state;
     _stateWriteBlocked = false;
+    _readAppearance = true;
     if (appearanceRevision == _appearanceRevision) {
       final storedAppearance = state['appearance'];
       appearance = const ['system', 'light', 'dark'].contains(storedAppearance)

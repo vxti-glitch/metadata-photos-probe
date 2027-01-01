@@ -138,18 +138,20 @@ class SettingsItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
-    return InkWell(
-      onTap: onTap,
+    final toggle = trailing is Switch ? trailing as Switch : null;
+    final change = toggle?.onChanged;
+    final row = InkWell(
+      onTap: onTap ?? (change == null ? null : () => change(!toggle!.value)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final stackTrailing =
-                trailing != null &&
-                trailing is! IconButton &&
-                trailing is! PopupMenuButton &&
-                (constraints.maxWidth < 320 ||
-                    MediaQuery.textScalerOf(context).scale(15) > 21);
+            // A fixed icon or checkmark stays aligned even at Dynamic Type
+            // sizes. Only variable-width content may need a separate line.
+            final scale = MediaQuery.textScalerOf(context).scale(15) / 15;
+            final stackTrailing = trailing is Row
+                ? constraints.maxWidth < 70 + 155 * scale
+                : toggle != null && constraints.maxWidth < 103 + 124 * scale;
             final details = Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -216,6 +218,7 @@ class SettingsItem extends StatelessWidget {
         ),
       ),
     );
+    return toggle == null ? row : MergeSemantics(child: row);
   }
 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_brand.dart';
+import 'components/metadata_mark.dart' show LaunchCover;
 import 'workspace/home.dart';
 import 'workspace/import_feedback.dart';
 import 'app_theme.dart';
@@ -59,7 +60,10 @@ class _MetadataEditorAppState extends State<MetadataEditorApp>
     builder: (context, _) => MaterialApp(
       title: AppBrand.name,
       debugShowCheckedModeBanner: false,
-      themeAnimationDuration: controller.preferences.reduceMotion
+      themeAnimationDuration:
+          controller.preferences.reduceMotion ||
+              controller.starting ||
+              MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : kThemeAnimationDuration,
       builder: (context, child) {
@@ -224,6 +228,33 @@ class _EditorHomeState extends State<EditorHome> {
     final isBatch = controller.isBatchMode && batchSources.isNotEmpty;
 
     final isEditing = session != null || isBatch;
+    // Don't assume the system theme while reading an existing preference.
+    // Keep Settings reachable during delayed loads or after a read failure.
+    if (controller.awaitingAppearance && _selectedTabIndex == 0) {
+      return Scaffold(
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            const LaunchCover(message: 'Opening your projects…'),
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 12, 20, 0),
+                  child: IconButton(
+                    key: const Key('openSettings'),
+                    tooltip: 'Settings',
+                    color: Colors.white,
+                    icon: const Icon(Icons.tune_rounded),
+                    onPressed: () => setState(() => _selectedTabIndex = 1),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final appBar = _selectedTabIndex == 0 && isEditing
         ? AppBar(
             leading: !isEditing

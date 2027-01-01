@@ -190,8 +190,9 @@ def drive(sim, app, private, root, phase):
                     print("QA_STEP", name, ms, count, flush=True)
                     if name.startswith("view-"):
                         tag = name[5:]
-                        screen(tag)
-                        (root / f"ack-{phase}-{tag}").touch()
+                        require(re.fullmatch("[a-z-]+", tag), "picture label")
+                        path = m.local(root, f"{phase}-{tag}.png")
+                        shutil.copyfile(path, sub / f"qa-{tag}.png")
                     elif name.startswith("stop-"):
                         raise ValueError("driver assertion")
                     elif name == "complete":
@@ -216,7 +217,7 @@ def drive(sim, app, private, root, phase):
         finally:
             if recording.poll() is None:
                 recording.send_signal(signal.SIGINT)
-            code = recording.wait(timeout=32)
+            code = recording.wait(timeout=60)
             observe(private, root)
             require(code == 0, "recording incomplete")
 
