@@ -7,7 +7,7 @@ from pathlib import Path
 def matrix(mode):
     if mode == "Reconnect":
         return {
-            "include": [dict(host="macos-15", lane="reconnect", mode=mode, timeout=50)]
+            "include": [dict(host="macos-26", lane="reconnect", mode=mode, timeout=50)]
         }
     if mode == "Portrait":
         return {

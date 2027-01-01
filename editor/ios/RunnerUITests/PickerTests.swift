@@ -228,7 +228,9 @@ final class PickerTests: JourneyBase {
                 if item(goal).waitForExistence(timeout: 1) { return }
                 let choices = app.buttons.matching(NSPredicate(format: "label IN[c] %@",
                                                                  ["Open", "Done"] as NSArray))
-                let deadline = ProcessInfo.processInfo.systemUptime + 35
+                let fileChosen = ProcessInfo.processInfo.systemUptime
+                let deadline = fileChosen + 45
+                var retriedSingle = false
                 repeat {
                     // Single selection can dismiss the document service without
                     // an Open button. Wait for the requested app response too.
@@ -259,6 +261,18 @@ final class PickerTests: JourneyBase {
                         }
                         moment("failed-confirmation")
                         return XCTFail("System Files selection did not open")
+                    }
+                    // Some provider presentations materialize the local
+                    // original on the first click and stay in Browse. Only
+                    // retry the same single-file row while it remains visible.
+                    if expected != nil, !retriedSingle,
+                       ProcessInfo.processInfo.systemUptime - fileChosen >= 10,
+                       entry.exists, entry.isHittable, browse.exists, browse.isHittable,
+                       !app.alerts.firstMatch.exists, !item(goal).exists {
+                        retriedSingle = true
+                        print("QA_LIMIT provider-still-visible")
+                        moment("single-provider")
+                        entry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)).tap()
                     }
                     RunLoop.current.run(until: Date().addingTimeInterval(0.4))
                 } while ProcessInfo.processInfo.systemUptime < deadline
