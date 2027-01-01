@@ -326,6 +326,15 @@ def independent(private, root, workspace):
         "originals changed",
     )
     names = {r["name"] for r in records}
+    reviewed = "checkpoint" in report
+    if reviewed:
+        require(
+            any(row[1] == "named" for row in report["checkpoint"]["events"])
+            and any(row[1] == "checked-plan" for row in report["restart"]["events"])
+            and {Path(name).stem for name in names}
+            == {f"Lab_{index:04}" for index in range(41, 91)},
+            "counter and plan confirmation",
+        )
     require(
         len(names) == 50 and {p.name for p in (root / "copies").iterdir()} == names,
         "duplicate names",
@@ -398,6 +407,7 @@ def independent(private, root, workspace):
         files=50,
         zip=50,
         shared=True,
+        confirmedNames=50 if reviewed else 0,
         formats=dict(Counter(r["kind"] for r in records)),
         status=dict(Counter(r["status"] for r in records)),
     )

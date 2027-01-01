@@ -502,6 +502,107 @@ class _Drive {
     await shot('final-home');
   }
 
+  Future<void> assignNames() async {
+    await tap('manualEditing');
+    await waitFor(() => key('editFilenames').evaluate().length == 1);
+    await driver.pump(const Duration(milliseconds: 520));
+    await tap('editFilenames');
+    await waitFor(() => key('nameStyle').evaluate().length == 1);
+    await shot('names');
+    Future<void> select(String label, String stageName) async {
+      await tap('nameStyle');
+      await driver.pump(const Duration(milliseconds: 650));
+      await tap(stageName, finder: find.text(label).last);
+      await driver.pump(const Duration(milliseconds: 650));
+    }
+
+    Finder named(String label) => find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == label,
+    );
+    Future<void> change(String label, String value, String stageName) async {
+      final target = named(label);
+      await tap(stageName, finder: target);
+      await driver.pump(const Duration(milliseconds: 550));
+      final editable = find.descendant(
+        of: target,
+        matching: find.byType(EditableText),
+      );
+      final state = driver.state<EditableTextState>(editable);
+      state.updateEditingValue(
+        TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length),
+        ),
+      );
+      await driver.pump(const Duration(milliseconds: 550));
+      check(state.widget.controller.text == value, 'typed-$stageName');
+    }
+
+    await select('Sequential', 'counter');
+    await change('Starting number', '', 'empty-counter');
+    await shot('empty');
+    check(find.textContaining('999999999').evaluate().isNotEmpty, 'validation');
+    final close = find.byTooltip('Dismiss keyboard');
+    if (close.evaluate().isNotEmpty) {
+      await tap('dismiss-pad', finder: close);
+    } else {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    await driver.pump(const Duration(milliseconds: 650));
+    await select('Random numbers', 'unused-count');
+    check(
+      driver.widget<MainAction>(key('saveNames')).onPressed != null &&
+          named('Starting number').evaluate().isEmpty,
+      'hidden-input',
+    );
+    await shot('random');
+    await select('Sequential', 'use-sequence');
+    await change('Starting number', '41', 'first-number');
+    await change('Prefix', 'Lab_', 'set-prefix');
+    await shot('typing-prefix');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await driver.pump(const Duration(milliseconds: 600));
+    await shot('planned');
+    await tap('saveNames');
+    await waitFor(() => !c.busy && key('nameStyle').evaluate().isEmpty);
+    await tap('collapse', finder: find.text('Manual editing'));
+    await driver.pump(const Duration(milliseconds: 600));
+    event('named');
+  }
+
+  Future<void> inspectSavedPlan() async {
+    await tap('open-menu', finder: find.byTooltip('Batch options'));
+    await shot('options');
+    await tap('show-plan', finder: find.text('Review settings'));
+    await waitFor(() => find.text('Batch settings').evaluate().isNotEmpty);
+    await shot('saved-plan');
+    final first = find.text(c.queue.first.reservedName!).last;
+    await tap('expand-plan', finder: first);
+    await waitFor(() => find.byType(SelectableText).evaluate().isNotEmpty);
+    await shot('expanded-plan');
+    check(
+      find
+          .byType(SelectableText)
+          .evaluate()
+          .any((e) => (e.widget as SelectableText).data == 'Apple'),
+      'rendered-make',
+    );
+    await tap('close-plan', finder: first);
+    await waitFor(() => find.byType(SelectableText).evaluate().isEmpty);
+    await tap('reopen-plan', finder: first);
+    await waitFor(() => find.byType(SelectableText).evaluate().isNotEmpty);
+    final values = find.byType(SelectableText);
+    await Scrollable.ensureVisible(
+      values.first.evaluate().single,
+      alignment: .3,
+      duration: const Duration(milliseconds: 350),
+    );
+    await shot('reopened-plan');
+    Navigator.of(values.first.evaluate().single).pop();
+    await waitFor(() => find.text('Batch settings').evaluate().isEmpty);
+    event('checked-plan');
+  }
+
   Future<void> checkpoint() async {
     check(
       c.sessions.isEmpty && c.appearance == 'dark' && !c.automaticSave,
@@ -553,6 +654,7 @@ class _Drive {
     );
     check(c.sessions.any((s) => s.displayName.contains('東京')), 'international');
     await shot('editor');
+    if (phase == 'checkpoint') await assignNames();
     await c.setAppearance('light');
     await shot('light');
     await tap('primaryeditAction');
@@ -631,6 +733,8 @@ class _Drive {
     await tap('resumeHome');
     await waitFor(() => key('resumeWaiting').evaluate().isNotEmpty);
     await shot('interrupted');
+    await inspectSavedPlan();
+    frozen('review');
     await tap('resumeWaiting');
     await waitFor(() => c.canPause && c.queueRunningCount == 1);
     await shot('resuming', settled: false);

@@ -461,6 +461,8 @@ def verify(directory, job, summary):
     if mode in ("Driven", "Performance", "Workflows"):
         c = read("checks")
         result = c["readback"]
+        if mode == "Driven":
+            expect(result["confirmedNames"] == 50, "custom names")
         if mode == "Workflows":
             expect(result["files"] >= 3 and result["rejected"] >= 2, "partial batch")
         else:
