@@ -317,7 +317,7 @@ def required(job):
         if mode == "Keychain":
             counts["license"] = 24
         if mode == "Presentation":
-            stages.update(["seed", "verify-card"])
+            stages.update(["seed", "verify-card", "open-library"])
             counts["added"] = 1
         if mode == "Places":
             stages.update(
@@ -531,7 +531,9 @@ def verify(directory, job, summary):
             and ["CHECK", "presentation-readback"] in tests["added"]["markers"]
             and ["CHECK", "presentation-independent"] in tests["verify-card"]["markers"]
             and ["JOURNEY", "photos-information"] in tests["gallery"]["markers"]
-            and "gallery-information" in read("visual")["gallery"]["screens"],
+            and {"gallery-information", "gallery-marker", "gallery-video"}.issubset(
+                read("visual")["gallery"]["screens"]
+            ),
             "Photos information and resource readback",
         )
     if mode == "Visual":

@@ -144,6 +144,7 @@ if [[ "$QA_MODE" == Presentation ]]; then
   phase added python3 "$qa_path/bounded.py" 300 "${target[@]}" "-only-testing:RunnerTests/PhotosFlowTests/testExportForPhotosInfoPanel" -resultBundlePath "$QA_PRIVATE/added.xcresult" test-without-building || qa_failed=1
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/added.log" 1 testExportForPhotosInfoPanel || qa_failed=1
   phase verify-card python3 "$qa_path/presentation.py" "$device" "$qa_app" || qa_failed=1
+  phase open-library python3 "$qa_path/bounded.py" 240 xcrun simctl launch "$device" com.apple.mobileslideshow -AppleLanguages '(en)' -AppleLocale en_US
   ui_run gallery PresentationTests testInformationInDisposablePhotos
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
