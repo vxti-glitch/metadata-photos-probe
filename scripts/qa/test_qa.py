@@ -620,6 +620,23 @@ class Isolation(Scratch):
         self.assertIn("ref: " + upgrade.PRIOR, workflow)
         self.assertIn("if: matrix.lane == 'upgrade'", workflow)
 
+    def test_photos_camera_card_requires_the_right_format_and_no_fallback(self):
+        good = [
+            ["CHECK", "info-" + k]
+            for k in "device brand lens aperture codec pixels fps info".split()
+        ]
+        for host, marks in (
+            ("macos-26", good),
+            ("macos-15", [*good, ["CHECK", "info-hevc"]]),
+        ):
+            self.assertTrue(receipts.photos_card(marks, host))
+            self.assertFalse(receipts.photos_card(marks[1:], host))
+            for fallback in ("info-technical", "info-missing"):
+                self.assertFalse(
+                    receipts.photos_card(marks + [["CHECK", fallback]], host)
+                )
+        self.assertFalse(receipts.photos_card(good, "macos-15"))
+
     def test_all_command_plans_have_checks(self):
         for m in local.MODES:
             self.assertGreaterEqual(len(local.local_plan(m)), 3)
@@ -636,7 +653,7 @@ class Isolation(Scratch):
             set(j["lane"] for j in matrix("Visual")["include"]),
         )
         self.assertEqual(matrix("All")["include"][-4:], matrix("Visual")["include"])
-        for mode in ("Modern", "Documents", "Presentation", "Reconnect"):
+        for mode in ("Modern", "Documents", "Presentation", "Portrait", "Reconnect"):
             for job in matrix(mode)["include"]:
                 self.assertIn(job, matrix("All")["include"])
         for m in ("release live", "", "publish"):

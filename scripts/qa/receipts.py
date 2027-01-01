@@ -427,6 +427,19 @@ def verify_lines(row, folder, stages=None, sha=None):
     )
 
 
+def photos_card(markers, host):
+    matches = {value for tag, value in markers if tag == "CHECK"}
+    return (
+        {
+            "info-" + k
+            for k in "device brand lens aperture codec pixels fps info".split()
+        }
+        <= matches
+        and matches.isdisjoint({"info-missing", "info-technical"})
+        and ("info-hevc" in matches) == (host == "macos-15")
+    )
+
+
 def verify(directory, job, summary, sha=None):
     lane, mode = job["lane"], job["mode"]
     stages, counts = required(job)
@@ -569,6 +582,7 @@ def verify(directory, job, summary, sha=None):
             read("checks") == dict(verifiedOriginals=1, fields=9, verifiedTracks=2)
             and ["CHECK", "presentation-readback"] in tests["added"]["markers"]
             and ["CHECK", "presentation-independent"] in tests["verify-card"]["markers"]
+            and photos_card(tests["gallery"]["markers"], job["host"])
             and ["JOURNEY", "photos-information"] in tests["gallery"]["markers"]
             and {"gallery-information", "gallery-marker", "gallery-video"}.issubset(
                 read("visual")["gallery"]["screens"]

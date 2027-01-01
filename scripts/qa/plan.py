@@ -9,6 +9,17 @@ def matrix(mode):
         return {
             "include": [dict(host="macos-15", lane="reconnect", mode=mode, timeout=50)]
         }
+    if mode == "Portrait":
+        return {
+            "include": [
+                dict(
+                    host="macos-15",
+                    lane="presentation",
+                    mode="Presentation",
+                    timeout=55,
+                )
+            ]
+        }
     if mode == "Presentation":
         return {
             "include": [
@@ -72,6 +83,7 @@ def matrix(mode):
         if mode == "All":
             suite.extend(matrix("Reconnect")["include"])
             suite.extend(matrix("Presentation")["include"])
+            suite.extend(matrix("Portrait")["include"])
             suite.extend(matrix("Upgrade")["include"])
             suite.extend(matrix("Modern")["include"])
             suite.extend(matrix("Documents")["include"])

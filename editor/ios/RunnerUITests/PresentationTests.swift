@@ -126,12 +126,17 @@ final class PresentationTests: JourneyBase {
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         moment("information")
         XCTAssertTrue(visible, "Missing Photos information sheet")
+        #if EDITOR_QA_PORTRAIT
+        let codec = "HEVC", pixels = "1080"
+        #else
+        let codec = "H.264", pixels = "576"
+        #endif
         let expected = [
             ("device", "iPhone 15 Pro Max"), ("brand", "Apple iPhone"),
             ("lens", "Main Camera"), ("technical", "back triple camera"),
             ("equivalent", "24 mm"), ("aperture", "1.78"),
-            ("missing", "No camera information"), ("codec", "H.264"),
-            ("pixels", "576"), ("fps", "30 FPS"), ("info", "Adjust")
+            ("missing", "No camera information"), ("codec", codec),
+            ("pixels", pixels), ("fps", "30 FPS"), ("info", "Adjust")
         ]
         // One snapshot across all fields avoids waiting for playback to
         // idle after each query. Never print system accessibility contents.
@@ -140,10 +145,18 @@ final class PresentationTests: JourneyBase {
             let value = (node.value as? String) ?? ""
             return ([node.label, value] + node.children.map { text($0) }).joined(separator: " ")
         }
-        let labels = text(hierarchy)
+        let labels = text(hierarchy).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        var matches = Set<String>()
         for (key, label) in expected where labels.localizedCaseInsensitiveContains(label) {
+            matches.insert(key)
             print("QA_CHECK info-" + key)
         }
+        let required: Set<String> = ["device", "brand", "lens", "aperture", "codec", "pixels", "fps", "info"]
+        XCTAssertTrue(matches.isSuperset(of: required) && matches.isDisjoint(with: ["missing", "technical"]),
+                      "Camera, lens and real stream details must be visible in Photos")
+        #if EDITOR_QA_PORTRAIT
+        print("QA_CHECK info-hevc")
+        #endif
         print("QA_JOURNEY photos-information")
     }
 }

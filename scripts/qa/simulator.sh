@@ -33,7 +33,7 @@ phase analyze "$qa_sdk/flutter" --suppress-analytics analyze --fatal-infos
 entry=test/simulator_flow.dart
 runtime="26.2"
 if [[ "$QA_MODE" == Workflows ]]; then runtime="18.5"; fi
-if [[ "$QA_MODE" == Documents || "$QA_MODE" == Presentation || ( "$QA_MODE" == Driven && "$QA_HOST" == macos-26 ) ]]; then runtime="26.5"; fi
+if [[ "$QA_MODE" == Documents || ( ( "$QA_MODE" == Presentation || "$QA_MODE" == Driven ) && "$QA_HOST" == macos-26 ) ]]; then runtime="26.5"; fi
 driven=0
 if [[ "$QA_MODE" == Driven || "$QA_MODE" == Workflows || "$QA_MODE" == Performance ]]; then
   entry=test/qa/drive_main.dart

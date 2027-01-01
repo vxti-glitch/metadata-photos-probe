@@ -34,7 +34,12 @@ final class PhotosFlowTests: XCTestCase {
         XCTAssertEqual(PHPhotoLibrary.authorizationStatus(for: .readWrite), .authorized)
         let fm = FileManager.default
         let documents = try XCTUnwrap(fm.urls(for: .documentDirectory, in: .userDomainMask).first)
-        let source = documents.appendingPathComponent("Sample.mp4")
+        #if EDITOR_QA_PORTRAIT
+        let format = "mov", width = 1080, height = 1920
+        #else
+        let format = "mp4", width = 576, height = 1024
+        #endif
+        let source = documents.appendingPathComponent("Sample." + format)
         let before = try WholeFileDigest.sha256(source)
         let folder = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -74,10 +79,10 @@ final class PhotosFlowTests: XCTestCase {
         XCTAssertEqual(saved.count, 1)
         let clip = try XCTUnwrap(saved.first)
         XCTAssertEqual(clip.duration, 6, accuracy: 0.1)
-        XCTAssertEqual(clip.pixelWidth, 576)
-        XCTAssertEqual(clip.pixelHeight, 1024)
+        XCTAssertEqual(clip.pixelWidth, width)
+        XCTAssertEqual(clip.pixelHeight, height)
         XCTAssertNil(clip.location)
-        try fm.copyItem(at: copy, to: documents.appendingPathComponent("Evidence.mp4"))
+        try fm.copyItem(at: copy, to: documents.appendingPathComponent("Evidence." + format))
         print("QA_CHECK presentation-readback")
     }
     #endif

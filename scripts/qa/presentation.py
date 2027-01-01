@@ -12,9 +12,11 @@ m = v.m
 
 
 def check(root, folder):
-    sample = folder / "Sample.mp4"
-    source = root / "Sample.mp4"
-    target = root / "Evidence.mp4"
+    hd = os.environ["QA_HOST"] == "macos-15"
+    kind = "mov" if hd else "mp4"
+    sample = folder / ("Sample." + kind)
+    source = root / sample.name
+    target = root / ("Evidence." + kind)
     m.require(m.digest(sample) == m.digest(source) != m.digest(target), "Input changed")
     values = dict(
         make="Apple",
@@ -27,15 +29,15 @@ def check(root, folder):
         exposureTime=1 / 120,
         dateTimeOriginal="2026-12-01T14:24:38+00:00",
     )
-    before = m.media(source, "mp4")
-    after = m.media(target, "mp4")
+    before = m.media(source, kind)
+    after = m.media(target, kind)
     m.require(not m.differences(before, after), "Stream changed")
     m.require(v.v.track_tables(source) == v.v.track_tables(target), "Samples changed")
     video, audio = before["streams"]
     m.require(
-        video["codec_name"] == "h264"
-        and video["width"] == 576
-        and video["height"] == 1024
+        video["codec_name"] == ("hevc" if hd else "h264")
+        and video["width"] == (1080 if hd else 576)
+        and video["height"] == (1920 if hd else 1024)
         and audio["codec_name"] == "aac",
         "Bad sample",
     )
