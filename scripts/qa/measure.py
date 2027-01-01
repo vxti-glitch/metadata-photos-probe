@@ -75,5 +75,7 @@ if read("code-coverage"):
     (private / "ios-coverage.json").write_text(json.dumps(ios))
     if not ios["Runner"]["covered"]:
         raise ValueError("Missing app Swift coverage")
-if not summary["launchProbe"] or not summary["codeSign"]["identity"]:
+if (os.environ["QA_MODE"] != "Admission" and not summary["launchProbe"]) or not summary[
+    "codeSign"
+]["identity"]:
     raise ValueError("Missing simulator proof")

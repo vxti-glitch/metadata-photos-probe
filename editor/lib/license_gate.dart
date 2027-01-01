@@ -428,28 +428,31 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
               ),
               if (enter) ...[
                 const SizedBox(height: 22),
-                TextField(
-                  controller: _key,
-                  obscureText: !_reveal,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enableIMEPersonalizedLearning: false,
-                  autofillHints: null,
-                  smartDashesType: SmartDashesType.disabled,
-                  smartQuotesType: SmartQuotesType.disabled,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _submit(),
-                  decoration: InputDecoration(
-                    labelText: 'License key',
-                    suffixIcon: IconButton(
-                      tooltip: _reveal
-                          ? 'Hide license key'
-                          : 'Show license key',
-                      onPressed: () => setState(() => _reveal = !_reveal),
-                      icon: Icon(
-                        _reveal
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
+                Semantics(
+                  identifier: 'activation.key',
+                  child: TextField(
+                    controller: _key,
+                    obscureText: !_reveal,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    autofillHints: null,
+                    smartDashesType: SmartDashesType.disabled,
+                    smartQuotesType: SmartQuotesType.disabled,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _submit(),
+                    decoration: InputDecoration(
+                      labelText: 'License key',
+                      suffixIcon: IconButton(
+                        tooltip: _reveal
+                            ? 'Hide license key'
+                            : 'Show license key',
+                        onPressed: () => setState(() => _reveal = !_reveal),
+                        icon: Icon(
+                          _reveal
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
                       ),
                     ),
                   ),

@@ -81,6 +81,7 @@ jobs:
             build/qa-public/media.json
             build/qa-public/checks.json
             build/qa-public/metrics.json
+            build/qa-public/release.json
             build/qa-public/visual.json
             build/qa-public/screens/*.png
             build/qa-public/clips/*.mp4

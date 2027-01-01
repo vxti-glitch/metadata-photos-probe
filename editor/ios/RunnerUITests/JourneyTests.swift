@@ -53,15 +53,33 @@ final class JourneyTests: XCTestCase {
     }
 
     private func enter(_ value: String, capture: Bool = false) {
-        let field = app.secureTextFields.firstMatch
-        guard field.waitForExistence(timeout: 6) else {
-            moment("missing-field")
-            return XCTFail("Missing secure entry")
+        // Flutter may expose the obscured input as a generic accessibility node
+        // before keyboard focus. Use its semantic frame, never the key value.
+        let control = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label ==[c] %@", "activation.key", "License key")
+        ).firstMatch
+        if control.waitForExistence(timeout: 5) {
+            if !control.isHittable { app.swipeDown() }
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+        } else {
+            let field = app.secureTextFields.firstMatch
+            if field.exists {
+                field.tap()
+            } else {
+                let suffix = see("Show license key", "field-anchor")
+                suffix.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                    .withOffset(CGVector(dx: -48, dy: 0)).tap()
+            }
         }
-        field.tap()
         print("QA_TAP secure-input")
+        guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
+            moment("missing-keyboard")
+            return XCTFail("Keyboard did not appear on the selected credential field")
+        }
         if capture { moment("keyboard") }
-        field.typeText(value + "\n")
+        app.typeText(value)
+        if capture { moment("masked") }
+        app.typeText("\n")
         print("QA_ACT submit")
     }
 
@@ -103,8 +121,7 @@ final class JourneyTests: XCTestCase {
         tap(home, "select")
         see("Choose a source", "sources")
         moment("source-sheet")
-        app.swipeDown()
-        print("QA_ACT dismiss-sources")
+        tap("Cancel", "dismiss-sources")
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                                 object: item("Choose a source"))
         wait(for: [hidden], timeout: 5)

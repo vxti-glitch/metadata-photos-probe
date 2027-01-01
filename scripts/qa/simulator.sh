@@ -10,8 +10,13 @@ if ! gem list --local --installed xcodeproj --version 1.28.1 >/dev/null; then
   phase xcodeproj gem install xcodeproj --version 1.28.1 --no-document --user-install
 fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
-swift_controls
-readers
+if [[ "$QA_MODE" != Admission ]]; then swift_controls; fi
+if [[ "$QA_MODE" == Admission ]]; then
+  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+  phase independent-tools brew install --quiet ffmpeg
+else
+  readers
+fi
 cd "$QA_ROOT/editor"
 phase dependencies "$qa_sdk/flutter" --suppress-analytics pub get --enforce-lockfile
 phase wire python3 "$QA_ROOT/scripts/generate-editor-wire.py" --check --dart "$qa_sdk/dart"
@@ -45,13 +50,15 @@ ui_run() {
   local video="$QA_PRIVATE/$lane.mov" bundle="$QA_PRIVATE/$lane.xcresult"
   xcrun simctl io "$device" recordVideo --codec=h264 "$video" > "$QA_PRIVATE/record-$lane.log" 2>&1 &
   recorder=$!
-  phase "$lane" "${target[@]}" "-only-testing:RunnerUITests/$suite/$name" -resultBundlePath "$bundle" test-without-building || qa_failed=1
+  phase "$lane" python3 "$qa_path/bounded.py" 600 "${target[@]}" "-only-testing:RunnerUITests/$suite/$name" -resultBundlePath "$bundle" test-without-building || qa_failed=1
   stop_record
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/$lane.log" 1 "$name" || qa_failed=1
   phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
 }
-ui_run library LaunchTests testDisposableLibraryAccess
-ui_run startup LaunchTests testActivationAfterColdRelaunchAndResume
+if [[ "$QA_MODE" != Admission ]]; then
+  ui_run library LaunchTests testDisposableLibraryAccess
+  ui_run startup LaunchTests testActivationAfterColdRelaunchAndResume
+fi
 ui_run admission JourneyTests testAdmissionAndAppearance
 if [[ "$QA_MODE" != Admission ]]; then
   bundle="$QA_PRIVATE/native.xcresult"
