@@ -547,6 +547,48 @@ final class ProbeCoreTests: XCTestCase {
         XCTAssertEqual(cleared.outputInspection.structure, result.sourceInspection.structure)
     }
 
+    func testDateOnlyItemGeneratedByImageIO() throws {
+        let url = folder.appendingPathComponent("dated.heic")
+        try makeImage(url, type: UTType.heic.identifier, orientation: 6)
+        let alternate = try HEICMetadataWriter.hasCompetingMetadata(url)
+        let known = try HEICMetadataWriter.canResolveDescriptiveMirrors(url)
+        XCTAssertTrue(known)
+        guard alternate else { return }
+        // Inspect only known syntax in our own synthetic sample. No packet,
+        // value, property name from the image or path can enter the receipt.
+        let raw = try Data(contentsOf: url)
+        for (label, text) in [
+            ("rdfmime","application/rdf+xml\0"), ("xmlmime","application/xml\0"),
+            ("punctuated","<x:xmpmeta "), ("packet","<?xpacket"), ("xml","<?xml"),
+            ("attribute","photoshop:DateCreated="), ("child","<photoshop:DateCreated>"),
+            ("short","/>"), ("long","</rdf:Description>"), ("about", "rdf:about=\"\""),
+            ("xmptool","x:xmptk=\"XMP Core "), ("apple","x:xmptk=\"Apple"),
+            ("xmp", "xmlns:xmp="), ("photoshop","xmlns:photoshop="),
+            ("rdf", "xmlns:rdf="), ("xmlnsdc", "xmlns:dc="), ("exif","xmlns:exif="),
+            ("timezone","photoshop:DateCreated=\"2026-01-02T03:04:05"),
+            ("single","xmlns:x='"), ("end", "</x:xmpmeta>\0")
+        ] where raw.range(of: Data(text.utf8)) != nil {
+            print("QA_STATE dated-\(label)")
+        }
+        guard let start = raw.range(of: Data("<x:xmpmeta".utf8))?.lowerBound,
+              let end = raw.range(of: Data("</x:xmpmeta>".utf8))?.upperBound, end > start else { return }
+        let part = Data(raw[start..<end])
+        let tokens = String(decoding: part, as: UTF8.self)
+        let shape = try NSRegularExpression(pattern: #"x:xmptk="[^"]*""#)
+        let formatted = shape.stringByReplacingMatches(in: tokens, range: NSRange(tokens.startIndex..., in: tokens),
+            withTemplate: #"x:xmptk="XMP Core 6.0.0""#)
+        let prefix = String(decoding: raw[..<start].suffix(3), as: UTF8.self)
+        if prefix == "\u{FEFF}" { print("QA_STATE dated-bom") }
+        if HEICMetadataWriter.isDateOnlyXMP(part) { print("QA_STATE dated-core") }
+        if HEICMetadataWriter.isDateOnlyXMP(Data(formatted.utf8)) { print("QA_STATE dated-tool") }
+        let compact = formatted.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        if HEICMetadataWriter.isDateOnlyXMP(Data(compact.utf8)) { print("QA_STATE dated-spacing") }
+        let trailing = raw[end...].prefix(256)
+        let zeros = trailing.prefix { $0 == 0 }.count
+        let whitespace = trailing.prefix { [9,10,13,32].contains($0) }.count
+        print("QA_STATE dated-trailing-\(zeros)-zeros-\(whitespace)-spaces")
+    }
+
     func testEditorPhotoReadbackSamples() async throws {
         for (kind, type) in [(MediaKind.jpeg, UTType.jpeg), (MediaKind.heic, UTType.heic)] {
             let name = kind.rawValue
