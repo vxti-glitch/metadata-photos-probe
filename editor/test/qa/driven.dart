@@ -936,6 +936,7 @@ class _Drive {
         model.id,
         model.cameras.first.id,
         const RandomizationSettings(),
+        overrides: MetadataPatch(values: {'software': 'Studio QA 2.0'}),
       ),
     );
     check(c.presets.length == 1, 'create-recipe');
@@ -959,6 +960,13 @@ class _Drive {
       seconds: 240,
     );
     check(c.pendingImport == null && c.isBatchMode, 'volume-imported');
+    await waitFor(
+      () => find.text('Default preset · Studio').evaluate().isNotEmpty,
+    );
+    check(
+      find.textContaining('couldn’t be applied').evaluate().isEmpty,
+      'applied-studio',
+    );
     check(
       c.sessions.map((s) => s.displayName).toSet().length < volumeCount,
       'same-name',

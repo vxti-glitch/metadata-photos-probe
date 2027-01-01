@@ -584,6 +584,7 @@ def verify(directory, job, summary):
             expect(
                 result["files"] == result["media"] == result["zip"] == size
                 and result["correlated"] == 2 * size
+                and (lane == "upgrade" or result["studioApplied"] == size)
                 and result["shared"]
                 and result["tracks"]
                 and result["fields"] >= size * 94 // 5,

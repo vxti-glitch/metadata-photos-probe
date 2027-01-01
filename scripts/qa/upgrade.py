@@ -180,6 +180,17 @@ def prepare(current, prior, destination):
                 ),
                 "",
             ),
+            # The older binary predates the fix that waits for journal commit.
+            # Its checkpoint must be restored exactly as saved, including when
+            # the old importer skipped its default. Count what it applied.
+            (
+                span(
+                    s,
+                    "    await waitFor(\n      () => find.text('Default preset · Studio')",
+                    "    check(\n      c.sessions.map",
+                ),
+                "",
+            ),
             (s[s.index("  Future<void> recover()") :], "}\n"),
         ],
     )

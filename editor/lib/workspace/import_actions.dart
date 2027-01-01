@@ -66,22 +66,27 @@ extension ImportActions on EditorController {
             })
           : await bridge.importBatch(photos: source != ImportSource.files);
       if (_disposed) return;
+      final incoming = result.sessions.map((s) => s.id).toSet();
+      final ids = {...earlier, ...incoming};
+      // Each picker reply can be valid individually but exceed the limit
+      // when combined. Never truncate the new pick or auto-start a subset.
+      final exceedsLimit = ids.length > maxImportCount;
+      PendingImport review({bool canceled = false}) => PendingImport(
+        source,
+        exceedsLimit ? earlier : ids,
+        result.errors,
+        canceled: canceled || result.canceled,
+        additional: exceedsLimit ? ids.length - earlier.length : 0,
+        intent: retry?.intent ?? intent,
+      );
       if (!_current(generation)) {
-        // No stale reply selects a file. Only offer actual committed rows
-        // after the journal reconciliation in _run completes.
+        // Reconcile committed rows before allowing any canceled pick to open.
         if (cancellationRequested && result.sessions.isNotEmpty) {
-          pendingImport = PendingImport(
-            source,
-            {...earlier, ...result.sessions.map((s) => s.id)},
-            result.errors,
-            canceled: true,
-            intent: retry?.intent ?? intent,
-          );
+          pendingImport = review(canceled: true);
         }
         return;
       }
       if (result.canceled && result.sessions.isEmpty) return;
-      final incoming = result.sessions.map((s) => s.id).toSet();
       if (incoming.length != result.sessions.length ||
           result.sessions.any((s) => s.processing != null)) {
         throw const FormatException('Check the imported files and try again.');
@@ -90,25 +95,24 @@ extension ImportActions on EditorController {
         ...result.sessions,
         ..._sessions.where((s) => !incoming.contains(s.id)),
       ];
-      final ids = {...earlier, ...incoming};
-      if (result.canceled || result.errors.isNotEmpty) {
-        pendingImport = PendingImport(
-          source,
-          ids,
-          result.errors,
-          canceled: result.canceled,
-          intent: retry?.intent ?? intent,
-        );
+      if (exceedsLimit || result.canceled || result.errors.isNotEmpty) {
+        pendingImport = review();
         return;
       }
-      if (ids.isNotEmpty) await _openImports(ids);
+      if (ids.isNotEmpty) await _openImports(review());
     } finally {
       _acquiringFrom = null;
       _importProgress = null;
     }
   }, reconcileOnFailure: true);
 
-  Future<void> _openImports(Iterable<String> ids) async {
+  Future<void> _openImports(PendingImport items) async {
+    final ids = items.ids;
+    if (ids.length > maxImportCount) {
+      throw const FormatException(
+        'Choose up to $maxImportCount files at a time.',
+      );
+    }
     final available = {
       for (final s in _sessions)
         if (s.processing == null) s.id: s,
@@ -122,8 +126,18 @@ extension ImportActions on EditorController {
         'A project is no longer available. Select the missing file again.',
       );
     }
-    pendingImport = null;
     final chosen = prepared.map((s) => s.id).toSet();
+    // A progress rebuild can construct the editor during the journal write.
+    // Commit first so initial preset and name setup never run on a busy import.
+    _finishTransfer('Opening your selection…');
+    try {
+      await _persist(selection: chosen);
+    } catch (_) {
+      if (!_disposed) pendingImport = items;
+      rethrow;
+    }
+    if (_disposed) return;
+    pendingImport = null;
     _sessions = [
       ...prepared,
       ..._sessions.where((s) => !chosen.contains(s.id)),
@@ -136,13 +150,12 @@ extension ImportActions on EditorController {
     acknowledgedProcessingId = null;
     batchEditorRevision++;
     _normalizeBatchState();
-    await _persist();
   }
 
   Future<void> openPrepared(PendingImport items) =>
       _run(EditorOperation.preferences, (_) async {
         if (items != pendingImport || items.ids.isEmpty) return;
-        await _openImports(items.ids);
+        await _openImports(items);
       }, reconcileOnFailure: true);
 
   void dismissImport() {
@@ -167,6 +180,7 @@ extension ImportActions on EditorController {
         'A prepared item is no longer available. Select it again.',
       ],
       canceled: pending.canceled,
+      additional: pending.additional,
       intent: pending.intent,
     );
   }

@@ -64,6 +64,8 @@ class ImportProgress {
   }
 }
 
+const maxImportCount = 100;
+
 class BatchImport {
   const BatchImport(this.sessions, this.errors, this.canceled);
   final List<MediaSession> sessions;
@@ -74,7 +76,7 @@ class BatchImport {
     final items = map['sessions'], errors = map['errors'];
     if (items is! List ||
         errors is! List ||
-        items.length + errors.length > 100 ||
+        items.length + errors.length > maxImportCount ||
         map['canceled'] is! bool ||
         map.length != 3) {
       throw const FormatException('Invalid batch import.');
@@ -133,6 +135,7 @@ class PendingImport {
     Iterable<String> prepared,
     Iterable<String> failures, {
     this.canceled = false,
+    this.additional = 0,
     this.intent,
   }) : ids = List.unmodifiable(prepared),
        errors = List.unmodifiable(failures);
@@ -140,7 +143,14 @@ class PendingImport {
   final ImportIntent? intent;
   final List<String> ids, errors;
   final bool canceled;
+  final int additional;
   String get summary {
+    if (additional > 0) {
+      return '${ids.length} ready · Limit of $maxImportCount files';
+    }
+    if (!canceled && errors.isEmpty) {
+      return '${ids.length} ready · Try opening again';
+    }
     if (canceled) {
       return ids.isEmpty
           ? 'Import canceled.'

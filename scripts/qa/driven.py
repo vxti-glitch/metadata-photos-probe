@@ -356,6 +356,12 @@ def independent(private, root, workspace):
         for item in json.loads((root / "plan.json").read_bytes())
     }
     expected_count = 100 if "profile" in report else 50
+    current = os.environ["QA_LANE"] != "upgrade"
+    observed = report["profile" if expected_count == 100 else "checkpoint"]["events"]
+    if current:
+        require(
+            any(r[1] == "check-applied-studio" for r in observed), "missing preset UI"
+        )
     require(len(frozen) == len(records) == expected_count, "plan count")
     database = m.local(workspace, "workspace-v2.sqlite")
     with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
@@ -457,6 +463,10 @@ def independent(private, root, workspace):
         changes = m.differences(m.media(a, kind), m.media(b, kind))
         require(not changes, "payload or display change")
         values = record["patch"]["values"]
+        if current:
+            require(
+                values.get("software") == "Studio QA 2.0", "default preset not applied"
+            )
         if kind in {"mov", "mp4"}:
             result = m.check_movie(a, b, values, [], tags[a], tags[b], False)
             require(
@@ -473,6 +483,9 @@ def independent(private, root, workspace):
         tracks=True,
         media=expected_count,
         correlated=confirmed,
+        studioApplied=sum(
+            r["patch"]["values"].get("software") == "Studio QA 2.0" for r in records
+        ),
         fields=fields,
         files=expected_count,
         zip=expected_count,

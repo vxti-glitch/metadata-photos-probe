@@ -221,6 +221,7 @@ class EditorController extends ChangeNotifier {
     PlaceBook? book,
     RandomizationSettings? ranges,
     String? visit,
+    Iterable<String>? selection,
   }) async {
     if (_stateWriteBlocked) {
       statePersistenceError =
@@ -255,7 +256,7 @@ class EditorController extends ChangeNotifier {
           ? queue.map((q) => q.toMap()).toList()
           : _editorState['queue'] ?? [],
       'selection': _stateRestored
-          ? batchSelection.toList()
+          ? (selection ?? batchSelection).toList()
           : _editorState['selection'] ?? [],
       'appearance': appearance,
     };

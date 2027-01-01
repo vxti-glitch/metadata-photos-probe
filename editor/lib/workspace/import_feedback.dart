@@ -118,9 +118,18 @@ class ImportFeedback extends StatelessWidget {
                 Text('Apply $actionLabel to the prepared files.'),
               ],
               const SizedBox(height: 8),
-              Text(
-                pending.ids.isEmpty ? 'Select files again to retry.' : 'Your prepared files are safe. Select only the remaining items to add them to this selection.',
-              ),
+              if (pending.additional > 0)
+                Text(
+                  'This selection would exceed $maxImportCount files. The ${pending.additional} new files are separate in Settings → Local projects. Continue with the earlier files or select up to ${maxImportCount - pending.ids.length} more.',
+                )
+              else if (pending.errors.isEmpty && !pending.canceled)
+                const Text(
+                  'Your files are ready. Try opening them again without selecting them a second time.',
+                )
+              else
+                Text(
+                  pending.ids.isEmpty ? 'Select files again to retry.' : 'Your prepared files are safe. Select only the remaining items to add them to this selection.',
+                ),
               const SizedBox(height: 14),
               if (pending.ids.isNotEmpty)
                 FilledButton(
@@ -128,27 +137,29 @@ class ImportFeedback extends StatelessWidget {
                   onPressed: () => Navigator.pop(ctx, 'open'),
                   child: Text('Continue with ${pending.ids.length}'),
                 ),
-              OutlinedButton(
-                key: const Key('retryAcquisition'),
-                onPressed: () => Navigator.pop(ctx, 'retry'),
-                child: Text(
-                  pending.source == ImportSource.files
-                      ? 'Select again in Files'
-                      : 'Select again in Photos',
+              if (pending.ids.length < maxImportCount) ...[
+                OutlinedButton(
+                  key: const Key('retryAcquisition'),
+                  onPressed: () => Navigator.pop(ctx, 'retry'),
+                  child: Text(
+                    pending.source == ImportSource.files
+                        ? 'Select again in Files'
+                        : 'Select again in Photos',
+                  ),
                 ),
-              ),
-              if (pending.source != ImportSource.files)
-                TextButton(
-                  key: const Key('retryAsFiles'),
-                  onPressed: () => Navigator.pop(ctx, 'files'),
-                  child: const Text('Choose from Files'),
-                ),
-              if (pending.source == ImportSource.edited)
-                TextButton(
-                  key: const Key('retryOriginal'),
-                  onPressed: () => Navigator.pop(ctx, 'original'),
-                  child: const Text('Choose originals in Photos'),
-                ),
+                if (pending.source != ImportSource.files)
+                  TextButton(
+                    key: const Key('retryAsFiles'),
+                    onPressed: () => Navigator.pop(ctx, 'files'),
+                    child: const Text('Choose from Files'),
+                  ),
+                if (pending.source == ImportSource.edited)
+                  TextButton(
+                    key: const Key('retryOriginal'),
+                    onPressed: () => Navigator.pop(ctx, 'original'),
+                    child: const Text('Choose originals in Photos'),
+                  ),
+              ],
               if (pending.errors.isNotEmpty) ...[
                 const Divider(height: 28),
                 for (final item in pending.errors)
