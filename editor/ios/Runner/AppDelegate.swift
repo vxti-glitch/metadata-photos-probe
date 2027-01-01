@@ -46,5 +46,8 @@ import Photos
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     licenseBridge = ZlarpLicenseBridge(messenger: engineBridge.applicationRegistrar.messenger())
     mediaBridge = NativeMediaBridge(messenger: engineBridge.applicationRegistrar.messenger())
+    #if targetEnvironment(simulator) && EDITOR_REMOTE_QA
+    if let mediaBridge { SimulatorProvider.mountFixtures(on: mediaBridge) }
+    #endif
   }
 }

@@ -24,6 +24,9 @@ def main(lane):
         "documents",
         "photos",
         "renewal",
+        "checkpoint",
+        "restart",
+        "workflows",
     }:
         raise ValueError("Only reviewed UI capture scenarios are allowed")
     incoming = PRIVATE / (lane + ".mov")
@@ -87,17 +90,27 @@ def main(lane):
     ):
         raise ValueError("Capture incomplete")
     item = dict(streams[0], screens=[])
-    execute(
-        "xcrun",
-        "xcresulttool",
-        "export",
-        "attachments",
-        "--path",
-        PRIVATE / (lane + ".xcresult"),
-        "--output-path",
-        pictures,
-    )
-    manifest = json.loads((pictures / "manifest.json").read_bytes())
+    if lane in {"checkpoint", "restart", "workflows"}:
+        manifest = [
+            {
+                "attachments": [
+                    dict(suggestedHumanReadableName=p.name, exportedFileName=p.name)
+                    for p in sorted(pictures.glob("qa-*.png"))
+                ]
+            }
+        ]
+    else:
+        execute(
+            "xcrun",
+            "xcresulttool",
+            "export",
+            "attachments",
+            "--path",
+            PRIVATE / (lane + ".xcresult"),
+            "--output-path",
+            pictures,
+        )
+        manifest = json.loads((pictures / "manifest.json").read_bytes())
     for case in manifest:
         for row in case["attachments"]:
             tag = row.get("suggestedHumanReadableName", "")

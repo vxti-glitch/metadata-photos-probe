@@ -5,6 +5,41 @@ import Foundation
 
 @MainActor
 enum SimulatorProvider {
+    static func mountFixtures(on media: NativeMediaBridge) {
+        let environment = ProcessInfo.processInfo.environment
+        guard ["checkpoint", "restart", "workflows"].contains(environment["EDITOR_QA_DRIVE"] ?? ""),
+              ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--qa-") }) else { return }
+        let fm = FileManager.default
+        let root = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("UserInterfaceLab", isDirectory: true)
+        guard fm.fileExists(atPath: root.appendingPathComponent("disposable").path) else { return }
+        media.selectDocuments = {
+            guard let name = try? String(contentsOf: root.appendingPathComponent("source"), encoding: .utf8),
+                  ["volume", "partial", "video", "photo", "removal", "odd", "conflict"].contains(name) else { return [] }
+            let input = root.appendingPathComponent(name, isDirectory: true)
+            guard let listing = fm.enumerator(at: input, includingPropertiesForKeys: [.isRegularFileKey],
+                                               options: [.skipsHiddenFiles]) else { return [] }
+            let selected = listing.compactMap { item -> URL? in
+                guard let url = item as? URL,
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+                return url
+            }
+            return selected.sorted { $0.path < $1.path }
+        }
+        media.exportDocuments = { urls in
+            let mode = try String(contentsOf: root.appendingPathComponent("sink"), encoding: .utf8)
+            guard mode != "reject" else { throw NativeMediaError.storage }
+            guard ["copies", "bundle", "saved", "solo"].contains(mode) else { throw NativeMediaError.invalidArgument }
+            let destination = root.appendingPathComponent(mode, isDirectory: true)
+            try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+            return try urls.map { value in
+                let output = destination.appendingPathComponent(value.lastPathComponent)
+                try fm.copyItem(at: value, to: output)
+                return output
+            }
+        }
+    }
+
     static func service() -> ZlarpLicenseService {
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains(where: { $0.hasPrefix("--qa-") }) else {

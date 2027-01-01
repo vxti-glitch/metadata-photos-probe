@@ -12,10 +12,10 @@ fi
 phase flutter bash scripts/editor-bootstrap-flutter.sh
 native_suite=1
 case "$QA_MODE" in
-  Admission|Pickers|Journeys|Visual|Video|Keychain|Performance) native_suite=0 ;;
+  Admission|Pickers|Journeys|Driven|Visual|Video|Keychain|Performance) native_suite=0 ;;
 esac
 if [[ "$native_suite" == 1 ]]; then swift_controls; fi
-if [[ "$native_suite" == 0 ]]; then
+if [[ "$native_suite" == 0 && "$QA_MODE" != Driven ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
   phase independent-tools brew install --quiet ffmpeg
 else
@@ -59,6 +59,19 @@ ui_run() {
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/$lane.log" 1 "$name" || qa_failed=1
   phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
 }
+if [[ "$QA_MODE" == Driven ]]; then
+  phase drive-seed python3 "$qa_path/driven.py" "$device" "$qa_app" seed
+  for lane in checkpoint restart; do
+    phase "$lane" python3 "$qa_path/driven.py" "$device" "$qa_app" "$lane" || qa_failed=1
+    phase "screens-$lane" python3 "$qa_path/visual.py" "$lane" || qa_failed=1
+    if [[ "$qa_failed" == 1 ]]; then break; fi
+  done
+  if [[ "$qa_failed" == 0 ]]; then
+    phase independent python3 "$qa_path/driven.py" "$device" "$qa_app" verify || qa_failed=1
+  fi
+  phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+  exit "$qa_failed"
+fi
 if [[ "$QA_MODE" != Admission ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
   ui_run denied PickerTests testDenyThenOpenFiles

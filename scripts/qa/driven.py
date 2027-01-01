@@ -1,0 +1,373 @@
+"""Python 3.12 · driven.py · operate a disposable Simulator using a real app launch."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+from zipfile import ZipFile
+
+import verify as v
+
+m = v.m
+require = m.require
+
+
+def run(*args, limit=55, **kwargs):
+    return subprocess.check_output(args, timeout=limit, **kwargs).decode().strip()
+
+
+def corpus(root):
+    root.mkdir(parents=True)
+    # No customer input, accounts, filenames, directory snapshots or location data.
+    (root / "disposable").touch()
+    ff = ["ffmpeg", "-loglevel", "error", "-nostdin", "-n"]
+
+    def build(target, *args):
+        run(*ff, *args, root / target)
+
+    for rel, size, color in [
+        ("blue.png", "1125x2436", "0x3162a4"),
+        ("tall.jpg", "601x997", "0x793578"),
+        ("slim.png", "37x219", "0x238383"),
+    ]:
+        build(
+            rel,
+            "-f",
+            "lavfi",
+            "-i",
+            f"gradients=s={size}:r=1:c0={color}:c1=0x75d7bf:x0=0:y0=0:x1=320:y1=840:seed=550",
+            "-vf",
+            "drawbox=x=w/7:y=h/7:w=iw*0.65:h=ih*0.5:color=0xffc476:t=4",
+            "-frames:v",
+            "1",
+        )
+    for rel, codec in (("h.mp4", "libx264"), ("u.mov", "libx265")):
+        build(
+            rel,
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=360x640:duration=1.2:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=48000:duration=1.2",
+            "-c:v",
+            codec,
+            "-tag:v",
+            "avc1" if codec == "libx264" else "hvc1",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+        )
+    move = ["blue.png", "tall.jpg", "h.mp4", "u.mov", "slim.png"]
+    for i in range(50):
+        src = root / move[i % 5]
+        out = (
+            root
+            / "volume"
+            / f"{i:02}"
+            / (("東京 Ålesund" if i == 1 else "Example") + src.suffix)
+        )
+        out.parent.mkdir(parents=True)
+        shutil.copyfile(src, out)
+    require(len(list((root / "volume").glob("*/*"))) == 50, "input count")
+    return Counter(m.digest(p) for p in (root / "volume").glob("*/*"))
+
+
+def pct(values):
+    data = sorted(values)
+    return dict(
+        count=len(data),
+        maximum=max(data),
+        p50=round(statistics.median(data)),
+        p95=data[int((len(data) - 1) * 0.95)],
+        p99=data[int((len(data) - 1) * 0.99)],
+    )
+
+
+def observe(folder, root):
+    report = {}
+    for phase in ("checkpoint", "restart", "workflows"):
+        events = root / (phase + ".events")
+        times = root / (phase + ".times")
+        if not events.exists():
+            continue
+        rows = []
+        for line in events.read_text().splitlines():
+            item = json.loads(line)
+            require(
+                len(item) == 5
+                and all(type(item[i]) is int for i in [0, 2, 3, 4])
+                and re.fullmatch("[a-z-]{1,75}", item[1]),
+                "bad event",
+            )
+            rows.append(item)
+        sample = dict(
+            events=[row[:3] for row in rows],
+            rss=pct([r[3] for r in rows]),
+            peak=max(r[4] for r in rows),
+        )
+        if times.is_file():
+            valid = [
+                tuple(map(int, s.split()))
+                for s in times.read_text().splitlines()
+                if re.fullmatch(r"\d+ \d+", s)
+            ]
+            if valid:
+                sample.update(
+                    buildUs=pct([x for x, y in valid]),
+                    rasterUs=pct([y for x, y in valid]),
+                    over16ms=sum(max(x, y) > 16666 for x, y in valid),
+                    over33ms=sum(max(x, y) > 33333 for x, y in valid),
+                )
+        report[phase] = sample
+    (folder / "checks.json").write_text(json.dumps(report))
+    return report
+
+
+def drive(sim, app, private, root, phase):
+    started = time.monotonic()
+    sub = private / ("shots-" + phase)
+    sub.mkdir()
+    events = root / (phase + ".events")
+    require(not events.exists(), "fresh process required")
+
+    def screen(name):
+        require(re.fullmatch("[a-z-]+", name), "unapproved label")
+        run(*sim, "io", device, "screenshot", "--type=png", sub / f"qa-{name}.png")
+
+    env = os.environ.copy()
+    env["SIMCTL_CHILD_EDITOR_QA_DRIVE"] = phase
+    mode = "--qa-reset" if phase == "checkpoint" else "--qa-offline"
+    with (private / ("movie-" + phase + ".txt")).open("wb") as stream:
+        recording = subprocess.Popen(
+            [
+                *sim,
+                "io",
+                device,
+                "recordVideo",
+                "--codec=h264",
+                private / (phase + ".mov"),
+            ],
+            stdout=stream,
+            stderr=stream,
+        )
+        try:
+            time.sleep(0.65)
+            run(*sim, "launch", device, app, mode, env=env)
+            index = 0
+            while time.monotonic() - started < 900:
+                if not events.is_file():
+                    require(time.monotonic() - started < 65, "missing engine startup")
+                    time.sleep(0.1)
+                    continue
+                records = events.read_bytes().split(b"\n")[:-1]
+                for line in records[index:]:
+                    index += 1
+                    ms, name, count, rss, peak = json.loads(line)
+                    require(
+                        re.fullmatch("[a-z-]{1,75}", name),
+                        "event outside test vocabulary",
+                    )
+                    if name == "interrupt" and phase == "checkpoint":
+                        require(3 <= count < 50, "termination timing")
+                        run(*sim, "terminate", device, app)
+                        print("QA_JOURNEY interrupted-processing")
+                        return
+                    print("QA_STEP", name, ms, count, flush=True)
+                    if name.startswith("view-"):
+                        tag = name[5:]
+                        screen(tag)
+                        (root / f"ack-{phase}-{tag}").touch()
+                    elif name.startswith("stop-"):
+                        raise ValueError("driver assertion")
+                    elif name == "complete":
+                        require(phase != "checkpoint", "missed interruption")
+                        print("QA_JOURNEY", phase)
+                        return
+                time.sleep(0.055)
+            raise TimeoutError("drive exceeded limit")
+        except Exception:
+            screen("stopped")
+            raise
+        finally:
+            if recording.poll() is None:
+                recording.send_signal(signal.SIGINT)
+            code = recording.wait(timeout=32)
+            observe(private, root)
+            require(code == 0, "recording incomplete")
+
+
+def independent(private, root, workspace):
+    report = observe(private, root)
+    require(
+        report["checkpoint"]["events"][-1][1] == "interrupt"
+        and report["restart"]["events"][-1][1] == "complete",
+        "missing process change",
+    )
+    for phase in report.values():
+        require(phase.get("buildUs", {}).get("count", 0) > 5, "no frame timings")
+    records = json.loads((root / "plans.json").read_bytes())
+    frozen = {
+        item["sessionId"]: item
+        for item in json.loads((root / "plan.json").read_bytes())
+    }
+    require(len(frozen) == len(records) == 50, "plan count")
+    database = m.local(workspace, "workspace-v2.sqlite")
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        require(
+            db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
+            "invalid journal",
+        )
+        sessions = {
+            k: json.loads(b) for k, b in db.execute("SELECT id,body FROM manifests")
+        }
+        migrated = json.loads(
+            db.execute("SELECT body FROM control WHERE id='migration'").fetchone()[0]
+        )
+        require(migrated["previous"] and migrated["sessions"] == 0, "old preferences")
+    require(
+        set(frozen) == set(sessions) == {r["id"] for r in records}, "manifest mismatch"
+    )
+    require(
+        Counter(m.digest(p) for p in (root / "volume").glob("*/*"))
+        == Counter(r["source"] for r in records),
+        "originals changed",
+    )
+    names = {r["name"] for r in records}
+    require(
+        len(names) == 50 and {p.name for p in (root / "copies").iterdir()} == names,
+        "duplicate names",
+    )
+    [archive] = (root / "bundle").iterdir()
+    inputs = []
+    with ZipFile(archive) as z:
+        require(
+            set(z.namelist()) == names
+            and len(z.infolist()) == 50
+            and z.testzip() is None,
+            "ZIP failure",
+        )
+        for r in records:
+            identity = r["id"]
+            session = sessions[identity]
+            plan = frozen[identity]
+            result = session["processing"]
+            require(
+                not session["history"]
+                and plan["planId"] == result["planID"]
+                and result["outputDisplayName"] == r["name"] == plan["reservedName"],
+                "duplicate processing",
+            )
+            if "processingId" in plan:
+                require(result["id"] == plan["processingId"], "rewritten checkpoint")
+            source = m.local(
+                workspace / identity, session["sourceName"], session["sourceSHA256"]
+            )
+            output = m.local(
+                workspace / identity, result["outputName"], result["outputSHA256"]
+            )
+            copy = m.local(root / "copies", r["name"], r["digest"])
+            require(
+                m.digest(source) == r["source"] == plan["sourceDigest"], "wrong input"
+            )
+            require(
+                m.digest(copy)
+                == m.digest(output)
+                == hashlib.sha256(z.read(r["name"])).hexdigest()
+                != m.digest(source),
+                "mismatched delivery",
+            )
+            inputs.append((r, source, copy))
+    fields = 0
+    fingerprints = []
+    tags = m.independent_tags([p for r, a, b in inputs for p in [a, b]])
+    for record, a, b in inputs:
+        kind = record["kind"]
+        fingerprints.append(v.validate_plan(record))
+        changes = m.differences(m.media(a, kind), m.media(b, kind))
+        require(not changes, "payload or display change")
+        values = record["patch"]["values"]
+        if kind in {"mov", "mp4"}:
+            result = m.check_movie(a, b, values, [], tags[a], tags[b], False)
+            require(
+                set(result["cameraPlacement"]) == {"make", "model"} | m.TRACK
+                and v.v.track_tables(a) == v.v.track_tables(b),
+                "video track verification",
+            )
+        else:
+            result = m.check_picture(values, [], tags[a], tags[b], False)
+        require(set(values) == set(result["fields"]), "incomplete field coverage")
+        fields += len(values)
+    require(all(r == fingerprints[0] for r in fingerprints), "shared edits drift")
+    report["readback"] = dict(
+        tracks=True,
+        media=50,
+        fields=fields,
+        files=50,
+        zip=50,
+        shared=True,
+        formats=dict(Counter(r["kind"] for r in records)),
+        status=dict(Counter(r["status"] for r in records)),
+    )
+    (private / "checks.json").write_text(json.dumps(report))
+    print("QA_CHECK verified-batch")
+
+
+if __name__ == "__main__":
+    device, app, step = sys.argv[1:]
+    require(
+        os.environ.get("EDITOR_CI_HOST") == "github-hosted"
+        and os.environ.get("EDITOR_REMOTE_QA") == "1"
+        and os.environ.get("QA_LANE") == "simulator",
+        "disposable Simulator only",
+    )
+    sim = ["xcrun", "simctl"]
+    private = Path(os.environ["QA_PRIVATE"])
+    data = Path(run(*sim, "get_app_container", device, app, "data")).resolve(
+        strict=True
+    )
+    require(
+        f"/CoreSimulator/Devices/{device}/data/Containers/Data/Application/"
+        in str(data),
+        "unexpected application container",
+    )
+    base = data / "Library/Application Support"
+    root = base / "UserInterfaceLab"
+    if step == "seed":
+        legacy = base / "NativeMediaSessions"
+        legacy.mkdir(parents=True)
+        (legacy / "editor-state.json").write_text(
+            json.dumps(
+                dict(
+                    schemaVersion=1,
+                    automaticSave=False,
+                    appearance="dark",
+                    queue=[],
+                    selection=[],
+                    presets=[],
+                )
+            )
+        )
+        corpus(root)
+    elif step == "verify":
+        independent(private, root, base / "MediaWorkspace2")
+    elif step in {"checkpoint", "restart"}:
+        drive(sim, app, private, root, step)
+    else:
+        raise ValueError("Unknown stage")

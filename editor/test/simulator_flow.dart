@@ -1,5 +1,6 @@
 // Dart · simulator_flow.dart · Flutter · simulator-only editor journey
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
@@ -15,10 +16,17 @@ import 'package:metadata_editor/media_bridge.dart';
 import 'package:metadata_editor/media_models.dart' show MediaKind;
 import 'package:metadata_editor/workspace/delivery.dart';
 
+import 'qa/driven.dart';
 import 'simulator_fields.dart';
 
 // The default simulator launch still tests the unmodified activation screen.
-void main() => production.main();
+void main() {
+  if (Platform.isIOS && Platform.environment.containsKey('EDITOR_QA_DRIVE')) {
+    unawaited(driveDisposableApp());
+  } else {
+    production.main();
+  }
+}
 
 const _control = MethodChannel('editor.qa.control.v1');
 

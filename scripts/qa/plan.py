@@ -23,6 +23,7 @@ def matrix(mode):
         "Admission": ["simulator"],
         "Pickers": ["simulator"],
         "Journeys": ["simulator"],
+        "Driven": ["simulator"],
     }
     if mode not in lanes:
         raise ValueError("Unknown QA mode")
