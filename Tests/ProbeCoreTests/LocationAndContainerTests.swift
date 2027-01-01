@@ -43,8 +43,12 @@ final class LocationAndContainerTests: XCTestCase {
     func testJPEGCameraChangePreservesEmbeddedGPSAndOrientation() async throws { try await checkImage(.jpeg) }
     func testHEICCameraChangePreservesGPSItemsLensAndOrientation() async throws { try await checkImage(.heic) }
 
-    private func checkImage(_ kind: MediaKind) async throws {
-        let source = folder.appendingPathComponent("source.\(kind.rawValue)"), output = folder.appendingPathComponent("edited.\(kind.rawValue)")
+    func testIdenticalHEVCStillRetainsItemsAndLocationAcrossHEIFAndHEIC() async throws {
+        try await checkImage(.heic, suffix: "heif")
+    }
+
+    private func checkImage(_ kind: MediaKind, suffix: String? = nil) async throws {
+        let source = folder.appendingPathComponent("source.\(suffix ?? kind.rawValue)"), output = folder.appendingPathComponent("edited.\(kind.rawValue)")
         let type = kind == .jpeg ? UTType.jpeg.identifier : UTType.heic.identifier
         guard (CGImageDestinationCopyTypeIdentifiers() as! [String]).contains(type) else { throw XCTSkip("Encoder unavailable") }
         let context = CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 128,
@@ -59,6 +63,16 @@ final class LocationAndContainerTests: XCTestCase {
         CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         let before = try await MetadataEngine.inspect(source), hash = try WholeFileDigest.sha256(source)
+        if suffix != nil {
+            let alias = folder.appendingPathComponent("same.heic")
+            try FileManager.default.copyItem(at: source, to: alias)
+            let same = try await MetadataEngine.inspect(alias)
+            XCTAssertEqual(same.kind, .heic)
+            XCTAssertEqual(before.kind, same.kind)
+            XCTAssertEqual(before.structure, same.structure)
+            XCTAssertEqual(try WholeFileDigest.sha256(alias), hash)
+            XCTAssertEqual(try HEICMetadataWriter.inventory(alias), try HEICMetadataWriter.inventory(source))
+        }
         let result = try await MetadataEngine.process(source: source, output: output, patch: CameraPatch(make: "Probe", model: "Changed", lens: "New lens"))
         XCTAssertEqual(before.location?.state, .present)
         XCTAssertEqual(result.outputInspection.location, before.location)

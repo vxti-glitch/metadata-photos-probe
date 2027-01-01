@@ -12,6 +12,18 @@ public enum MetadataEngine {
         ])
     }
 
+    /// ImageIO can use public.heif for the same HEVC still when a provider
+    /// changes its suffix. A generic HEIF identifier alone says nothing about
+    /// the codec, image sequence or whether a lossless edit is supported.
+    private static func identifiesHEIC(_ type: String, at url: URL) throws -> Bool {
+        if type == UTType.heic.identifier { return true }
+        guard type == UTType.heif.identifier else { return false }
+        // Qualify this alias through the same bounded HEVC/Exif graph parser
+        // as the writer. Reject other HEIF codecs and ambiguous item graphs.
+        _ = try HEICMetadataWriter.hasCompetingMetadata(url)
+        return true
+    }
+
     public static func inspect(_ url: URL) async throws -> MediaInspection {
         try Task.checkCancellation()
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -22,7 +34,7 @@ public enum MetadataEngine {
            let type = CGImageSourceGetType(source) as String? {
             let kind: MediaKind
             if type == UTType.jpeg.identifier { kind = .jpeg }
-            else if type == UTType.heic.identifier { kind = .heic }
+            else if try identifiesHEIC(type, at: url) { kind = .heic }
             else if type == UTType.png.identifier { kind = .png }
             else { throw ProbeError.unsupported("Image type \(type)") }
             guard CGImageSourceGetCount(source) == 1 else { throw ProbeError.unsupported("Multi-image source is outside the controlled-fixture gate") }
@@ -43,7 +55,7 @@ public enum MetadataEngine {
                 structure[label] = properties[key as String].map { String(describing: $0) }
             }
             structure["orientation"] = structure["orientation"] ?? "1"
-            structure["containerType"] = type
+            structure["containerType"] = kind == .heic ? UTType.heic.identifier : type
             var notes = ["Embedded metadata only; Photos display and source attribution require physical-device observation."]
             if kind == .jpeg {
                 _ = try JPEGInventory.read(url)
@@ -160,7 +172,7 @@ public enum MetadataEngine {
     private static func writeImage(source: URL, output: URL, patch: CameraPatch) throws {
         if let inspection = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
            let type = CGImageSourceGetType(inspection) as String? {
-            if type == UTType.heic.identifier {
+            if try identifiesHEIC(type, at: source) {
                 try HEICMetadataWriter.write(source: source, output: output, patch: patch)
                 return
             } else if type == UTType.png.identifier {

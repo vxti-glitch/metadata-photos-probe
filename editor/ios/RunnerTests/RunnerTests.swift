@@ -11,6 +11,13 @@ import MapKit
 
 @MainActor
 class RunnerTests: XCTestCase {
+  func testVerifyOriginalPickerMatchesImportForHEIF() {
+    let types = NativeMediaBridge.editableTypes.map(\.identifier)
+    XCTAssertEqual(Set(types), Set(["public.heif", "public.heic", "public.jpeg", "public.png",
+                                    UTType.mpeg4Movie.identifier, UTType.quickTimeMovie.identifier]))
+    XCTAssertEqual(types.count, 6)
+  }
+
   private var folder: URL!
   override func setUpWithError() throws {
     folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

@@ -138,6 +138,10 @@ final class HostedCorpusTests: XCTestCase {
             let input: URL
             if entry.original == "H01" {
                 input = nativePhoto
+                let image = try XCTUnwrap(CGImageSourceCreateWithURL(input as CFURL, nil))
+                let uti = CGImageSourceGetType(image) as String?
+                let selected = uti == UTType.heif.identifier ? "generic" : uti == UTType.heic.identifier ? "coded" : "other"
+                print("QA_CHECK \(label)-heif-\(selected)")
             } else {
                 let item = try XCTUnwrap(manifest.cases.first { $0.id == entry.original })
                 input = folder.appendingPathComponent(item.file)

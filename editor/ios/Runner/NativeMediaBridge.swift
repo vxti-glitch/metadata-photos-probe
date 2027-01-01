@@ -489,13 +489,14 @@ final class NativeMediaBridge: NSObject {
         }
     }
 
+    // Opening, reconnecting and verifying an original all accept the same file types.
+    static let editableTypes: [UTType] = [.jpeg, .heic, .heif, .png, .mpeg4Movie, .quickTimeMovie]
+
     private func presentFiles(result: @escaping FlutterResult, batch: Bool = false, request: UUID? = nil,
                               inspection: Bool = false, recovery: RecoveryPicker? = nil) throws {
         let controller = try presenter()
         let token = try recovery?.lease ?? start(result)
-        var types: [UTType] = [.jpeg, .heic, .png, .mpeg4Movie, .quickTimeMovie]
-        if let heif = UTType(filenameExtension: "heif"), !types.contains(heif) { types.append(heif) }
-        if inspection { types = [.image, .movie, .rawImage] }
+        let types: [UTType] = inspection ? [.image, .movie, .rawImage] : Self.editableTypes
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
         picker.allowsMultipleSelection = batch
         let delegate = NativePickerDelegate(token: token)
@@ -840,7 +841,7 @@ final class NativeMediaBridge: NSObject {
     }
 
     private func presentVerification(sessionID: UUID, processingID: UUID, result: @escaping FlutterResult) throws {
-        try presentSingleFile(types: [.jpeg, .heic, .png, .mpeg4Movie, .quickTimeMovie], result: result) { url in
+        try presentSingleFile(types: Self.editableTypes, result: result) { url in
             try await self.store.verifyOriginal(sessionID: sessionID, processingID: processingID, providerURL: url)
         }
     }

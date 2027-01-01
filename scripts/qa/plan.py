@@ -42,6 +42,16 @@ def matrix(mode):
             )
         suite.extend(matrix("Visual" if mode == "All" else "Layout")["include"])
         return {"include": suite}
+    if mode == "ModernMedia":
+        return {
+            "include": [dict(host="macos-26", lane="corpus", mode="Media", timeout=40)]
+        }
+    if mode == "Series":
+        return {
+            "include": [
+                dict(host="macos-15", lane="series", mode="Workflows", timeout=50)
+            ]
+        }
     if mode == "Modern":
         # Exercise the newer ImageIO implementation with the same native
         # transactions and rerun the interrupted queue on iOS 26.5.
