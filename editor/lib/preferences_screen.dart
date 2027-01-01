@@ -57,7 +57,9 @@ class _EditorDefaultsState extends State<EditorDefaults> {
           builder: (_) => LensPicker(
             controller: c,
             initial: initial,
-            matched: preferred == device?['profileId'],
+            matched:
+                c.cameras.primary == null &&
+                initial.profile.id == device?['profileId'],
             catalog: all,
             choosingDefault: true,
           ),
@@ -208,6 +210,7 @@ class _EditorDefaultsState extends State<EditorDefaults> {
   Widget build(BuildContext context) => SettingsDestination(
     controller: c,
     title: 'Editing & saving',
+    localError: problem,
     builder: (ctx) {
       final p = c.preferences;
       final preset = c.defaultPreset;
@@ -215,7 +218,6 @@ class _EditorDefaultsState extends State<EditorDefaults> {
           .where((e) => !PresetBundle.includesLocation(e))
           .toList();
       return [
-        if (problem != null) SettingsMessage(message: problem!, isError: true),
         settingsHeading(ctx, 'NEW EDITS'),
         SettingsGroup(
           children: [

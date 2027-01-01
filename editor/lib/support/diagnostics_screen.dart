@@ -25,7 +25,7 @@ Future<void> copyError(BuildContext context, String id, String title) async {
     await Clipboard.setData(ClipboardData(text: '$code · $id · $title'));
     message = 'Error copied. No files or details included.';
   } catch (_) {
-    message = 'Couldn’t copy. Use $id when contacting support.';
+    message = 'Couldn’t copy. Use ${shortCode(id)} when contacting support.';
   }
   if (context.mounted) {
     ScaffoldMessenger.of(context)

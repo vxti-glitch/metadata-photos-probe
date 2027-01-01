@@ -16,11 +16,13 @@ class SettingsDestination extends StatelessWidget {
     required this.controller,
     required this.builder,
     this.actions,
+    this.localError,
   });
   final String title;
   final EditorController controller;
   final List<Widget> Function(BuildContext context) builder;
   final List<Widget>? actions;
+  final String? localError;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -52,9 +54,10 @@ class SettingsDestination extends StatelessWidget {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
                   children: [
-                    if (controller.statePersistenceError != null)
+                    if (localError != null ||
+                        controller.statePersistenceError != null)
                       SettingsMessage(
-                        message: 'This preference could not be saved. Try again before closing the app.',
+                        message: localError ?? 'This preference could not be saved. Try again before closing the app.',
                         isError: true,
                         key: const Key('settingsPersistenceWarning'),
                       ),
@@ -188,21 +191,27 @@ class SettingsGroup extends StatelessWidget {
   const SettingsGroup({super.key, required this.children});
   final List<Widget> children;
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 16),
-    decoration: BoxDecoration(
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Material(
       color: AppTheme.of(context).surface,
       borderRadius: BorderRadius.circular(20),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Column(
-      children: [
-        for (var index = 0; index < children.length; index++) ...[
-          if (index > 0)
-            Divider(height: 1, indent: 54, color: AppTheme.of(context).border),
-          children[index],
+      type: MaterialType.canvas,
+      textStyle: DefaultTextStyle.of(context).style,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (var index = 0; index < children.length; index++) ...[
+            if (index > 0)
+              Divider(
+                height: 1,
+                indent: 54,
+                color: AppTheme.of(context).border,
+              ),
+            children[index],
+          ],
         ],
-      ],
+      ),
     ),
   );
 }
