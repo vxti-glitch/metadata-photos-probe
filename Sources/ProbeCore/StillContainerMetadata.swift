@@ -30,8 +30,10 @@ enum StillContainerMetadata {
         return n32(UInt32(payload.count)) + body + n32(crc(body) ^ 0xffffffff)
     }
     static func layout(_ url: URL, kind: MediaKind) throws -> Layout {
-        let size = UInt64((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
         let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
+        // URL resource values can describe an earlier copy at the same path.
+        // Every read below seeks explicitly on this same handle.
+        let size = try file.seekToEnd()
         var found: Data?, region: Region?, competing = false
         if kind == .jpeg {
             guard try read(file, 0, 2) == Data([255, 216]) else { throw ProbeError.malformed("JPEG signature") }
