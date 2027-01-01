@@ -428,6 +428,12 @@ final class PickerTests: JourneyBase {
         see("Resume 1 file", "only-one")
         moment("cold-recovery")
         locate("Photos", "second")
+        // iOS may still present the read prompt after simctl grant. This
+        // target runs only against a disposable, seeded Simulator library.
+        if native(["Allow Full Access", "Allow Access to All Photos", "Allow All Photos"],
+                  "grant-test-library", wait: 8, strict: false, includeSystem: true) {
+            print("QA_STATE recovery-photos-prompt")
+        }
         chooseMovie("original")
         if !item("Resume 2 files").waitForExistence(timeout: 3) {
             _ = native(["Add", "Add (1)", "Done", "Open", "Select", "Add 1 Item"],
