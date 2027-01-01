@@ -68,8 +68,14 @@ def inventory():
         p.name for p in installed if re.fullmatch(r"Xcode[\w.\-]*\.app", p.name)
     ]
     info["defaultXcode"] = first("xcodebuild", "-version")
+    version = "26.6" if base["QA_LANE"] == "sanitizers" else "26.2"
     selected = next(
-        (x for x in installed if x.name in ("Xcode_26.2.app", "Xcode-26.2.app")), None
+        (
+            x
+            for x in installed
+            if x.name in (f"Xcode_{version}.app", f"Xcode-{version}.app")
+        ),
+        None,
     )
     if selected:
         os.environ["DEVELOPER_DIR"] = str(selected / "Contents/Developer")

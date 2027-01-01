@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: editor-qa-${{ github.ref }}
+  group: editor-qa-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:

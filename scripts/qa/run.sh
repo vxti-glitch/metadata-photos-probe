@@ -45,14 +45,7 @@ case "$QA_LANE" in
      verify_exports
    fi
    ;;
- sanitizers)
-   # Separate Swift builds cannot accidentally combine unsupported sanitizer options.
-   for tool in address thread; do
-     phase "$tool" swift test --scratch-path "$RUNNER_TEMP/$tool" --sanitize "$tool" --filter 'PNGScreenshotTests|FullMetadataTests|LocationAndContainerTests|IntegrityPolicyTests|MetadataIdentityTests|StoredMediaArchiveTests'
-     require_tests "$tool" 12
-     phase "inspect-$tool" python3 scripts/qa/sanitizers.py "$tool" "$RUNNER_TEMP/$tool"
-   done
-   ;;
+ sanitizers) source scripts/qa/diagnostics.sh ;;
  simulator) source scripts/qa/simulator.sh ;;
  *) exit 2 ;;
 esac
