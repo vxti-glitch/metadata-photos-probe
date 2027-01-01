@@ -79,6 +79,7 @@ class _Drive {
         : NativeMediaBridge(),
   );
   final String phase;
+  int get volumeCount => phase == 'profile' ? 100 : 50;
   final String root;
   int memory({bool peak = false}) {
     try {
@@ -952,14 +953,14 @@ class _Drive {
     await tap('browseFiles');
     await waitFor(
       () =>
-          c.sessions.length == 50 &&
+          c.sessions.length == volumeCount &&
           !c.busy &&
           key('primaryeditAction').evaluate().isNotEmpty,
       seconds: 240,
     );
-    check(c.pendingImport == null && c.isBatchMode, 'fifty-imported');
+    check(c.pendingImport == null && c.isBatchMode, 'volume-imported');
     check(
-      c.sessions.map((s) => s.displayName).toSet().length < 50,
+      c.sessions.map((s) => s.displayName).toSet().length < volumeCount,
       'same-name',
     );
     check(c.sessions.any((s) => s.displayName.contains('東京')), 'international');
@@ -1102,7 +1103,7 @@ class _Drive {
       await waitFor(() => !c.busy && returned, seconds: 260);
       check(
         c.queueCompletedCount == 4 &&
-            c.queueWaitingCount == 46 &&
+            c.queueWaitingCount == volumeCount - 4 &&
             c.notice?.contains('background') == true &&
             !c.pauseRequested &&
             c.queueFailedCount == 0,
@@ -1114,7 +1115,8 @@ class _Drive {
       event('continuing', c.queueCompletedCount);
       var completed = c.queueCompletedCount;
       final limit = watch.elapsedMilliseconds + 540000;
-      while ((c.busy || completed < 50) && watch.elapsedMilliseconds < limit) {
+      while ((c.busy || completed < volumeCount) &&
+          watch.elapsedMilliseconds < limit) {
         await driver.pump(const Duration(milliseconds: 110));
         if (c.queueCompletedCount != completed) {
           check(
@@ -1130,7 +1132,7 @@ class _Drive {
       }
       check(
         !c.busy &&
-            c.queueCompletedCount == 50 &&
+            c.queueCompletedCount == volumeCount &&
             !c.hasWorkToResume &&
             c.queue.every((q) => q.attempt == 1),
         'single-attempt',
@@ -1150,7 +1152,7 @@ class _Drive {
     if (pending.isNotEmpty) await c.checkRecoveredCopies(pending);
     final copies = c.completedCopies;
     check(
-      copies.length == 50 &&
+      copies.length == volumeCount &&
           copies.every((s) => !s.processing!.integrity.hasMismatch),
       'exportable',
     );
@@ -1217,7 +1219,7 @@ class _Drive {
                         r.outcome == SaveOutcome.failed,
                   )
                   .length ==
-              50,
+              volumeCount,
       'failed-provider',
     );
     await shot('failure');
@@ -1241,7 +1243,7 @@ class _Drive {
                         r.outcome == SaveOutcome.saved,
                   )
                   .length ==
-              50,
+              volumeCount,
       'retried-once',
     );
     await sendTo('copies');
@@ -1254,7 +1256,7 @@ class _Drive {
                         r.outcome == SaveOutcome.saved,
                   )
                   .length ==
-              50,
+              volumeCount,
       'duplicate-prevented',
     );
     c.dismissMessage();
@@ -1272,7 +1274,7 @@ class _Drive {
                         r.outcome == SaveOutcome.saved,
                   )
                   .length ==
-              50 &&
+              volumeCount &&
           c.unconfirmedSaves.isEmpty,
       'zip-saved',
     );

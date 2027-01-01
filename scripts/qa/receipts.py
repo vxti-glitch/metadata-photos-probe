@@ -536,11 +536,13 @@ def verify(directory, job, summary):
                 "partial batch and PNG text",
             )
         else:
+            size = 100 if mode == "Performance" else 50
             expect(
-                result["files"] >= 50
+                result["files"] == result["media"] == result["zip"] == size
+                and result["correlated"] == 2 * size
                 and result["shared"]
-                and result["zip"]
-                and result["fields"] >= 940,
+                and result["tracks"]
+                and result["fields"] >= size * 94 // 5,
                 "batch readback",
             )
         for name in UI[mode].split():

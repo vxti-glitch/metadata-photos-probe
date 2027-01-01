@@ -14,6 +14,7 @@ from zipfile import ZipFile
 
 import av
 import controller
+import driven
 import evidence
 import field_checks as f
 import frames
@@ -33,6 +34,46 @@ CHECK = dict(
     QA_MODE="Visual",
     QA_LANE="small",
 )
+
+
+class JournalReadback(unittest.TestCase):
+    def test_both_request_groups_complete_and_distinct(self):
+        from uuid import UUID
+
+        for size in [50, 100]:
+            ids = [str(UUID(int=i + 20)) for i in range(size)]
+            rows = [
+                (
+                    key + "-" + kind,
+                    dict(
+                        id=key,
+                        kind=kind,
+                        state="saved",
+                        receipt=str(UUID(int=n + 1)),
+                        attempt=str(UUID(int=n + 3)),
+                    ),
+                )
+                for key in ids
+                for n, kind in enumerate(["files", "archive"])
+            ]
+            self.assertEqual(driven.verify_delivery_groups(ids, rows), 2 * size)
+            for bad in (rows[:-1], rows + [rows[1]], rows[1:] + [rows[1]]):
+                with self.assertRaises(ValueError):
+                    driven.verify_delivery_groups(ids, bad)
+            key, row = rows[-1]
+            for fields in [
+                {"state": "pending"},
+                {"receipt": str(UUID(int=6))},
+                {"kind": "files"},
+            ]:
+                with self.assertRaises(ValueError):
+                    driven.verify_delivery_groups(
+                        ids, [*rows[:-1], (key, {**row, **fields})]
+                    )
+            for _, row in rows:
+                row["attempt"] = row["receipt"]
+            with self.assertRaises(ValueError):
+                driven.verify_delivery_groups(ids, rows)
 
 
 class Scratch(unittest.TestCase):

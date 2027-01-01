@@ -14,6 +14,7 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 from zipfile import ZipFile
 
 import resources
@@ -27,7 +28,7 @@ def run(*args, limit=55, **kwargs):
     return subprocess.check_output(args, timeout=limit, **kwargs).decode().strip()
 
 
-def corpus(root):
+def corpus(root, *, total=50):
     root.mkdir(parents=True)
     # No customer input, accounts, filenames, directory snapshots or location data.
     (root / "disposable").touch()
@@ -136,7 +137,7 @@ def corpus(root):
         original[case] = m.digest(root / case)
     (root / "expected.json").write_text(json.dumps(original))
     move = ["blue.png", "tall.jpg", "h.mp4", "u.mov", "slim.png"]
-    for i in range(50):
+    for i in range(total):
         src = root / move[i % 5]
         out = (
             root
@@ -146,7 +147,7 @@ def corpus(root):
         )
         out.parent.mkdir(parents=True)
         shutil.copyfile(src, out)
-    require(len(list((root / "volume").glob("*/*"))) == 50, "input count")
+    require(len(list((root / "volume").glob("*/*"))) == total, "input count")
     return Counter(m.digest(p) for p in (root / "volume").glob("*/*"))
 
 
@@ -309,6 +310,28 @@ def drive(sim, app, private, root, phase):
             require(code == 0, "recording incomplete")
 
 
+def verify_delivery_groups(outputs, rows):
+    """Two distinct saves must each cover the whole frozen selection once."""
+    expected = {(out, kind) for out in outputs for kind in ("files", "archive")}
+    groups = {}
+    for key, row in rows:
+        pair = (row["id"], row["kind"])
+        require(
+            pair in expected and "-".join(pair) == key and row["state"] == "saved",
+            "incorrect batch destination",
+        )
+        expected.remove(pair)
+        identity = (UUID(row["receipt"]), UUID(row["attempt"]))
+        require(
+            groups.setdefault(row["kind"], identity) == identity, "split confirmation"
+        )
+    require(
+        not expected and len({key for group in groups.values() for key in group}) == 4,
+        "missing or reused confirmation",
+    )
+    return len(rows)
+
+
 def independent(private, root, workspace):
     report = observe(private, root)
     if "profile" in report:
@@ -332,7 +355,8 @@ def independent(private, root, workspace):
         item["sessionId"]: item
         for item in json.loads((root / "plan.json").read_bytes())
     }
-    require(len(frozen) == len(records) == 50, "plan count")
+    expected_count = 100 if "profile" in report else 50
+    require(len(frozen) == len(records) == expected_count, "plan count")
     database = m.local(workspace, "workspace-v2.sqlite")
     with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
         require(
@@ -345,6 +369,14 @@ def independent(private, root, workspace):
         migrated = json.loads(
             db.execute("SELECT body FROM control WHERE id='migration'").fetchone()[0]
         )
+        confirmed = verify_delivery_groups(
+            {s["processing"]["id"] for s in sessions.values()},
+            [
+                (k, json.loads(b))
+                for k, b in db.execute("SELECT id,body FROM deliveries")
+            ],
+        )
+        require(confirmed == expected_count * 2, "unconfirmed batch members")
         require(migrated["previous"] and migrated["sessions"] == 0, "old preferences")
     require(
         set(frozen) == set(sessions) == {r["id"] for r in records}, "manifest mismatch"
@@ -372,7 +404,8 @@ def independent(private, root, workspace):
             "counter and plan confirmation",
         )
     require(
-        len(names) == 50 and {p.name for p in (root / "copies").iterdir()} == names,
+        len(names) == expected_count
+        and {p.name for p in (root / "copies").iterdir()} == names,
         "duplicate names",
     )
     [archive] = (root / "bundle").iterdir()
@@ -380,7 +413,7 @@ def independent(private, root, workspace):
     with ZipFile(archive) as z:
         require(
             set(z.namelist()) == names
-            and len(z.infolist()) == 50
+            and len(z.infolist()) == expected_count
             and z.testzip() is None,
             "ZIP failure",
         )
@@ -438,10 +471,11 @@ def independent(private, root, workspace):
     require(all(r == fingerprints[0] for r in fingerprints), "shared edits drift")
     report["readback"] = dict(
         tracks=True,
-        media=50,
+        media=expected_count,
+        correlated=confirmed,
         fields=fields,
-        files=50,
-        zip=50,
+        files=expected_count,
+        zip=expected_count,
         shared=True,
         zipControls=reviewed,
         confirmedNames=50 if reviewed else 0,
@@ -767,7 +801,7 @@ if __name__ == "__main__":
                 )
             )
         )
-        corpus(root)
+        corpus(root, total=100 if os.environ["QA_LANE"] == "profile" else 50)
     elif step == "verify":
         independent(private, root, base / "MediaWorkspace2")
     elif step == "verify-series":
