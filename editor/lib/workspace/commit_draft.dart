@@ -194,6 +194,7 @@ extension _CommitDraft on _MetadataFormState {
       // Only proceed without a second tap if every input is eligible.
       if (widget.controller.hasWorkToResume ||
           widget.controller.preferences.reviewFirst ||
+          _requiresFreshReview ||
           _catalogUnavailable ||
           _locationReview ||
           _defaultIssue != null ||
@@ -216,7 +217,36 @@ extension _CommitDraft on _MetadataFormState {
     }
   }
 
+  // Recovery can finish after the customer has left its route. Compare
+  // live versions at idle, before another tap can reuse a consumed name.
+  void _checkReviewVersions() {
+    final previous = _reviewVersions!;
+    final current = widget.controller.sessions;
+    if (!current.any(
+      (s) => previous.containsKey(s.id) && s.processing?.id != previous[s.id],
+    )) {
+      return;
+    }
+    _reviewVersions = null;
+    _requiresFreshReview = true;
+    _reviewedPatches = null;
+    _reviewedDraftSignature = null;
+    _draftNames = _reviewedNames = const {};
+    _history.clear();
+    _renameCount = 0;
+    _stage = _FormStage.edit;
+    formError = 'A previous edit finished. Review the new filename before creating another copy.';
+    scheduleMicrotask(() {
+      if (mounted) unawaited(_primeOutputNames());
+    });
+  }
+
   void _openReview() {
+    final ids = _sources.map((s) => s.id).toSet();
+    _reviewVersions = {
+      for (final s in widget.controller.sessions)
+        if (ids.contains(s.id)) s.id: s.processing?.id,
+    };
     _acknowledgeBatchExport = false;
     if (!widget.batch) _expandedReviews.add(widget.session.id);
     _stage = _FormStage.review;
@@ -301,21 +331,7 @@ extension _CommitDraft on _MetadataFormState {
     }
     if (_reviewedNames.isEmpty) return;
     if (widget.controller.hasWorkToResume) {
-      final previous = {for (final s in _sources) s.id: s.processing?.id};
       await BatchScreen.open(context, widget.controller);
-      if (!mounted) return;
-      if (_sources.any((s) => previous[s.id] != s.processing?.id)) {
-        _updateDraft(() {
-          _reviewedPatches = null;
-          _reviewedDraftSignature = null;
-          _draftNames = _reviewedNames = const {};
-          _history.clear();
-          _renameCount = 0;
-          _stage = _FormStage.edit;
-          formError = 'A previous edit finished. Review the new filename before creating another copy.';
-        });
-        await _primeOutputNames();
-      }
       return;
     }
     if (_draftSignature() != _reviewedDraftSignature) {
@@ -327,6 +343,8 @@ extension _CommitDraft on _MetadataFormState {
     }
     try {
       _acknowledgeBatchExport = false;
+      _reviewVersions = null;
+      _requiresFreshReview = false;
       _viewingExistingCopy = false;
       _processingIdsBefore = {
         for (final session in widget.controller.sessions)

@@ -829,8 +829,9 @@ void main() {
         await choose(t, 'Photo credit');
         await key(t, 'useExceptions');
         await key(t, 'returnToEdit');
-        if (by('privacyScrubFromManual').evaluate().isEmpty)
+        if (by('privacyScrubFromManual').evaluate().isEmpty) {
           await key(t, 'manualEditing');
+        }
         Future<void> scrub() async {
           await key(t, 'privacyScrubFromManual');
           for (final group in ['Location', 'Dates and time zones']) {
@@ -841,12 +842,13 @@ void main() {
                   matching: find.byType(Scrollable),
                 )
                 .first;
-            if (item.evaluate().isEmpty)
+            if (item.evaluate().isEmpty) {
               await t.scrollUntilVisible(item, 160, scrollable: scroll);
+            }
             await key(t, 'category-$group');
           }
           if (strategy == 'only') {
-            if (by('removalOnly').evaluate().isEmpty)
+            if (by('removalOnly').evaluate().isEmpty) {
               await t.scrollUntilVisible(
                 by('removalOnly'),
                 160,
@@ -857,6 +859,7 @@ void main() {
                     )
                     .first,
               );
+            }
             await key(t, 'removalOnly');
           }
           await key(t, 'applyPrivacyScrub');

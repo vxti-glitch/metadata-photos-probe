@@ -55,7 +55,7 @@ extension _EditorControls on _MetadataFormState {
         ),
         MainAction(
           key: const Key('processCopy'),
-          label: c.preferences.reviewFirst
+          label: c.preferences.reviewFirst || _requiresFreshReview
               ? 'Review & process'
               : widget.batch
               ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
@@ -103,7 +103,7 @@ extension _EditorControls on _MetadataFormState {
                 : widget.controller.hasWorkToResume
                 ? 'Review unfinished files'
                 : widget.batch
-                ? 'Create ${_reviewedNames.length} copies'
+                ? 'Create ${_reviewedNames.length} ${_reviewedNames.length == 1 ? 'copy' : 'copies'}'
                 : 'Create edited copy',
             textAlign: TextAlign.center,
           ),

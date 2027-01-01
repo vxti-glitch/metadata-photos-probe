@@ -117,6 +117,8 @@ class _MetadataFormState extends State<MetadataForm>
   _FormStage _stage = _FormStage.edit;
   Map<String, MetadataPatch>? _reviewedPatches;
   String? _reviewedDraftSignature;
+  Map<String, String?>? _reviewVersions;
+  bool _requiresFreshReview = false;
   Map<String, String> _reviewedNames = {};
   NameOptions _nameOptions = const NameOptions();
   // A review may omit untouched sources. Retain all names in the editable selection.
@@ -299,6 +301,9 @@ class _MetadataFormState extends State<MetadataForm>
 
   void _refresh() {
     if (mounted) {
+      if (!widget.controller.busy && _reviewVersions != null) {
+        _checkReviewVersions();
+      }
       setState(() {
         if (_acknowledgeBatchExport &&
             _acknowledgedBatchOutputs != _batchOutputSignature()) {

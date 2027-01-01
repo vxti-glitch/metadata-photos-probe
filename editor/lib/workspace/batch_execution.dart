@@ -331,11 +331,18 @@ extension _BatchExecution on EditorController {
                     ? '1 needs attention.'
                     : '$queueAttentionCount need attention.',
             ].join(' ');
+          } else if (!wasBatchMode &&
+              queueTotal == 1 &&
+              queueCompletedCount == 1) {
+            final anotherDraft =
+                retry &&
+                priorSelectionId != null &&
+                !ids.contains(priorSelectionId);
+            notice = anotherDraft
+                ? 'Previous edit finished. Your current draft is unchanged.'
+                : EditorController.copyReadyNotice;
           } else {
-            notice =
-                !wasBatchMode && queueTotal == 1 && queueCompletedCount == 1
-                ? EditorController.copyReadyNotice
-                : 'Batch finished: $queueCompletedCount/$queueTotal ready.';
+            notice = 'Batch finished: $queueCompletedCount/$queueTotal ready.';
           }
         }
       } finally {
