@@ -15,14 +15,42 @@ extension _InspectorSummary on _MetadataFormState {
     final shutter = meta['exposureTime'];
     final iso = meta['iso'];
     final focal = meta['focalLength35mm'] ?? meta['focalLength'];
+    final data = source.inspection;
+    final state = data.location?['state'];
+    // Native readers report embedded GPS separately from editable tags.
+    bool coordinate(String name, double limit) {
+      final parsed = double.tryParse(meta[name] ?? '');
+      return parsed != null && parsed.isFinite && parsed.abs() <= limit;
+    }
+
+    final complete =
+        state == 'present' ||
+        state == null &&
+            coordinate('latitude', 90) &&
+            coordinate('longitude', 180);
     final hasGps =
-        meta.containsKey('latitude') && meta.containsKey('longitude');
+        complete ||
+        state == 'incomplete' ||
+        meta.keys.any((k) => Inspection.privacyCategory('', k) == 'Location');
+    final locationLabel = complete
+        ? 'GPS found'
+        : hasGps
+        ? 'Location tags'
+        : state == 'notFound'
+        ? 'No GPS found'
+        : 'GPS unknown';
+    final width =
+        int.tryParse(data.structure['width'] ?? meta['pixelWidth'] ?? '') ?? 0;
+    final height =
+        int.tryParse(data.structure['height'] ?? meta['pixelHeight'] ?? '') ??
+        0;
+    final locationColor = hasGps
+        ? AppTheme.of(context).accent
+        : AppTheme.of(context).muted;
     final dimensions =
         source.details['Dimensions'] ??
-        source.inspection.structure['resolution'] ??
-        (meta['pixelWidth'] != null && meta['pixelHeight'] != null
-            ? '${meta['pixelWidth']}×${meta['pixelHeight']}'
-            : null);
+        data.structure['resolution'] ??
+        (width > 0 && height > 0 ? '${width}×$height' : null);
 
     return Container(
       key: const Key('mediaInspectorHUD'),
@@ -55,27 +83,8 @@ extension _InspectorSummary on _MetadataFormState {
                     fontWeight: FontWeight.w600,
                     color: AppTheme.of(context).text,
                   ),
-                  maxLines: 1,
+                  maxLines: 6,
                   overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              OutlinedButton.icon(
-                key: const Key('quickPrivacyScrubButton'),
-                onPressed: widget.controller.busy
-                    ? null
-                    : () => _editPrivacy(context),
-                icon: const Icon(Icons.shield_outlined, size: 14),
-                label: const Text(
-                  'Quick Scrub',
-                  style: TextStyle(fontSize: 11),
-                ),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  side: BorderSide(color: AppTheme.of(context).border),
                 ),
               ),
             ],
@@ -85,7 +94,7 @@ extension _InspectorSummary on _MetadataFormState {
             Text(
               lens,
               style: TextStyle(fontSize: 11, color: AppTheme.of(context).muted),
-              maxLines: 1,
+              maxLines: 5,
               overflow: TextOverflow.ellipsis,
             ),
           ],
@@ -121,7 +130,7 @@ extension _InspectorSummary on _MetadataFormState {
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
                     color: hasGps
-                        ? AppTheme.of(context).success.withValues(alpha: 0.12)
+                        ? locationColor.withValues(alpha: 0.12)
                         : AppTheme.of(context).border,
                   ),
                 ),
@@ -129,27 +138,49 @@ extension _InspectorSummary on _MetadataFormState {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      hasGps ? Icons.location_on : Icons.location_off_outlined,
+                      complete
+                          ? Icons.location_on
+                          : state == 'notFound' && !hasGps
+                          ? Icons.location_off_outlined
+                          : Icons.location_searching,
                       size: 12,
-                      color: hasGps
-                          ? AppTheme.of(context).success
-                          : AppTheme.of(context).muted,
+                      color: locationColor,
                     ),
                     const SizedBox(width: 4),
-                    Text(
-                      hasGps ? 'GPS Tagged' : 'No Geotag',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: hasGps
-                            ? AppTheme.of(context).success
-                            : AppTheme.of(context).muted,
+                    Flexible(
+                      child: Text(
+                        locationLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: locationColor,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              key: const Key('quickPrivacyScrubButton'),
+              onPressed: widget.controller.busy
+                  ? null
+                  : () => _editPrivacy(context),
+              icon: const Icon(Icons.shield_outlined, size: 14),
+              label: const Text('Quick Scrub', style: TextStyle(fontSize: 11)),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(44, 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                side: BorderSide(color: AppTheme.of(context).border),
+              ),
+            ),
           ),
         ],
       ),
