@@ -13,6 +13,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
     private var mapView: MKMapView!
     private var annotation: MKPointAnnotation?
     private let instructionView = UIView()
+    private let pinHint = "Tap to drop a pin. Touch and hold to drag it. Search needs internet."
     private let instructionLabel = UILabel()
     private var search: MKLocalSearch?
     private var searchTimeout: Task<Void, Never>?
@@ -84,7 +85,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         instructionView.translatesAutoresizingMaskIntoConstraints = false
         instructionView.isAccessibilityElement = true
         instructionView.accessibilityLabel = "Tap the map to place a location pin."
-        instructionLabel.text = "Tap to drop a pin. Touch and hold to drag it. Search needs internet."
+        instructionLabel.text = pinHint
         instructionView.accessibilityLabel = instructionLabel.text
         instructionLabel.textColor = .label
         instructionLabel.font = .preferredFont(forTextStyle: .subheadline)
@@ -211,6 +212,18 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         locate.isEnabled = true
     }
 
+    private func restorePinDescription() {
+        if let point = annotation?.coordinate {
+            describe(point)
+        } else { message(pinHint) }
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        guard search != nil else { return }
+        cancelRequests()
+        restorePinDescription()
+    }
+
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
         let phrase = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         searchBar.resignFirstResponder()
@@ -230,6 +243,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         }
         Task { @MainActor [weak self] in
             do {
+                guard self?.search === operation else { return }
                 let answer = try await operation.start()
                 guard let self, self.search === operation else { return }
                 self.searchTimeout?.cancel()
@@ -246,7 +260,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
                     })
                 }
                 menu.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-                    self?.message("Tap to drop a pin or search again.")
+                    self?.restorePinDescription()
                 })
                 menu.popoverPresentationController?.sourceView = self.searchBar
                 menu.popoverPresentationController?.sourceRect = self.searchBar.bounds

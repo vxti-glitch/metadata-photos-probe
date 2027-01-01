@@ -554,6 +554,39 @@ final class PickerTests: JourneyBase {
     }
 
     // This test never exports a recording or any XCTest attachments.
+    private func searchForPublicLandmark(before: String) {
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 12))
+        field.typeText("Golden Gate Bridge\n")
+        let sheet = app.sheets.firstMatch
+        let fallback = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH 'No results.' OR label BEGINSWITH 'Search timed out.' OR label BEGINSWITH 'No matches.'"
+        )).firstMatch
+        let end = ProcessInfo.processInfo.systemUptime + 30
+        while ProcessInfo.processInfo.systemUptime < end {
+            if sheet.exists && item("Choose a result", exact: true).exists {
+                let match = sheet.buttons.matching(NSPredicate(format: "label != 'Cancel'")).firstMatch
+                XCTAssertTrue(match.waitForExistence(timeout: 6))
+                match.tap()
+                let changed = app.descendants(matching: .any).matching(NSPredicate(
+                    format: "label MATCHES %@ AND label != %@", #"-?\d{1,3}\.\d{6}, -?\d{1,3}\.\d{6}"#, before
+                )).firstMatch
+                guard changed.waitForExistence(timeout: 12) else { return XCTFail("Search choice did not move the pin") }
+                print("QA_CHECK map-result-selected")
+                return
+            }
+            if fallback.exists {
+                XCTAssertTrue(item("Apply", exact: true).isEnabled)
+                print("QA_LIMIT map-provider-no-results")
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        XCTFail("Search did not resolve or report a service issue")
+    }
+
     func testPrivateMapPinRoundTrip() {
         let simulatorPoint = CLLocation(latitude: 8.125, longitude: -42.25)
         XCUIDevice.shared.location = XCUILocation(location: simulatorPoint)
@@ -589,6 +622,7 @@ final class PickerTests: JourneyBase {
         ).firstMatch
         guard changed.waitForExistence(timeout: 10) else { return XCTFail("Tap did not update the marker") }
         print("QA_CHECK long-press-and-tap")
+        searchForPublicLandmark(before: changed.label)
         tap("Use current location", "explicit-position")
         see("Estimated accuracy", "proxy-position", timeout: 30)
         let coordinate = simulatorPoint.coordinate
@@ -762,7 +796,22 @@ final class PickerTests: JourneyBase {
         activate()
         defer { app.terminate() }
         pickerSource(true)
-        _ = native(["Cancel", "Close"], "close-photos", wait: 25)
+        // The remote Photos view swaps its loading toolbar after fetching
+        // assets. Wait for real cells, then use the stable close-button bounds.
+        let video = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH[c] 'Video,'")
+        ).firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout: 42))
+        let close = app.buttons.matching(NSPredicate(format: "label IN[c] %@", ["Cancel", "Close"] as NSArray)).firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 16))
+        moment("selection-before-close")
+        let bounds = close.frame.intersection(app.frame)
+        XCTAssertGreaterThan(bounds.width, 0)
+        XCTAssertGreaterThan(bounds.height, 0)
+        XCTAssertLessThan(bounds.midX, app.frame.midX)
+        XCTAssertLessThan(bounds.midY, video.frame.midY)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: bounds.midY)).tap()
+        print("QA_TAP close-photos")
         see(home, "returned-from-photos")
         moment("cancelled-selection")
         pickerSource(true)

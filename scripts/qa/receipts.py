@@ -703,6 +703,15 @@ def verify(directory, job, summary, sha=None):
             and ["CHECK", "retained-project-no-pin"] in tests["pin"]["markers"]
             and ["CHECK", "long-press-and-tap"] in tests["pin"]["markers"]
             and ["CHECK", "proxy-position"] in tests["pin"]["markers"]
+            and sum(
+                m in tests["pin"]["markers"]
+                for m in (
+                    ["CHECK", "map-result-selected"],
+                    ["LIMIT", "map-provider-no-results"],
+                )
+            )
+            == 1
+            and ["TAP", "close-photos"] in tests["movie"]["markers"]
             and d["pins"] == 1
             and d["confirmedHandoffs"] == 2
             and d["fields"] >= movie["fields"] + 20
