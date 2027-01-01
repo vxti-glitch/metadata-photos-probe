@@ -3,8 +3,10 @@ import UIKit
 import MapKit
 import CoreLocation
 
+// Core Location delivers callbacks on the run loop where we create the
+// manager below. Its SDK protocol does not express that actor contract.
 @MainActor
-final class LocationPickerViewController: UIViewController, MKMapViewDelegate, UISearchBarDelegate, CLLocationManagerDelegate {
+final class LocationPickerViewController: UIViewController, MKMapViewDelegate, UISearchBarDelegate, @preconcurrency CLLocationManagerDelegate {
     private let initialLat: Double?
     private let initialLng: Double?
     private let onSelect: (CLLocationCoordinate2D?) -> Void

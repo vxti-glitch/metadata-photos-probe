@@ -10,6 +10,14 @@ class MetadataField {
   });
   final String key, label, group;
   final bool numeric, video;
+  static const wholeNumberKeys = {
+    'iso',
+    'flash',
+    'meteringMode',
+    'focalLength35mm',
+    'whiteBalance',
+    'rating',
+  };
   static const options = {
     'whiteBalance': {0: 'Automatic', 1: 'Manual'},
     'rating': {
@@ -263,14 +271,7 @@ class MetadataPatch {
         return '${field.label} must be between ${entry.value.$1} and ${entry.value.$2}.';
       }
     }
-    for (final key in [
-      'iso',
-      'flash',
-      'meteringMode',
-      'focalLength35mm',
-      'whiteBalance',
-      'rating',
-    ]) {
+    for (final key in MetadataField.wholeNumberKeys) {
       final value = values[key];
       if (value is num && value != value.roundToDouble()) {
         final field = metadataFields.firstWhere((f) => f.key == key);
@@ -366,14 +367,7 @@ class MetadataPatch {
         if (value == otherVal) return true;
         // JSON/NSNumber may change the final bits of a fractional value.
         // A fixed epsilon would equate distinct short exposures near zero.
-        if (const {
-          'iso',
-          'flash',
-          'meteringMode',
-          'focalLength35mm',
-          'whiteBalance',
-          'rating',
-        }.contains(e.key)) {
+        if (MetadataField.wholeNumberKeys.contains(e.key)) {
           return false;
         }
         final scale = value.abs() > otherVal.abs()
@@ -395,9 +389,14 @@ class MetadataPatch {
         !divisor.isFinite ||
         divisor <= 0 ||
         !(numerator / divisor).isFinite) {
-      throw FormatException(
-        'Enter a number or a fraction such as 1/120 for ${field.label}. Use a positive denominator.',
-      );
+      if (MetadataField.wholeNumberKeys.contains(field.key)) {
+        throw FormatException('${field.label} needs a whole number.');
+      }
+      if (parts.length == 2 &&
+          (divisor == null || !divisor.isFinite || divisor <= 0)) {
+        throw FormatException('${field.label} needs a positive denominator.');
+      }
+      throw FormatException('Enter a number or fraction for ${field.label}.');
     }
     return numerator / divisor;
   }

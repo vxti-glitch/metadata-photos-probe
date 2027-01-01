@@ -524,6 +524,34 @@ class Events(Scratch):
         with self.assertRaises(ValueError):
             ready.wait("booted")
 
+    def test_only_a_valid_file_confirms_boot_and_repeat_reads_are_fresh(self):
+        from subprocess import CompletedProcess
+
+        import ready
+        from PIL import Image, ImageDraw
+
+        paths = set()
+
+        def fake(args, **kwargs):
+            dest = Path(args[-1])
+            self.assertFalse(dest.exists())
+            paths.add(dest)
+            if len(paths) == 1:
+                return CompletedProcess(args, 5, stderr=b"display off")
+            frame = Image.new("RGB", (240, 400), "black")
+            if len(paths) > 2:
+                ImageDraw.Draw(frame).rectangle((40, 50, 200, 130), fill="white")
+            frame.save(dest)
+            return CompletedProcess(args, 0)
+
+        with (
+            patch.object(ready.subprocess, "run", side_effect=fake),
+            patch.object(ready.time, "sleep"),
+        ):
+            ready.wait("1" * 36, seconds=5)
+        self.assertEqual(len(paths), 4)
+        self.assertFalse(any(p.exists() for p in paths))
+
     def test_one_preflight_restart_for_stalled_hosted_simulator_only(self):
         import ready
 

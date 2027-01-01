@@ -145,6 +145,10 @@ extension _CommitDraft on _MetadataFormState {
         staggered[source.id] = exception.applyTo(
           staggered[source.id]!,
           video: !source.inspection.kind.isImage,
+          originals: source.inspection.metadata,
+          allowed: widget.controller.capabilities!.fieldsFor(
+            source.inspection.kind,
+          ),
         );
       }
       final item = staggered[source.id];

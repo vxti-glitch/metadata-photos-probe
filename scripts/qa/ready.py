@@ -5,7 +5,10 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+from collections import Counter
+from pathlib import Path
 
 from PIL import Image
 
@@ -23,29 +26,70 @@ def painted(data):
         )
 
 
+def screen(device):
+    # A file destination works even when simctl does not emit PNG on stdout.
+    # Keep all raw frames and stderr private, including on failed startup.
+    with tempfile.TemporaryDirectory(prefix="editor-boot-") as root:
+        dest = Path(root) / "current.png"
+        proc = subprocess.run(
+            ["xcrun", "simctl", "io", device, "screenshot", str(dest)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=25,
+        )
+        if proc.returncode:
+            message = proc.stderr.lower()
+            kind = next(
+                (
+                    k
+                    for k in (
+                        b"display",
+                        b"headless",
+                        b"unavailable",
+                        b"booted",
+                        b"invalid",
+                    )
+                    if k in message
+                ),
+                b"other",
+            )
+            raise RuntimeError(f"command-{proc.returncode}-{kind.decode('ascii')}")
+        return painted(dest.read_bytes())
+
+
 def wait(device, seconds=300):
     if not re.fullmatch("[A-Fa-f0-9-]{36}", device):
         raise ValueError("Expected simulator UDID")
     until = time.monotonic() + seconds
     consecutive = 0
-    missed = undrawn = 0
+    errors = Counter()
     while time.monotonic() < until:
         try:
-            frame = subprocess.check_output(
-                ["xcrun", "simctl", "io", device, "screenshot", "--type=png", "-"],
-                stderr=subprocess.DEVNULL,
-                timeout=25,
-            )
-            consecutive = consecutive + 1 if painted(frame) else 0
-            undrawn += int(not consecutive)
+            consecutive = consecutive + 1 if screen(device) else 0
+            if not consecutive:
+                errors["undrawn"] += 1
             if consecutive == 2:
-                print(f"QA_CHECK springboard-{missed}-timeouts-{undrawn}-waiting")
+                print(f"QA_CHECK springboard-painted-after-{sum(errors.values())}")
                 return
-        except (OSError, subprocess.SubprocessError):
-            missed += 1
+        except subprocess.TimeoutExpired:
+            errors["timeout"] += 1
             consecutive = 0
+        except RuntimeError as problem:
+            code = (
+                str(problem)
+                if re.fullmatch(r"command-[-0-9]+-[a-z]+", str(problem))
+                else "internal"
+            )
+            errors[code] += 1
+            consecutive = 0
+        except OSError:
+            errors["decode"] += 1
+            consecutive = 0
+        if sum(errors.values()) and sum(errors.values()) % 12 == 0:
+            print(f"QA_LIMIT springboard-{errors.most_common(1)[0][0]}")
         time.sleep(2)
-    print(f"QA_LIMIT springboard-{missed}-timeouts-{undrawn}-waiting")
+    for k, v in errors.items():
+        print(f"QA_LIMIT springboard-{v}-{k}")
     raise TimeoutError("Simulator did not finish drawing the Home screen")
 
 

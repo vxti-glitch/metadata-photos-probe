@@ -26,9 +26,34 @@ class FileOverride {
     'keep': keep.toList()..sort(),
     if (presetId != null) 'presetId': presetId,
   };
-  MetadataPatch applyTo(MetadataPatch shared, {required bool video}) {
+  MetadataPatch applyTo(
+    MetadataPatch shared, {
+    required bool video,
+    Map<String, String> originals = const {},
+    Set<String>? allowed,
+  }) {
     final result = overridePatch(shared, patch, keep: keep);
-    if (!video) return result;
+    if (!video) {
+      // A per-file ISO instant must use the offset that will be in this
+      // particular photo after the shared changes and exceptions are merged.
+      if (!sharedDateOffsets.keys.any(
+        (k) =>
+            result.values[k] is String &&
+            isStrictISODate(result.values[k] as String),
+      )) {
+        return result;
+      }
+      return datesForMedia(
+        result,
+        image: true,
+        keptOffsets: originals,
+        keepFields: {
+          ...keep,
+          if (allowed != null)
+            ...sharedDateOffsets.values.where((key) => !allowed.contains(key)),
+        },
+      );
+    }
     final targeted = {...patch.values.keys, ...patch.removals};
     // A preset keeps every field outside its scope. A supplied alias takes
     // precedence over that implicit Keep for the very same header.
@@ -103,11 +128,14 @@ class _OverrideEditorState extends State<OverrideEditor> {
     presetId = value?.presetId;
     for (final key in widget.allowed) {
       final v = value?.patch.values[key];
-      text[key]!.text =
+      final textValue =
           v?.toString() ??
           widget.shared.values[key]?.toString() ??
           report.canonicalValues[key] ??
           '';
+      text[key]!.text = key == 'exposureTime'
+          ? MetadataField.readable(key, textValue)
+          : textValue;
       modes[key] = value?.keep.contains(key) == true
           ? 'keep'
           : v != null
@@ -185,6 +213,8 @@ class _OverrideEditorState extends State<OverrideEditor> {
       final finalPatch = decision.applyTo(
         widget.shared,
         video: !widget.source.inspection.kind.isImage,
+        originals: widget.source.inspection.metadata,
+        allowed: widget.allowed,
       );
       if (finalPatch.values.isNotEmpty || finalPatch.removals.isNotEmpty) {
         final message = finalPatch.validate(
@@ -194,6 +224,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
       }
       Navigator.pop(context, decision);
     } on FormatException catch (e) {
+      FocusScope.of(context).unfocus();
       setState(() => error = e.message);
     }
   }
@@ -202,7 +233,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
     final k = f.key, initial = report.canonicalValues[k] ?? 'Not present';
     final raw = widget.shared.values[k];
     final effective = raw != null
-        ? displayField(raw)
+        ? MetadataField.readable(k, displayField(raw))
         : widget.shared.removals.contains(k)
         ? 'Remove'
         : 'Keep original';
@@ -216,10 +247,13 @@ class _OverrideEditorState extends State<OverrideEditor> {
             f.label,
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
-          Footnote('Original · $initial\nShared · $effective'),
+          Footnote(
+            'Original · ${MetadataField.readable(k, initial)}\nShared · $effective',
+          ),
           if (blocked) const Footnote('A location track must stay intact.'),
           DropdownButton<String>(
             key: Key('exceptionMode-$k'),
+            itemHeight: null,
             isExpanded: true,
             value: modes[k],
             items: [
@@ -281,8 +315,9 @@ class _OverrideEditorState extends State<OverrideEditor> {
     return Scaffold(
       appBar: AppBar(title: const Text('Edit this file')),
       bottomNavigationBar: SafeArea(
+        top: false,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -290,11 +325,24 @@ class _OverrideEditorState extends State<OverrideEditor> {
               if (error != null)
                 Semantics(
                   liveRegion: true,
-                  child: Text(error!, style: TextStyle(color: c.error)),
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * .29,
+                      ),
+                      child: SingleChildScrollView(
+                        key: ValueKey(error),
+                        child: Text(error!, style: TextStyle(color: c.error)),
+                      ),
+                    ),
+                  ),
                 ),
               MainAction(
                 key: const Key('useExceptions'),
-                label: 'Apply to this file',
+                label: MediaQuery.textScalerOf(context).scale(16) > 24
+                    ? 'Apply'
+                    : 'Apply to this file',
                 onPressed: loading ? null : save,
               ),
             ],

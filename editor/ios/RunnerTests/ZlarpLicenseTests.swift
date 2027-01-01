@@ -93,10 +93,10 @@ final class ZlarpLicenseTests: XCTestCase {
                                   (LicenseFailure.signing,"installation_identity"),
                                   (LicenseFailure.storage,"secure_storage_unavailable")] {
             let storage = MemoryLicenseStorage()
-            let service = ZlarpLicenseService(storage: storage) { _ in
+            let service = ZlarpLicenseService(storage: storage, transport: { _ in
                 XCTFail("An unpersisted account cannot start a request")
                 throw LicenseFailure.invalidResponse
-            }
+            })
             let stable = storage.data
             storage.writeFailure = failure
             let afterWrite = await service.refresh(key: "test-only")

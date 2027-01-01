@@ -22,7 +22,7 @@ class RunnerTests: XCTestCase {
 
   func testLicenseDenialBlocksProcessingAndRecoveredExportNatively() async throws {
     let provider = folder.appendingPathComponent("licensed.jpg")
-    let sourceBytes = try jpeg()
+    let sourceBytes = jpeg()
     try sourceBytes.write(to: provider)
     let root = folder.appendingPathComponent("licensed-sessions")
     let setup = NativeSessionStore(authorize: {}, root: root, processOperation: Self.verifiedCopy)
@@ -1577,7 +1577,7 @@ class RunnerTests: XCTestCase {
 
   // A controlled journal/publication boundary fixture. This does not assert
   // that arbitrary JPEG metadata edits qualify as fully verified media.
-  nonisolated private static func verifiedCopy(_ source: URL, _ output: URL, _ patch: CameraPatch) async throws -> ProcessingResult {
+  nonisolated private static let verifiedCopy: @Sendable (URL, URL, CameraPatch) async throws -> ProcessingResult = { source, output, _ in
     try FileManager.default.copyItem(at: source, to: output)
     let inspection = try await MetadataEngine.inspect(source)
     return ProcessingResult(outputURL: output, sourceInspection: inspection, outputInspection: inspection,

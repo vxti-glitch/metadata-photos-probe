@@ -88,7 +88,7 @@ enum SimulatorProvider {
     static func service() -> ZlarpLicenseService {
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains(where: { $0.hasPrefix("--qa-") }) else {
-            return ZlarpLicenseService { _ in throw URLError(.notConnectedToInternet) }
+            return ZlarpLicenseService(transport: { _ in throw URLError(.notConnectedToInternet) })
         }
         let store = ZlarpKeychainStorage(account: "ui-lab-disposable")
         do {
@@ -140,7 +140,7 @@ enum SimulatorProvider {
             }
         } catch {
             // Surface a failing simulated Keychain through the real storage diagnostics.
-            return ZlarpLicenseService(storage: store) { _ in throw LicenseFailure.storage }
+            return ZlarpLicenseService(storage: store, transport: { _ in throw LicenseFailure.storage })
         }
     }
 }
