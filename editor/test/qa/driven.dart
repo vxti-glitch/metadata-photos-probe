@@ -19,6 +19,8 @@ import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/filenames.dart';
+import 'package:metadata_editor/workspace/inspector_screen.dart';
+import 'package:metadata_editor/workspace/storage.dart';
 
 Future<void> driveDisposableApp(String phase, String root) async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +49,23 @@ class _DelayedReply extends NativeMediaBridge {
   Future<void> Function()? onHeld;
   Future<void> Function(String id, String name)? beforeNext;
   bool detachedInNative = false;
+  String? inspected;
+  bool removalVerified = false;
+
+  @override
+  Future<OutputReview> inspectOutput(
+    String sessionId,
+    String processingId,
+  ) async {
+    final result = await super.inspectOutput(sessionId, processingId);
+    inspected = processingId;
+    final values = result.tags.map((e) => e.value).toSet();
+    removalVerified =
+        result.preview != null &&
+        values.containsAll({'Lab', 'Atlas', 'Test'}) &&
+        !values.contains('Draft');
+    return result;
+  }
 
   @override
   Future<MediaSession> restoreVersion(
@@ -298,11 +317,145 @@ class _Drive {
     event('complete');
   }
 
+  Future<void> checkCustomLens() async {
+    final sample = customCamera({
+      'brand': 'Lab',
+      'make': 'Lab',
+      'model': 'Travel camera',
+      'lensMake': 'Lab',
+      'cameras': [
+        for (final (position, label) in [
+          ('main', 'Main Camera'),
+          ('ultra', 'Wide 0.5x'),
+          ('tele', 'Telephoto 2.5x'),
+        ])
+          {
+            'position': position,
+            'name': label,
+            'fields': {'lensModel': label},
+          },
+      ],
+    });
+    check(
+      await c.saveCameras(
+        CameraLibrary(
+          custom: [sample],
+          favorites: {sample.id},
+          recent: [sample.id],
+          primary: sample.id,
+          lens: 'main',
+        ),
+      ),
+      'sample-lenses',
+    );
+    await tap('openSettings');
+    await tap('editingDefaults');
+    await tap('defaultCamera');
+    await waitFor(() => key('lensGuide').hitTestable().evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 520));
+    await tap('choose-profile', finder: find.text('Travel camera'));
+    await waitFor(() => find.byType(ChoiceChip).evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 500));
+    final choice = find.widgetWithText(ChoiceChip, 'Recent');
+    await tap('recent-profile', finder: choice);
+    await driver.pump(const Duration(milliseconds: 550));
+    final chip = driver.getRect(choice);
+    final page = driver.getRect(find.byType(Scaffold).last);
+    check(
+      driver.widget<ChoiceChip>(choice).selected &&
+          chip.left >= page.left &&
+          chip.right <= page.right &&
+          find
+              .text('Favorite · Personal · Default · 3 lenses')
+              .hitTestable()
+              .evaluate()
+              .isNotEmpty,
+      'visible-favorite',
+    );
+    await shot('recent-favorite');
+    await tap(
+      'use-profile',
+      finder: find.widgetWithText(ListTile, 'Travel camera'),
+    );
+    await waitFor(() => key('lensGuide').hitTestable().evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 510));
+    await revealPreference(key('lens-tele'));
+    await tap('lens-tele');
+    await driver.pump(const Duration(milliseconds: 550));
+    for (final (position, value) in [('ultra', '0.5×'), ('tele', '2.5×')]) {
+      check(
+        find
+                .descendant(
+                  of: key('lens-$position'),
+                  matching: find.text(value),
+                )
+                .evaluate()
+                .length ==
+            1,
+        'fractional-$position',
+      );
+    }
+    await shot('fractional-zoom');
+    await tap('useCamera');
+    await waitFor(
+      () => c.cameras.lens == 'tele' && key('useCamera').evaluate().isEmpty,
+    );
+    final saved = CameraLibrary.restore(
+      (await c.bridge.loadEditorState())['cameras'],
+    );
+    check(
+      saved.primary == sample.id &&
+          saved.favorites.contains(sample.id) &&
+          saved.lens == 'tele' &&
+          saved.custom.single.cameras.last.name == 'Telephoto 2.5x',
+      'fractional-saved',
+    );
+    await driver.pump(const Duration(milliseconds: 500));
+    await shot('fractional-default');
+    await tap('settingsDestinationBack');
+    await tap('settingsBackButton');
+    await waitFor(() => key('browseFiles').hitTestable().evaluate().isNotEmpty);
+  }
+
+  Future<void> checkRemovalResult(Processing output) async {
+    final bridge = c.bridge as _DelayedReply;
+    final canExport = c.canExport;
+    final consent = c.acknowledged;
+    await tap('show-comparison', finder: key('compare-${output.id}'));
+    await waitFor(
+      () =>
+          bridge.inspected == output.id &&
+          find.text('Compare copies').evaluate().length == 1,
+    );
+    check(bridge.removalVerified, 'compared-copy');
+    await shot('result-comparison');
+    final filter = find.widgetWithText(FilterChip, 'Changes only');
+    await revealPreference(filter);
+    check(driver.widget<FilterChip>(filter).selected, 'compare-changes-only');
+    await tap('show-retained', finder: filter);
+    await waitFor(() => !driver.widget<FilterChip>(filter).selected);
+    await shot('result-retained');
+    await tap('comparison-back', finder: find.byTooltip('Back').last);
+    await waitFor(
+      () =>
+          key('exportFiles').evaluate().isNotEmpty &&
+          find.text('Compare copies').evaluate().isEmpty,
+    );
+    check(
+      c.canExport == canExport &&
+          c.acknowledged == consent &&
+          c.selected?.processing?.id == output.id &&
+          c.queue.single.matches(c.selected!),
+      'compared-receipt-intact',
+    );
+  }
+
   Future<void> workflows() async {
     check(
       c.sessions.isEmpty && c.appearance == 'dark' && !c.automaticSave,
       'fresh-workspace',
     );
+    await checkCustomLens();
     final model = (await loadCameraProfiles()).firstWhere(
       (p) => p.id == 'apple-iphone-15-pro-max',
     );
@@ -429,6 +582,7 @@ class _Drive {
         );
       }
       await shot('$group-result');
+      if (group == 'removal') await checkRemovalResult(out);
       if (out.integrity.needsAcknowledgment) {
         check(!c.canExport, 'held-$group');
         await tap('reviewChecks');
@@ -506,6 +660,23 @@ class _Drive {
     await tap('manualEditing');
     await driver.pump(const Duration(milliseconds: 470));
     await tap('privacyScrubFromManual');
+    await revealPreference(key('checkOriginalTags'));
+    await tap('checkOriginalTags');
+    await waitFor(() => find.text('File information').evaluate().isNotEmpty);
+    final inspection = driver.widget<InspectorScreen>(
+      find.byType(InspectorScreen),
+    );
+    check(
+      inspection.startPrivacy &&
+          !inspection.canApply &&
+          inspection.allowed.isEmpty &&
+          inspection.sources.single.id == c.selected?.id,
+      'privacy-original',
+    );
+    await shot('removal-original');
+    await tap('inspector-back', finder: find.byTooltip('Back').last);
+    await waitFor(() => key('checkOriginalTags').evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 450));
     await tap('expand-camera', finder: find.text('Camera and software'));
     await driver.pump(const Duration(milliseconds: 370));
     await tap('remove-software');

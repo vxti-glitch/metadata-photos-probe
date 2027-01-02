@@ -4,7 +4,55 @@ import json
 from pathlib import Path
 
 
+# Required view order within the disposable workflow. Both the Mac
+# verifier and the local evidence reader reject a duplicated or skipped state.
+SERIES_REVIEWS = (
+    "check-sample-lenses",
+    "check-visible-favorite",
+    "view-recent-favorite",
+    "check-fractional-ultra",
+    "check-fractional-tele",
+    "view-fractional-zoom",
+    "check-fractional-saved",
+    "view-fractional-default",
+    "check-privacy-original",
+    "view-removal-original",
+    "check-compared-copy",
+    "view-result-comparison",
+    "check-compare-changes-only",
+    "view-result-retained",
+    "check-compared-receipt-intact",
+)
+
+
+def series_checks(events, screens=None):
+    if tuple(e for e in events if e in SERIES_REVIEWS) != SERIES_REVIEWS:
+        return False
+    if screens is None:
+        return True
+    expected = {
+        "workflows-" + e.removeprefix("view-")
+        for e in SERIES_REVIEWS
+        if e.startswith("view-")
+    }
+    return expected.issubset(screens)
+
+
 def matrix(mode):
+    if mode == "Relaunch":
+        return {
+            "include": [
+                j
+                for task in (
+                    "Series",
+                    "Reconnect",
+                    "Upgrade",
+                    "Presentation",
+                    "Portrait",
+                )
+                for j in matrix(task)["include"]
+            ]
+        }
     if mode == "Reconnect":
         return {
             "include": [dict(host="macos-26", lane="reconnect", mode=mode, timeout=50)]

@@ -33,7 +33,7 @@ import remote
 import resources
 import sealed_return
 import upgrade
-from plan import matrix
+from plan import SERIES_REVIEWS, matrix, series_checks
 
 SHA = "a" * 40
 CHECK = dict(
@@ -541,6 +541,33 @@ class LineReports(unittest.TestCase):
 
 
 class DriverEvents(unittest.TestCase):
+    def test_relaunch_contains_only_independent_existing_lanes(self):
+        lanes = matrix("Relaunch")["include"]
+        self.assertCountEqual(
+            [(j["host"], j["lane"]) for j in lanes],
+            [
+                ("macos-15", "series"),
+                ("macos-26", "reconnect"),
+                ("macos-15", "upgrade"),
+                ("macos-15", "presentation"),
+                ("macos-26", "presentation"),
+            ],
+        )
+        for job in lanes:
+            self.assertIn(job, matrix("All")["include"])
+
+    def test_require_source_inspection_lens_and_result_in_order_with_real_stills(self):
+        events = list(SERIES_REVIEWS)
+        screens = ["workflows-" + e[5:] for e in events if e.startswith("view-")]
+        self.assertEqual(len(screens), 6)
+        self.assertTrue(series_checks(["launch", *events, "complete"], screens))
+        for i in range(len(events)):
+            self.assertFalse(series_checks(events[:i] + events[i + 1 :], screens))
+            self.assertFalse(series_checks([*events, events[i]], screens))
+        self.assertFalse(series_checks(events[::-1], screens))
+        for i in range(len(screens)):
+            self.assertFalse(series_checks(events, screens[:i] + screens[i + 1 :]))
+
     def test_instruments_activation_is_a_measured_precondition(self):
         with (
             patch(
@@ -931,6 +958,23 @@ class Isolation(Scratch):
             ),
             ["Everything"],
         )
+
+    def test_old_checkpoint_driver_excludes_modern_hooks_but_keeps_real_commit(self):
+        source = local.EDITOR / "test/qa/driven.dart"
+        with TemporaryDirectory() as tmp:
+            driver = Path(tmp) / "driven.dart"
+            shutil.copyfile(source, driver)
+            upgrade.checkpoint_driver(driver)
+            text = driver.read_text(encoding="utf8")
+        self.assertNotIn("package:metadata_editor/workspace/", text)
+        self.assertNotIn("beforeNext", text)
+        self.assertNotIn("checkCustomLens", text)
+        self.assertNotIn("restoreVersion", text)
+        self.assertIn("await super.executePlan(", text)
+        self.assertIn("await checkpoint();", text)
+        self.assertIn("await tap('primaryreviewAction')", text)
+        self.assertIn("await onHeld!();", text)
+        self.assertIn("phase == 'checkpoint', 'old-build'", text)
 
     def test_upgrade_adapter_requires_distinct_builds(self):
         job = matrix("Upgrade")["include"][0]
@@ -1379,6 +1423,28 @@ class Isolation(Scratch):
         run["capacityRetries"].append(dict(name=old[1]["name"], attempt=1))
         self.assertRaises(ValueError, receipts.bound_lanes, run, plan)
 
+    def test_attempt_indices_reject_boolean_and_fractional_matches(self):
+        job = matrix("Quick")["include"][0]
+        name = job["lane"] + " / " + job["host"]
+        for invalid in (True, 1.0, "1", -1, 0):
+            step = dict(name=name, attempt=1)
+            run = dict(id=2, run_attempt=1, jobs=[step])
+            self.assertRaises(
+                ValueError, receipts.bound_lanes, {**run, "run_attempt": invalid}, [job]
+            )
+            self.assertRaises(
+                ValueError,
+                receipts.bound_lanes,
+                {**run, "jobs": [dict(step, attempt=invalid)]},
+                [job],
+            )
+            run.update(
+                run_attempt=2,
+                jobs=[dict(name="plan", attempt=1), dict(name=name, attempt=2)],
+                capacityRetries=[dict(name=name, attempt=invalid)],
+            )
+            self.assertRaises(ValueError, receipts.bound_lanes, run, [job])
+
     def test_retry_attempts_must_form_a_bounded_unbroken_history(self):
         plan = matrix("Quick")["include"]
         name = plan[0]["lane"] + " / " + plan[0]["host"]
@@ -1591,6 +1657,25 @@ class Events(Scratch):
         self.assertNotIn("private", str(result))
         self.assertNotIn("analyzer", evidence.parse(body)["diagnostics"])
         self.assertEqual(len(evidence.analyzer_notes(body * 32)), 30)
+
+    def test_safe_relative_upgrade_diagnostic(self):
+        body = (
+            "warning - driven.dart:20:8 - Unused import: 'private' - unused_import\n"
+            "warning - card-owner.dart:20:8 - private - unused_import\n"
+            "warning - ../driven.dart:20:8 - private - unused_import\n"
+            "error - drive_main.dart:8:1 - unknown - undefined_function\n"
+        )
+        row = evidence.parse(body, analyze=True)
+        self.assertEqual(row["diagnostics"], {"analyzer": 2})
+        self.assertEqual(
+            row["locations"],
+            [
+                "test/qa/driven.dart:20:8 warning unused_import",
+                "test/qa/drive_main.dart:8:1 error undefined_function",
+            ],
+        )
+        self.assertNotIn("private", str(row))
+        self.assertNotIn("owner", str(row))
 
     def test_lcov_union(self):
         folder = self.d / "lib"

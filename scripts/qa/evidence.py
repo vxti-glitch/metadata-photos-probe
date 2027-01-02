@@ -72,6 +72,10 @@ def analyzer_notes(data):
         parts = re.split(r" [•-] ", re.sub(r"\x1b\[[0-9;]*m", "", line).strip())
         if len(parts) < 4 or parts[0] not in ("info", "warning", "error"):
             continue
+        # dart analyze test/qa prints paths relative to its analysis root
+        # and places the rule last, unlike flutter analyze.
+        if re.fullmatch(r"(?:drive_main|driven)\.dart:\d{1,7}:\d{1,7}", parts[1]):
+            parts[-2] = "test/qa/" + parts[1]
         source = re.fullmatch(
             r"((?:lib|test)/(?:[\w-]+/)*[\w-]+\.dart):(\d{1,7}):(\d{1,7})",
             parts[-2].replace("\\", "/"),
@@ -219,7 +223,10 @@ def emit():
         for log in sorted(folder.glob("*.log")):
             if not re.fullmatch("[a-zA-Z0-9-]+", log.stem):
                 continue
-            parsed = parse(read(log), analyze=log.stem.endswith("analyze"))
+            parsed = parse(
+                read(log),
+                analyze=log.stem.endswith("analyze") or log.stem == "previous-analysis",
+            )
             results[log.stem] = parsed
             details = (
                 parsed["counts"] or parsed.get("flutter") or parsed.get("pythonPassed")

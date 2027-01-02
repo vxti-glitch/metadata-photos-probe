@@ -8,7 +8,7 @@ from collections import Counter
 import line_coverage
 from capture_clock import verify_clock
 from local import committed_source, coverage, flutter_cases, load, local_plan
-from plan import matrix
+from plan import matrix, series_checks
 from remote import MAX_CAPACITY_ATTEMPTS, allowed, recheck
 
 UI = {
@@ -231,21 +231,26 @@ def verify_windows(w, local, campaign):
 def bound_lanes(run, plan):
     attempts = {j["name"]: j.get("attempt", run["run_attempt"]) for j in run["jobs"]}
     final = run["run_attempt"]
-    missed = {(j["name"], j["attempt"]) for j in run.get("capacityRetries", [])}
+    retry_events = run.get("capacityRetries", [])
+    expect(type(final) is int and final >= 1, "invalid run attempt")
     expect(
-        len(missed) == len(run.get("capacityRetries", [])), "duplicate capacity event"
+        all(type(t) is int and 1 <= t <= final for t in attempts.values()),
+        "invalid job attempts",
     )
+    expect(
+        all(
+            type(j["attempt"]) is int and 1 <= j["attempt"] < final
+            for j in retry_events
+        ),
+        "invalid retry attempts",
+    )
+    missed = {(j["name"], j["attempt"]) for j in retry_events}
+    expect(len(missed) == len(retry_events), "duplicate capacity event")
     mixed = set(attempts.values()) != {final}
     if missed or mixed:
         expect(
-            type(final) == int
-            and 2 <= final <= MAX_CAPACITY_ATTEMPTS
-            and attempts.get("plan") == 1,
+            2 <= final <= MAX_CAPACITY_ATTEMPTS and attempts.get("plan") == 1,
             "capacity retry needs original plan",
-        )
-        expect(
-            all(type(t) == int and 1 <= t <= final for t in attempts.values()),
-            "invalid job attempts",
         )
         expect(
             missed == {(name, t) for name, k in attempts.items() for t in range(1, k)}
@@ -875,6 +880,11 @@ def verify(directory, job, summary, sha=None):
         expect(
             ["STATE", "recovery-photos-prompt"] in tests["reconnect"]["markers"]
             and ["JOURNEY", "located-originals"] in tests["reconnect"]["markers"]
+            and ["CHECK", "opened-recover"] in tests["reconnect"]["markers"]
+            and ["CHECK", "opened-open-again"] in tests["reconnect"]["markers"]
+            and {"reconnect-ready-recover", "reconnect-ready-open-again"}.issubset(
+                read("visual")["reconnect"]["screens"]
+            )
             and read("checks")["reconnect"]
             == dict(
                 imports=2,
@@ -1000,6 +1010,10 @@ def verify(directory, job, summary, sha=None):
                 and result["repeated"]["fields"] >= 170
                 and result["repeated"]["repaired"] == 2
                 and result["repeated"]["customized"] == 1
+                and series_checks(
+                    [row[1] for row in c["workflows"]["events"]],
+                    read("visual")["workflows"]["screens"],
+                )
                 and {
                     "check-held-names",
                     "check-preserved-default",

@@ -64,6 +64,30 @@ final class PresentationTests: JourneyBase {
             photos.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray))
                 .allElementsBoundByIndex.first { $0.isHittable && $0.isEnabled }
         }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func dismissNotificationRequest() {
+            // On first use the grid can appear several seconds before this
+            // optional system prompt. No other permission is handled here.
+            for host in [springboard, photos] {
+                let alert = host.alerts.firstMatch
+                guard alert.exists, let snapshot = try? alert.snapshot() else { continue }
+                func labels(_ node: XCUIElementSnapshot) -> String {
+                    ([node.label] + node.children.map(labels)).joined(separator: " ")
+                }
+                let question = labels(snapshot).lowercased()
+                    .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+                guard question.contains("photos"), question.contains("send you notifications") else { continue }
+                let refuse = alert.buttons.matching(NSPredicate(
+                    format: "label IN[c] %@", ["Don’t Allow", "Don't Allow"] as NSArray
+                )).firstMatch
+                guard refuse.exists, refuse.isHittable else { continue }
+                moment("notification-prompt")
+                refuse.tap()
+                XCTAssertTrue(alert.waitForNonExistence(timeout: 15))
+                print("QA_TAP decline-notifications")
+                return
+            }
+        }
         func dismissIntroduction() {
             // Photos presents its first-run sheet after showing the grid. During
             // that transition the library tab still exists behind the sheet.
@@ -84,17 +108,22 @@ final class PresentationTests: JourneyBase {
         }
         let videos = all.matching(NSPredicate(format: "label BEGINSWITH[c] 'Video,' OR label CONTAINS[c] '6 seconds'"))
         _ = videos.firstMatch.waitForExistence(timeout: 15)
+        dismissNotificationRequest()
         moment("library")
         var sample = sampleOnScreen()
         if sample == nil {
             dismissIntroduction()
-            for _ in 0..<8 {
+            for attempt in 0..<8 {
+                if attempt == 0 || attempt == 4 { dismissNotificationRequest() }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.75))
                 sample = sampleOnScreen()
                 if sample != nil { break }
             }
         }
-        guard let point = sample else {
+        // Re-read after the last system UI check so the tap belongs to the
+        // current grid. A changed or absent marker remains a hard failure.
+        dismissNotificationRequest()
+        guard let point = sampleOnScreen() else {
             moment("missing-sample")
             return XCTFail("Synthetic marker not visible")
         }

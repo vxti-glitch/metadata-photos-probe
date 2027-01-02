@@ -142,11 +142,36 @@ def prepare(current, prior, destination):
     shutil.copyfile(source / "drive_main.dart", qa / "drive_main.dart")
     driver = qa / "driven.dart"
     shutil.copyfile(source / "driven.dart", driver)
+    checkpoint_driver(driver)
+    print("QA_CHECK old-source")
+
+
+def checkpoint_driver(driver):
+    """Keep the real interrupted checkpoint, excluding current-only test flows."""
     s = driver.read_text(encoding="utf8")
     edit(
         driver,
         [
-            ("import 'package:metadata_editor/workspace/delivery.dart';\n", ""),
+            *[
+                (f"import 'package:metadata_editor/workspace/{name}.dart';\n", "")
+                for name in ("delivery", "filenames", "inspector_screen", "storage")
+            ],
+            (
+                span(
+                    s,
+                    "  Future<void> Function(String id, String name)? beforeNext;",
+                    "  @override\n  Future<MediaSession> executePlan(",
+                ),
+                "",
+            ),
+            (
+                span(
+                    s,
+                    "    final before = beforeNext;",
+                    "    final receipt = await super.executePlan(",
+                ),
+                "",
+            ),
             (
                 span(s, "    switch (phase) {", "  Future<void> workflows()"),
                 """    check(phase == 'checkpoint', 'old-build');
@@ -194,7 +219,6 @@ def prepare(current, prior, destination):
             (s[s.index("  Future<void> recover()") :], "}\n"),
         ],
     )
-    print("QA_CHECK old-source")
 
 
 def inspect(device, expected, version, previous):

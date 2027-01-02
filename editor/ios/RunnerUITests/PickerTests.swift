@@ -406,7 +406,25 @@ final class PickerTests: JourneyBase {
             moment(stage + "-choice")
             tap(via, stage + "-source", exact: true)
         }
-        tap("Resume batch", "recover")
+        func openPending(_ stage: String) {
+            // A newly exposed Flutter element can have a stale activation
+            // point. Require the visible row, then use its current bounds.
+            let row = see("Resume batch", stage)
+            let bounds = app.frame
+            let target = row.frame.intersection(bounds)
+            guard row.isHittable, !target.isEmpty, target.height < bounds.height / 2 else {
+                moment("missing-" + stage)
+                return XCTFail("Missing resume action")
+            }
+            moment("ready-" + stage)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: target.midX - bounds.minX, dy: target.midY - bounds.minY)
+            ).press(forDuration: 0.05)
+            print("QA_TAP \(stage)")
+            XCTAssertTrue(row.waitForNonExistence(timeout: 15))
+            print("QA_CHECK opened-\(stage)")
+        }
+        openPending("recover")
         see("Check your files", "absent")
         moment("missing-originals")
         locate("Files", "cancel")
@@ -427,7 +445,7 @@ final class PickerTests: JourneyBase {
         app.terminate()
         launch("--qa-offline")
         see(home, "cold-open", timeout: 30)
-        tap("Resume batch", "open-again")
+        openPending("open-again")
         see("Resume 1 file", "only-one")
         moment("cold-recovery")
         locate("Photos", "second")

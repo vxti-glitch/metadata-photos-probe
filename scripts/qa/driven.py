@@ -20,6 +20,7 @@ from zipfile import ZipFile
 import resources
 import verify as v
 from capture_clock import wait_for_capture
+from plan import series_checks
 
 m = v.m
 require = m.require
@@ -806,6 +807,8 @@ def verify_single_retry(db, root, manifests, record):
 def verify_series(private, root, workspace):
     report = observe(private, root)
     require(report["workflows"]["events"][-1][1] == "complete", "driver stopped early")
+    events = [row[1] for row in report["workflows"]["events"]]
+    require(series_checks(events), "missing or repeated camera or readback check")
     originals = json.loads((root / "expected.json").read_bytes())
     for label, expected in originals.items():
         require(m.digest(root / label) == expected, "source changed during session")
