@@ -368,9 +368,9 @@ class SettingsScreen extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: theme.errorSurface,
+        color: theme.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: theme.errorBorder),
+        border: Border.all(color: theme.border),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -380,13 +380,25 @@ class SettingsScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  entry?.title ?? 'Recent issue',
+                  'Last recorded issue',
+                  style: TextStyle(color: theme.muted, fontSize: 13),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  entry?.title ?? 'Unknown issue',
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
                     color: theme.text,
                   ),
                 ),
                 const SizedBox(height: 4),
+                if (controller.lastErrorTime case final time?) ...[
+                  Text(
+                    formatActivityTime(context, time),
+                    style: TextStyle(color: theme.muted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 4),
+                ],
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
@@ -395,7 +407,7 @@ class SettingsScreen extends StatelessWidget {
                     key: const Key('recentErrorCodeBadge'),
                     style: TextStyle(
                       fontSize: 11,
-                      color: theme.error,
+                      color: theme.muted,
                       fontFamily: 'monospace',
                     ),
                   ),

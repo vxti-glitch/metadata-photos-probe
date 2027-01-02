@@ -17,13 +17,23 @@ import 'review.dart';
 import 'save_screen.dart';
 import 'storage.dart';
 
-String _when(BuildContext context, DateTime time) {
-  final d = time.toLocal();
-  return '${MaterialLocalizations.of(context).formatMediumDate(d)}, ${d.year} · ${TimeOfDay.fromDateTime(d).format(context)}';
+/// Shared by project history and the last recorded issue in Settings.
+String formatActivityTime(BuildContext context, DateTime time) {
+  final local = time.toLocal();
+  final date = MaterialLocalizations.of(context).formatShortDate(local);
+  final clock = TimeOfDay.fromDateTime(local)
+      .format(context)
+      .replaceAll(' ', '\u00a0');
+  return '$date, $clock';
 }
 
-String _title(BuildContext context, ProcessingRun entry) =>
-    '${entry.files.length} ${entry.files.length == 1 ? 'file' : 'files'} · ${_when(context, entry.started)}';
+String _title(BuildContext context, ProcessingRun entry) {
+  final count = entry.files.length;
+  final separator = MediaQuery.textScalerOf(context).scale(16) > 21
+      ? '\n'
+      : ' · ';
+  return '$count ${count == 1 ? 'file' : 'files'}$separator${formatActivityTime(context, entry.started)}';
+}
 
 class HistoryScreen extends StatelessWidget {
   const HistoryScreen({super.key, required this.controller, this.onOpenEditor});
@@ -628,8 +638,8 @@ class VersionsScreen extends StatelessWidget {
                     icon: CupertinoIcons.doc_on_doc,
                     title: labels[s.id]!,
                     detail: c.earlierCopyBlocked(v.id)
-                        ? "${_when(context, v.date)}\nCouldn't verify this copy. Edit the original again."
-                        : _when(context, v.date),
+                        ? "${formatActivityTime(context, v.date)}\nCouldn't verify this copy. Edit the original again."
+                        : formatActivityTime(context, v.date),
                     onTap:
                         !c.ready ||
                             locked ||
@@ -641,7 +651,7 @@ class VersionsScreen extends StatelessWidget {
                             c,
                             title: 'Reopen earlier copy?',
                             body:
-                                '${labels[s.id]}\n\nChecks the copy from ${_when(context, v.date)} and keeps your current copy under Earlier copies. Any reserved name for this file will be released.',
+                                '${labels[s.id]}\n\nChecks the copy from ${formatActivityTime(context, v.date)} and keeps your current copy under Earlier copies. Any reserved name for this file will be released.',
                             action: 'Check and reopen',
                             onConfirm: () async {
                               await c.restoreVersion(s.id, v.id);

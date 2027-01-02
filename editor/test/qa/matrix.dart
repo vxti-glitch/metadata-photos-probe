@@ -78,7 +78,9 @@ void configure(
       : Brightness.light;
   t.platformDispatcher.accessibilityFeaturesTestValue =
       FakeAccessibilityFeatures(boldText: bold, disableAnimations: reduce);
+  // Flutter reads this setting on the next view or metrics notification.
   t.platformDispatcher.alwaysUse24HourFormatTestValue = index.isOdd;
+  t.binding.handleMetricsChanged();
   t.platformDispatcher.localeTestValue = const [
     Locale('en', 'US'),
     Locale('fr', 'FR'),
@@ -175,6 +177,10 @@ void main() {
           ),
         );
         await shot('home');
+        expect(
+          MediaQuery.alwaysUse24HourFormatOf(t.element(find.byKey(boundary))),
+          index.isOdd,
+        );
         expect(c.ready, true);
         await tap('selectMedia');
         await shot('source');
