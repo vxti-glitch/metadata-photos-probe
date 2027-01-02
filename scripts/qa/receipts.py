@@ -345,7 +345,12 @@ def required(job):
             ).split()
         )
         if mode == "Workspace":
-            return stages | {"workspace", "map-panels"}, {"workspace": 52}
+            return stages | {
+                "workspace",
+                "map-panels",
+                "flutter-retry",
+                "retry-panels",
+            }, {"workspace": 52}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -655,6 +660,17 @@ def verify(directory, job, summary, sha=None):
                 "real media",
             )
     if mode == "Workspace":
+        from retry_stills import CASES, SIZES
+
+        expect(
+            tests["flutter-retry"].get("flutter", {}).get("passed") == len(CASES)
+            and tests["retry-panels"]["markers"]
+            == [["CHECK", f"retry-case-{i}"] for i in range(len(CASES))]
+            and all(
+                (directory / "screens" / f"retry-{i}.png").stat().st_size for i in SIZES
+            ),
+            "missing host-side retry checks or captures",
+        )
         metrics = read("metrics")
         expect(
             metrics["codeSign"]["identity"]

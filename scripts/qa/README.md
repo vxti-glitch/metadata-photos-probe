@@ -65,6 +65,8 @@ Everything runs Windows All first. Remote All starts only on local success for a
 
 Never put real account details, personal media, signing material or customer identifiers in QA code or fixtures. Only the selected JSON receipts and synthetic UI stills and movies belong in Actions artifacts. The archive, raw outputs, logs and test libraries stay off the public artifact list. The simulated licensing service is confined to test builds. A release structure check is independent of deployment or signing.
 
+The focused `Workspace` run adds serial Flutter host tests for save outcomes, pause boundaries and the native channel contract before executing XCTest. The six retry and contrast captures are Flutter renders on macOS. They are separate from the UIKit map views and the recordings of the installed Simulator app. Only known cases are reported by ordinal. The local viewer maps them to source test names. The full Windows suite includes those tests independently.
+
 ## Reproduce, inspect and report
 
 To collect an existing run without pushing, check out the exact clean QA commit with the original mode. Supply `-RunId` or use `-Resume` to find a run for HEAD. Choose the mode actually in that commit. The master command reruns Windows even when collecting a previous remote run. The remote-only command skips Windows.

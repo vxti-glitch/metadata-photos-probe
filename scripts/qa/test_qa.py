@@ -43,6 +43,64 @@ CHECK = dict(
 )
 
 
+class HostedRetry(unittest.TestCase):
+    def test_exact_cross_host_controls_and_numbered_rejections(self):
+        import retry_stills as retry
+
+        rows = [(k, "passed") for k in retry.CASES]
+        with patch("builtins.print") as log:
+            retry.verify(rows[::-1], True)
+            self.assertEqual(len(rows), 19)
+            self.assertEqual(log.call_count, 19)
+            for corrupt in (
+                rows[:-1],
+                rows + [rows[0]],
+                [(r"undisclosed", "passed")] + rows[1:],
+            ):
+                with self.assertRaises(ValueError):
+                    retry.verify(corrupt, True)
+            for verdict in ("failed", "skipped"):
+                with self.assertRaises(ValueError):
+                    retry.verify([*rows[:-1], (rows[-1][0], verdict)], True)
+                log.assert_called_with("QA_MISS retry-case-18")
+            with self.assertRaises(ValueError):
+                retry.verify(rows, False)
+            self.assertNotIn("undisclosed", str(log.call_args_list))
+
+    def test_retry_panel_bounds_empty_and_ancillary_data(self):
+        import retry_stills as retry
+        from PIL import Image, PngImagePlugin
+
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            src = root / "retry-view" / "states"
+            dst = root / "panels"
+            src.mkdir(parents=True)
+            text = PngImagePlugin.PngInfo()
+            text.add_text("test", "strip this value")
+            with (
+                patch.object(retry, "SIZES", {"last-retry-1": (40, 60)}),
+                patch.object(
+                    retry,
+                    "flutter_cases",
+                    return_value=([(k, "passed") for k in retry.CASES], True),
+                ),
+            ):
+                f = src / "last-retry-1.png"
+                for dim, reason in (((60, 40), "bounds"), ((40, 60), "Blank")):
+                    im = Image.new("RGBA", dim)
+                    im.save(f)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        retry.publish(root, dst)
+                im.paste("white", (0, 0, 20, 30))
+                im.save(f, pnginfo=text)
+                with patch("builtins.print"):
+                    retry.publish(root, dst)
+                with Image.open(dst / "retry-last-retry-1.png") as out:
+                    self.assertEqual(out.size, (40, 60))
+                    self.assertNotIn("test", out.info)
+
+
 class PcBudget(unittest.TestCase):
     def test_busy_host_holds_flutter_then_proceeds_without_dropping_the_stage(self):
         busy = dict(availableMiB=880, commitFreeMiB=8400)

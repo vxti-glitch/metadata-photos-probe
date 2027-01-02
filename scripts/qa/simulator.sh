@@ -142,6 +142,11 @@ if [[ "$driven" == 1 ]]; then
   exit "$qa_failed"
 fi
 if [[ "$QA_MODE" == Workspace ]]; then
+  # Keep these host-side frames distinct from the UIKit Simulator attachments.
+  phase flutter-retry env EDITOR_QA_OUTPUT="$QA_PRIVATE/retry-view" FLUTTER_ROOT="$QA_ROOT/.tools/flutter-3.47.6" \
+    "$qa_sdk/flutter" --suppress-analytics test --no-pub --concurrency=1 --reporter expanded \
+    --file-reporter=json:"$QA_PRIVATE/retry.events" test/retry_scope_test.dart test/save_journal_outcomes_test.dart test/bridge_contract_test.dart test/handoff_contrast_test.dart || qa_failed=1
+  phase retry-panels python3 "$qa_path/retry_stills.py" || qa_failed=1
   phase workspace "${target[@]}" -only-testing:RunnerTests/WorkspaceTests -only-testing:RunnerTests/MapInteractionTests -only-testing:RunnerTests/TransportTests -resultBundlePath "$QA_PRIVATE/workspace.xcresult" test-without-building || qa_failed=1
   phase map-panels python3 "$qa_path/map_stills.py" || qa_failed=1
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 52 testMapBridgeAcceptsOnlyACompleteNumericPointOrExplicitlyEmptySelection testLegacyDeliveryNeedsExplicitNullAndCannotConfirmAnotherAttempt testPriorCheckDecisionCannotResolveANewerSaveOfTheSameCopy testVersionSwitchSurvivesLossOfTheFlutterReplyWithoutStaleJobs testVersionSwitchProtectsUnfinishedPlansAndLeavesUnrelatedQueuesAttached testPhotoPromptWaitsForActiveWindowAndRespectsCancellationOrReplacedLease testEditingOrClearingAQueryCancelsItsPendingResult testLargestTextLeavesRoomForAnInteractiveMap testProductionReaderEnforcesBothAnnouncedAndStreamedBounds testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1

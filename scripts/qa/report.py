@@ -236,6 +236,22 @@ def compile_results(folder):
             if document:
                 checks[lane + "/" + label] = document
         for suite, data in tests.items():
+            if suite == "retry-panels":
+                from retry_stills import CASES
+
+                for kind, key in data.get("markers", []):
+                    match = re.fullmatch(r"retry-case-(\d+)", key)
+                    if (
+                        match
+                        and int(match[1]) < len(CASES)
+                        and kind in {"CHECK", "MISS"}
+                    ):
+                        add(
+                            "Flutter · macOS",
+                            lane + "/flutter-retry",
+                            CASES[int(match[1])],
+                            "passed" if kind == "CHECK" else "failed",
+                        )
             for t in data.get("tests", []):
                 layer = (
                     "XCUITest"
@@ -275,7 +291,7 @@ def compile_results(folder):
                 dict(
                     name=f.stem,
                     suite=f.stem.split("-")[0],
-                    where=lane,
+                    where="Flutter · macOS" if f.stem.startswith("retry-") else lane,
                     path=relative(folder, f),
                 )
             )

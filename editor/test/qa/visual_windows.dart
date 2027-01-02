@@ -219,6 +219,9 @@ Future<void> loadEditorFonts() async {
       }
       await loader.load();
     }
+    if (Platform.environment.containsKey('EDITOR_QA_OUTPUT')) {
+      await loadCaptureFonts();
+    }
   }
 }
 
@@ -227,7 +230,9 @@ Future<void> loadAssets() async {
   await loadCameraProfiles();
 }
 
-Future<void> loadWindowsFonts() async {
+Future<void> loadWindowsFonts() => loadCaptureFonts(windows: true);
+
+Future<void> loadCaptureFonts({bool windows = false}) async {
   final base =
       "${Platform.environment['FLUTTER_ROOT']!}/bin/cache/artifacts/material_fonts";
   final raw = jsonDecode(
@@ -241,27 +246,32 @@ Future<void> loadWindowsFonts() async {
     ),
   ).path;
   for (final e in {
-    // The Windows Flutter test runner has no system fallback for U+2192.
-    // Resolve its default text alias locally. Never bundle system fonts.
-    for (final family in [
-      'Roboto',
-      'CupertinoSystemText',
-      'CupertinoSystemDisplay',
-      'AppleSystemUIFont',
-      '.SF UI Text',
-      '.SF UI Display',
-      '.SF Pro Text',
-      '.SF Pro Display',
-      'sans-serif',
-    ])
-      family: [
-        "${Platform.environment['WINDIR']!}/Fonts/segoeui.ttf",
-        "${Platform.environment['WINDIR']!}/Fonts/seguisb.ttf",
-        "${Platform.environment['WINDIR']!}/Fonts/segoeuib.ttf",
-      ],
-    if (File("${Platform.environment['WINDIR']!}/Fonts/msyh.ttc").existsSync())
-      'Microsoft YaHei': ["${Platform.environment['WINDIR']!}/Fonts/msyh.ttc"],
-    'monospace': ["${Platform.environment['WINDIR']!}/Fonts/consola.ttf"],
+    if (windows) ...{
+      // The Windows Flutter test runner has no system fallback for U+2192.
+      // Resolve its default text alias locally. Never bundle system fonts.
+      for (final family in [
+        'Roboto',
+        'CupertinoSystemText',
+        'CupertinoSystemDisplay',
+        'AppleSystemUIFont',
+        '.SF UI Text',
+        '.SF UI Display',
+        '.SF Pro Text',
+        '.SF Pro Display',
+        'sans-serif',
+      ])
+        family: [
+          "${Platform.environment['WINDIR']!}/Fonts/segoeui.ttf",
+          "${Platform.environment['WINDIR']!}/Fonts/seguisb.ttf",
+          "${Platform.environment['WINDIR']!}/Fonts/segoeuib.ttf",
+        ],
+      if (File("${Platform.environment['WINDIR']!}/Fonts/msyh.ttc")
+          .existsSync())
+        'Microsoft YaHei': [
+          "${Platform.environment['WINDIR']!}/Fonts/msyh.ttc",
+        ],
+      'monospace': ["${Platform.environment['WINDIR']!}/Fonts/consola.ttf"],
+    },
     'MaterialIcons': ['$base/materialicons-regular.otf'],
     'packages/cupertino_icons/CupertinoIcons': [
       '$cupertino/assets/CupertinoIcons.ttf',
