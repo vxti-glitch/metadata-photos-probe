@@ -168,13 +168,14 @@ void main() {
         await press('settingsBackButton');
         expect(c.sessions, isEmpty);
         expect(t.takeException(), isNull);
-        if (_capture)
+        if (_capture) {
           await frame(
             t,
             key,
             'emptied-${size.width.round()}',
             folder: 'commit',
           );
+        }
         expect(find.byKey(const Key('incompleteImport')), findsNothing);
         expect(c.pendingImport, isNull);
         await c.openPrepared(earlier);

@@ -263,7 +263,10 @@ extension _EditStage on _MetadataFormState {
               style: TextStyle(color: colors.muted),
             ),
           ),
-        if (formError != null)
+        // Filename repair already has a persistent action. Its editor
+        // explains the rejected pattern without scrolling past the preview.
+        if (formError != null &&
+            (!_canRepairNames || formError != _nameFailure))
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Semantics(

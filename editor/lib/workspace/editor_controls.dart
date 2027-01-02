@@ -2,9 +2,15 @@
 part of '../metadata_form.dart';
 
 extension _EditorControls on _MetadataFormState {
+  bool get _canRepairNames =>
+      _nameFailure != null &&
+      widget.controller.bridge is NamedCopies &&
+      !widget.controller.hasWorkToResume;
+
   Widget _primaryActionBar() {
     final c = widget.controller;
     final busy = c.busy || _startingCopy || _updatingReview || _preparingDraft;
+    final repairNames = _canRepairNames;
     final colors = AppTheme.of(context);
     final size = MediaQuery.sizeOf(context);
     final landscape = size.width > size.height && size.width >= 510;
@@ -33,6 +39,14 @@ extension _EditorControls on _MetadataFormState {
                           'Preparing review…',
                           textAlign: TextAlign.center,
                         ),
+                      ),
+                    )
+                  : repairNames
+                  ? Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        widget.batch ? 'Check filenames' : 'Check filename',
+                        textAlign: TextAlign.center,
                       ),
                     )
                   : FilledButton(
@@ -66,17 +80,25 @@ extension _EditorControls on _MetadataFormState {
             ),
           ],
         ),
-        MainAction(
-          key: const Key('processCopy'),
-          label: c.preferences.reviewFirst || _requiresFreshReview
-              ? 'Review & process'
-              : widget.batch
-              ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
-              : 'Process copy',
-          icon: CupertinoIcons.check_mark,
-          onPressed: busy || _preparingDraft ? null : _quickProcess,
-          busy: _startingCopy && (c.busy || _updatingReview),
-        ),
+        if (repairNames)
+          MainAction(
+            key: const Key('repairNames'),
+            label: widget.batch ? 'Edit filenames' : 'Edit filename',
+            icon: CupertinoIcons.doc,
+            onPressed: busy ? null : _editNames,
+          )
+        else
+          MainAction(
+            key: const Key('processCopy'),
+            label: c.preferences.reviewFirst || _requiresFreshReview
+                ? 'Review & process'
+                : widget.batch
+                ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'
+                : 'Process copy',
+            icon: CupertinoIcons.check_mark,
+            onPressed: busy || _preparingDraft ? null : _quickProcess,
+            busy: _startingCopy && (c.busy || _updatingReview),
+          ),
         if (showHint) ...[
           const SizedBox(height: 8),
           Text(
