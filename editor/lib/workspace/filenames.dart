@@ -162,15 +162,21 @@ class NameOptions {
         'Use a start from 0 to 999999999 and 1–9 digits.',
       );
     }
-    if (template.isEmpty ||
-        template.length > 160 ||
-        prefix.length > 48 ||
-        suffix.length > 48 ||
-        (style == NamingStyle.custom &&
-            slot.allMatches(template).any((m) => !tokens.contains(m[1])))) {
-      throw const FormatException(
-        'Check the template and use supported fields.',
-      );
+    if (prefix.length > 48) {
+      throw const FormatException('Prefix limit is 48 characters.');
+    }
+    if (suffix.length > 48) {
+      throw const FormatException('Suffix limit is 48 characters.');
+    }
+    if (template.isEmpty) {
+      throw const FormatException('Enter a template.');
+    }
+    if (template.length > 160) {
+      throw const FormatException('Template limit is 160 characters.');
+    }
+    if (style == NamingStyle.custom &&
+        slot.allMatches(template).any((m) => !tokens.contains(m[1]))) {
+      throw const FormatException('Choose a listed field.');
     }
     if (style == NamingStyle.custom &&
         template.replaceAll(slot, 'x').contains(RegExp('[{}]'))) {
@@ -181,11 +187,19 @@ class NameOptions {
       suffix,
       if (style == NamingStyle.custom) template.replaceAll(slot, 'x'),
     ]) {
-      if (!validStem('A${token}A', maxBytes: 162)) {
-        throw const FormatException(
-          'Use letters, numbers, spaces, periods, dashes, parentheses or underscores.',
-        );
+      if (validStem('A${token}A', maxBytes: 162)) continue;
+      if (token.contains('/') || token.contains('\\')) {
+        throw const FormatException('Remove slashes.');
       }
+      if (token.contains('..')) {
+        throw const FormatException('Remove double dots.');
+      }
+      if (utf8.encode(token).length > 160) {
+        throw const FormatException('Shorten the name.');
+      }
+      throw const FormatException(
+        'Use letters, numbers, spaces, periods, dashes, parentheses or underscores.',
+      );
     }
   }
 

@@ -241,8 +241,8 @@ class _NamingScreenState extends State<NamingScreen> {
             label: const Text('Generate again'),
           ),
         ),
-      SectionLabel(widget.setDefault ? 'Example names' : 'Preview'),
-      if (preview.isNotEmpty)
+      if (preview.isNotEmpty) ...[
+        SectionLabel(widget.setDefault ? 'Example names' : 'Preview'),
         InsetGroup(
           inset: 16,
           children: [
@@ -254,6 +254,7 @@ class _NamingScreenState extends State<NamingScreen> {
                 ),
           ],
         ),
+      ],
       const Footnote(
         'Dates use the local time when you generate the name. The extension follows the file format. A number is added for conflicts. Review confirms the final names.',
       ),

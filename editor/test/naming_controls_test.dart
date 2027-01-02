@@ -201,6 +201,22 @@ void main() {
       },
     );
   }
+  for (final field in ['Prefix', 'Suffix']) {
+    testWidgets('Long $field identifies the right field without a template', (
+      t,
+    ) async {
+      final l = _Lab(t, 4);
+      await l.populate(NamingStyle.camera);
+      await l.change(field, 'X' * 49);
+      await l.snap('long-$field');
+      expect(l.enabled, isFalse);
+      expect(find.text('$field limit is 48 characters.'), findsOneWidget);
+      expect(find.text('Preview'), findsNothing);
+      await l.change(field, 'X' * 48);
+      expect(find.text('Preview'), findsOneWidget);
+      expect(l.enabled, isTrue);
+    });
+  }
   testWidgets('partial input survives a round trip while changing styles', (
     t,
   ) async {
@@ -363,6 +379,15 @@ void main() {
       );
       await t.pumpAndSettle();
       await l.snap('narrow');
+      final reason = find.text('Remove slashes.');
+      expect(reason, findsOneWidget);
+      final view = displays[index];
+      final safeBottom = view.$2 - (index == 0 ? 301 : 205);
+      expect(t.getBottomLeft(reason).dy, lessThanOrEqualTo(safeBottom));
+      expect(
+        t.getTopLeft(reason).dy,
+        greaterThanOrEqualTo(t.getBottomLeft(find.byType(ListView)).dy),
+      );
       expect(t.getSize(find.byType(ListView)).height, greaterThanOrEqualTo(50));
       expect(find.byTooltip('Dismiss keyboard').hitTestable(), findsOneWidget);
       expect(find.byType(ListView).hitTestable(), findsOneWidget);

@@ -136,6 +136,27 @@ void main() {
     expect(extensionFor(fixture(kind: MediaKind.mp4)), 'MP4');
     expect(extensionFor(fixture(kind: MediaKind.jpeg)), 'JPEG');
   });
+  test('Template errors identify the correction without echoing input', () {
+    for (final (pattern, message) in [
+      ('', 'Enter a template.'),
+      ('a' * 161, 'Template limit is 160 characters.'),
+      ('{other}', 'Choose a listed field.'),
+      ('dir/abc', 'Remove slashes.'),
+      (r'dir\abc', 'Remove slashes.'),
+      ('a..b', 'Remove double dots.'),
+      ('試' * 54, 'Shorten the name.'),
+    ]) {
+      expect(
+        () => NameOptions(
+          style: NamingStyle.custom,
+          template: pattern,
+        ).validate(),
+        throwsA(
+          isA<FormatException>().having((e) => e.message, 'reason', message),
+        ),
+      );
+    }
+  });
   test('stems and template tokens reject paths, ambiguous names and injected fields', () {
     for (final s in [
       'CON',
