@@ -754,6 +754,200 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertEqual(result.subdata(in: media.range), bytes.subdata(in: media.range))
     }
 
+    private func indexedText(_ key: String, _ text: String, copies: Int = 1) -> Data {
+        let keys = box("keys", word(0) + word(1) + box("mdta", Data(key.utf8)))
+        let data = box("data", word(1) + word(0) + Data(text.utf8))
+        let item = word(UInt32(data.count + 8)) + word(1) + data
+        let list = (0..<copies).reduce(into: Data()) { bytes, _ in bytes.append(item) }
+        let handler = box("hdlr", word(0) + word(0) + Data("mdta".utf8) + Data(repeating: 0, count: 13))
+        return box("meta", handler + keys + box("ilst", list))
+    }
+
+    private func countedTag(_ name: UInt32, _ text: String) -> Data {
+        let bytes = Data(text.utf8)
+        return word(UInt32(bytes.count + 12)) + word(name) + word(UInt32(bytes.count) << 16) + bytes
+    }
+
+    func testMovieSetRetiresCompetingValuesAcrossTrackAndMediaStores() async throws {
+        let metadata = try layoutFixtureMetadata()
+        let legacy = countedTag(0xa96d6f64, "Old Legacy Model")
+        let keep = countedTag(0xa9637079, "Keep copyright")
+        let source = directory.appendingPathComponent("scoped-set-in.mov")
+        let output = directory.appendingPathComponent("scoped-set-out.mov")
+        let selected = MetadataPatch(values: ["model": .string("Selected model")])
+        let original = structuralMovie(userData: metadata, trackUserData: legacy + keep,
+                                       mediaUserData: metadata + legacy, videoTrackCount: 2, trackMeta: metadata)
+        try original.write(to: source)
+        let before = try WholeFileDigest.sha256(source)
+        _ = try await VideoMetadataWriter.write(source: source, output: output, patch: selected)
+        let result = try Data(contentsOf: output)
+        XCTAssertNil(result.range(of: Data("Old Model".utf8)))
+        XCTAssertNil(result.range(of: Data("Old Legacy Model".utf8)))
+        XCTAssertNotNil(result.range(of: keep))
+        let tracks = try VideoMetadataWriter.inspectVideoTrackMetadata(output)
+        XCTAssertEqual(tracks.count, 2)
+        for track in tracks {
+            XCTAssertNil(track["com.apple.quicktime.model"])
+            XCTAssertEqual(track["com.apple.quicktime.make"], "Old Maker")
+        }
+        XCTAssertEqual(try VideoMetadataWriter.inspect(output)["model"], "Selected model")
+        let media = try XCTUnwrap(boxes(original).first { $0.type == "mdat" })
+        XCTAssertEqual(result.subdata(in: media.range), original.subdata(in: media.range))
+        XCTAssertEqual(try WholeFileDigest.sha256(source), before)
+    }
+
+    func testTrackSetRetiresCompetingMovieAndMediaAliases() async throws {
+        let lens = try XCTUnwrap(VideoMetadataFields.trackKeys["lensModel"])
+        let stale = indexedText(lens, "Stale lens")
+        let kept = box("free", Data("Keep header".utf8))
+        let source = directory.appendingPathComponent("scoped-lens-in.mov")
+        let output = directory.appendingPathComponent("scoped-lens-out.mov")
+        let original = structuralMovie(userData: stale + kept, trackUserData: stale, videoTrackCount: 2, mediaMeta: stale)
+        try original.write(to: source)
+        let before = try WholeFileDigest.sha256(source)
+        let patch = MetadataPatch(values: ["lensModel": .string("New lens")])
+        _ = try await VideoMetadataWriter.write(source: source, output: output, patch: patch)
+        let result = try Data(contentsOf: output)
+        XCTAssertNil(result.range(of: Data("Stale lens".utf8)))
+        XCTAssertNotNil(result.range(of: kept))
+        XCTAssertEqual(try VideoMetadataWriter.inspect(output)["lensModel"], "New lens")
+        let tracks = try VideoMetadataWriter.inspectVideoTrackMetadata(output)
+        XCTAssertEqual(tracks.compactMap { $0[lens] }, ["New lens", "New lens"])
+        XCTAssertEqual(try WholeFileDigest.sha256(source), before)
+    }
+
+    func testMovieSetsPreserveSiblingsNormalizeDuplicatesAndRefreshLegacyValues() async throws {
+        let source = directory.appendingPathComponent("old-tags.mov")
+        let output = directory.appendingPathComponent("new-tags.mov")
+        let removed = directory.appendingPathComponent("tags-cleared.mov")
+        let title = try XCTUnwrap(VideoMetadataFields.keys["title"])
+        let legacyCamera = countedTag(0xa96d616b, "Maker") + countedTag(0xa96d6f64, "Model")
+        let legacyText = countedTag(0xa96e616d, "Prior title") + countedTag(0xa9637079, "Prior rights")
+        let siblings = legacyCamera + legacyPoint("+11.000000+071.000000/")
+        let sourceBytes = structuralMovie(userData: siblings + legacyText + legacyText + indexedText(title, "Prior title", copies: 2))
+        try sourceBytes.write(to: source)
+        let before = try WholeFileDigest.sha256(source)
+        XCTAssertThrowsError(try VideoMetadataWriter.inspect(source))
+        let patch = MetadataPatch(values: ["title": .string("Revised"), "copyright": .string("Updated rights")])
+        _ = try await VideoMetadataWriter.write(source: source, output: output, patch: patch)
+        let metadata = try VideoMetadataWriter.inspect(output)
+        XCTAssertEqual(metadata["title"], "Revised")
+        XCTAssertEqual(metadata["copyright"], "Updated rights")
+        XCTAssertEqual(metadata["make"], "Maker")
+        XCTAssertEqual(metadata["model"], "Model")
+        XCTAssertTrue(metadata["latitude"] == "11" && metadata["longitude"] == "71")
+        let result = try Data(contentsOf: output)
+        let userData = try movieUserData(result)
+        XCTAssertTrue(userData.starts(with: siblings))
+        let records = try boxes(userData)
+        XCTAssertEqual(records.filter { $0.code == 0xa96e616d }.count, 1)
+        XCTAssertEqual(records.filter { $0.code == 0xa9637079 }.count, 1)
+        XCTAssertNil(result.range(of: Data("Prior".utf8)))
+        let clear = MetadataPatch(removals: ["title", "copyright"])
+        _ = try await VideoMetadataWriter.write(source: output, output: removed, patch: clear)
+        try VideoMetadataWriter.verifyRemovals(removed, patch: clear)
+        XCTAssertTrue(try movieUserData(Data(contentsOf: removed)).starts(with: siblings))
+        XCTAssertEqual(try WholeFileDigest.sha256(source), before)
+    }
+
+    func testNestedTrackInspectorRefusesCompetingAliases() throws {
+        let lens = try XCTUnwrap(VideoMetadataFields.trackKeys["lensModel"])
+        let direct = indexedText(lens, "Preferred")
+        for key in [lens, "lensModel"] {
+            let source = directory.appendingPathComponent("alias-\(key.count).mov")
+            let bytes = structuralMovie(trackUserData: indexedText(key, "Other"), trackMeta: direct)
+            try bytes.write(to: source)
+            XCTAssertThrowsError(try VideoMetadataWriter.inspectVideoTrackMetadata(source))
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+        }
+    }
+
+    func testPlayableCaptureEditsLeaveNoStaleCameraValuesInAnyScope() async throws {
+        let model = try XCTUnwrap(VideoMetadataFields.keys["model"])
+        let lens = try XCTUnwrap(VideoMetadataFields.trackKeys["lensModel"])
+        let wrongModel = indexedText(model, "Earlier camera model")
+        let wrongLens = indexedText(lens, "Earlier camera lens")
+        let selected = MetadataPatch(values: ["model": .string("Selected camera"), "lensModel": .string("Selected lens")])
+        let erase = MetadataPatch(removals: ["model", "lensModel"])
+        for kind in [MediaKind.mov, .mp4] {
+            let source = directory.appendingPathComponent("alternate-camera.\(kind.rawValue)")
+            let output = directory.appendingPathComponent("updated-camera.\(kind.rawValue)")
+            let removed = directory.appendingPathComponent("erased-camera.\(kind.rawValue)")
+            try await makeNativeMOV(source, includeMetadata: false, kind: kind, includeAudio: true)
+            var bytes = try Data(contentsOf: source)
+            let movie = try XCTUnwrap(boxes(bytes).last { $0.type == "moov" })
+            let body = bytes.subdata(in: movie.payload)
+            var replacement = Data()
+            var count = 0
+            for child in try boxes(body) {
+                if child.type == "trak" {
+                    let track = body.subdata(in: child.payload)
+                    var rebuilt = Data()
+                    for item in try boxes(track) {
+                        if item.type == "mdia" {
+                            let media = track.subdata(in: item.payload)
+                            rebuilt.append(box("mdia", media + box("udta", wrongLens)))
+                        } else { rebuilt.append(track.subdata(in: item.range)) }
+                    }
+                    replacement.append(box("trak", rebuilt + wrongModel))
+                    count += 1
+                } else if child.type != "meta" && child.type != "udta" {
+                    replacement.append(body.subdata(in: child.range))
+                }
+            }
+            XCTAssertEqual(count, 2)
+            bytes.replaceSubrange(movie.range.lowerBound + 4..<movie.range.lowerBound + 8, with: Data("free".utf8))
+            bytes.replaceSubrange(movie.payload, with: Data(repeating: 0, count: movie.payload.count))
+            bytes.append(box("moov", replacement + wrongLens))
+            try bytes.write(to: source)
+            let digest = try WholeFileDigest.sha256(source)
+            let original = try await MetadataEngine.inspect(source)
+            XCTAssertEqual(original.metadata["model"], "Earlier camera model")
+            XCTAssertEqual(original.metadata["lensModel"], "Earlier camera lens")
+            XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(source, patch: erase))
+            let changed = try await MetadataEngine.processMetadataPatch(source: source, output: output, patch: selected)
+            try selected.validateReadback(changed.outputInspection)
+            XCTAssertTrue(changed.integrity.checks.allSatisfy { $0.status != .failed })
+            XCTAssertEqual(changed.integrity.checks.filter { $0.name.contains("compressed data") && $0.status == .passed }.count, 2)
+            let edited = try Data(contentsOf: output)
+            XCTAssertNil(edited.range(of: Data("Earlier camera".utf8)))
+            let media = try XCTUnwrap(boxes(bytes).first { $0.type == "mdat" })
+            XCTAssertEqual(edited.subdata(in: media.range), bytes.subdata(in: media.range))
+            XCTAssertEqual(try VideoMetadataWriter.inspectVideoTrackMetadata(output).compactMap { $0[lens] }, ["Selected lens"])
+            let clean = try await MetadataEngine.processMetadataPatch(source: output, output: removed, patch: erase)
+            XCTAssertEqual(clean.integrity.checks.filter { $0.name.contains("compressed data") && $0.status == .passed }.count, 2)
+            try VideoMetadataWriter.verifyRemovals(removed, patch: erase)
+            XCTAssertEqual(try WholeFileDigest.sha256(source), digest)
+        }
+    }
+
+    func testMediaMetadataPlaybackProofAcceptsOnlyRequestedItemRetirement() async throws {
+        let originalMetadata = try layoutFixtureMetadata()
+        let source = directory.appendingPathComponent("media-proof-in.mov")
+        let output = directory.appendingPathComponent("media-proof-out.mov")
+        let damaged = directory.appendingPathComponent("media-proof-different.mov")
+        let keep = box("free", Data("unchanged".utf8))
+        let original = structuralMovie(userData: keep, mediaMeta: originalMetadata)
+        try original.write(to: source)
+        let before = try WholeFileDigest.sha256(source)
+        let remove = MetadataPatch(removals: ["model"])
+        _ = try await VideoMetadataWriter.write(source: source, output: output, patch: remove)
+        try VideoMetadataWriter.verifyRemovals(output, patch: remove)
+        func proof(_ copy: URL, _ patch: MetadataPatch) throws -> [CheckStatus] {
+            try MoviePlaybackEvidence.checks(source: source, copy: copy, patch: patch)
+                .filter { $0.name == "movie playback tables" }.map(\.status)
+        }
+        XCTAssertEqual(try proof(output, remove), [.passed])
+        XCTAssertEqual(try proof(output, MetadataPatch()), [.failed])
+        XCTAssertEqual(try proof(output, MetadataPatch(removals: ["make"])), [.failed])
+        var altered = try Data(contentsOf: output)
+        let field = try XCTUnwrap(altered.range(of: Data("Old Maker".utf8)))
+        altered[field.lowerBound] ^= 1
+        try altered.write(to: damaged)
+        XCTAssertEqual(try proof(damaged, remove), [.failed])
+        XCTAssertEqual(try WholeFileDigest.sha256(source), before)
+    }
+
     func testRemovalFindsMovieKeyRepeatedInTrackAndMediaMetadata() async throws {
         let duplicate = try layoutFixtureMetadata()
         let source = directory.appendingPathComponent("multiple-scopes.mov")

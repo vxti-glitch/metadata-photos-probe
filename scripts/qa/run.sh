@@ -22,12 +22,18 @@ swift_controls() {
   phase generate python3 -I scripts/editor-video-controls.py
   export EDITOR_SYNTHETIC_READBACK=1 EDITOR_GENERATED_MOVIES=1
   phase engine swift test --enable-code-coverage
-  python3 scripts/qa/require_tests.py "$QA_PRIVATE/engine.log" 197 \
+  python3 scripts/qa/require_tests.py "$QA_PRIVATE/engine.log" 203 \
     testAltitudeRemovalProofIncludesLegacyAndAlternateTuples \
     testMapPinCannotDiscardAnUnrequestedMovieAltitude \
     testMovieLocationUpdatesKeepUneditedPrecision \
     testMovieCoordinateChangeRetiresStaleFieldsAtMediaScope \
     testMovieLocationScopeAliasesAndExactDecimals \
+    testMovieSetRetiresCompetingValuesAcrossTrackAndMediaStores \
+    testTrackSetRetiresCompetingMovieAndMediaAliases \
+    testMovieSetsPreserveSiblingsNormalizeDuplicatesAndRefreshLegacyValues \
+    testNestedTrackInspectorRefusesCompetingAliases \
+    testPlayableCaptureEditsLeaveNoStaleCameraValuesInAnyScope \
+    testMediaMetadataPlaybackProofAcceptsOnlyRequestedItemRetirement \
     testAbsentAltitudeRemovalDoesNotCreateAPoint \
     testAltitudeOnlyRemovalOnPlayableMoviesPreservesBothStreams \
     testRemovingCoordinatesMustExplicitlyRemoveExistingAltitude \
