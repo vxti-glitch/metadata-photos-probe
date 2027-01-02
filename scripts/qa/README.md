@@ -28,6 +28,8 @@ $logs = Join-Path (Split-Path -Parent (Get-Location).Path) 'evidence/qa'
 
 Flutter uses one worker. On Windows the main controller places its process tree in a below-normal-priority job with a 15% CPU ceiling. It records cumulative CPU, peak committed memory, active processes and samples of available RAM. These figures include child tools. Peak commit and resident memory are different. A stage waits when free RAM is below 2,304 MiB for heavy work or 896 MiB for light work, or when commit headroom is low. It times out after 30 minutes under sustained pressure. The controller does not stop unrelated applications. Use `windows/local.json` for individual stage results, memory, pauses and timeouts.
 
+Each remote artifact downloads into a temporary file. The controller verifies the archive digest, checks its identity and reads members in 256 KiB blocks. It extracts one recording at a time with two decoder threads and one filter thread. Keep space for the evidence and temporary archive on the same volume.
+
 ## GitHub Actions
 
 Remote work requires authenticated GitHub CLI and Git access to the existing public project. Only use the clean checkout on `codex/metadata-editor-v2-remote-qa`. The Git remote named `github` must resolve to `https://github.com/vxti-glitch/metadata-photos-probe.git` for both fetch and push. An open pull request from that branch, a different destination, divergent history or changes in the checked workflow boundaries block submission. Review the actual diff and any logs or fixtures in the commit before running remote checks.

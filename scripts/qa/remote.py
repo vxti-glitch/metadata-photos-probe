@@ -1,15 +1,18 @@
 """Python 3.11+ · remote.py · Verify branch/run binding and download only QA receipts."""
 
-import io
 import json
 import re
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from hashlib import file_digest, sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
 from zipfile import ZipFile
+
+import pc_budget
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "vxti-glitch/metadata-photos-probe"
@@ -22,10 +25,16 @@ def checked(*args):
     return subprocess.check_output(args, cwd=ROOT, timeout=180)
 
 
-def api(route):
+def api(route, *, output=None):
     for attempt in range(4):
         try:
-            return checked("gh", "api", "repos/" + REPO + "/actions/" + route)
+            args = ("gh", "api", "repos/" + REPO + "/actions/" + route)
+            if output is None:
+                return checked(*args)
+            output.seek(0)
+            output.truncate()
+            subprocess.run(args, cwd=ROOT, timeout=180, stdout=output, check=True)
+            return
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             if attempt == 3:
                 raise
@@ -103,6 +112,41 @@ def recheck(folder, artifact):
                 raise ValueError("Changed archived evidence " + name)
 
 
+@contextmanager
+def archive(item, folder):
+    # gh writes directly to a local file. No ZIP or video-sized Python buffer.
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryFile(dir=folder.parent) as download:
+        api(f'artifacts/{item["id"]}/zip', output=download)
+        if download.tell() > 350 * 1024**2:
+            raise ValueError("Oversized download")
+        download.seek(0)
+        if "sha256:" + file_digest(download, "sha256").hexdigest() != item["digest"]:
+            raise ValueError("Incorrect artifact digest")
+        download.seek(0)
+        with ZipFile(download) as z:
+            yield z
+
+
+def unpack(z, member, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    digest = sha256()
+    # Only complete, CRC-checked files can become durable evidence.
+    with TemporaryDirectory(dir=path.parent) as scratch:
+        staged = Path(scratch) / "member"
+        with z.open(member) as source, staged.open("xb") as output:
+            while chunk := source.read(256 * 1024):
+                digest.update(chunk)
+                output.write(chunk)
+        if path.exists():
+            with path.open("rb") as existing:
+                if file_digest(existing, "sha256").digest() != digest.digest():
+                    raise ValueError(f"Receipt changed for {path.name}")
+        else:
+            staged.rename(path)
+    return digest.hexdigest()
+
+
 def retrieve(run, folder):
     key = f'{run["id"]}-{run["run_attempt"]}'
     result = []
@@ -114,10 +158,8 @@ def retrieve(run, folder):
             raise ValueError("Duplicate lane receipt")
         if item["expired"] or item["size_in_bytes"] > 350 * 1024**2:
             raise ValueError("Expired or oversized QA receipt")
-        data = api(f'artifacts/{item["id"]}/zip')
-        if "sha256:" + sha256(data).hexdigest() != item["digest"]:
-            raise ValueError("Incorrect artifact digest")
-        with ZipFile(io.BytesIO(data)) as z:
+        pc_budget.ready("download")
+        with archive(item, folder) as z:
             filenames = z.namelist()
             if (
                 not all(map(allowed, filenames))
@@ -129,6 +171,8 @@ def retrieve(run, folder):
             for f in ("inventory.json", "summary.json"):
                 if f not in filenames:
                     continue
+                if z.getinfo(f).file_size > 1024**2:
+                    raise ValueError("Oversized receipt header")
                 receipt = json.loads(z.read(f))
                 if (
                     receipt["GITHUB_SHA"] != run["head_sha"]
@@ -141,9 +185,7 @@ def retrieve(run, folder):
                 raise ValueError("Missing identity")
             members = {}
             for f in filenames:
-                content = z.read(f)
-                write(folder / name / f, content)
-                members[f] = sha256(content).hexdigest()
+                members[f] = unpack(z, f, folder / name / f)
             result.append(
                 dict(
                     name=name,

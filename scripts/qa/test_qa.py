@@ -1269,10 +1269,59 @@ class Isolation(Scratch):
             digest="sha256:" + ("0" * 64 if broken else sha256(body).hexdigest()),
         )
         with (
+            patch.object(pc_budget, "ready", return_value={}),
             patch.object(remote, "query", return_value={"artifacts": [entry]}),
-            patch.object(remote, "api", return_value=body),
+            patch.object(
+                remote, "api", side_effect=lambda _, *, output: output.write(body)
+            ),
         ):
             return remote.retrieve(dict(id=123, run_attempt=1, head_sha=SHA), self.d)
+
+    def test_receipt_video_is_streamed_with_a_bounded_read_size(self):
+        clip = "data" * (512 * 1024)
+        read = ZipFile.read
+
+        def small_only(z, member, *args, **kwargs):
+            if member == "clips/small.mp4":
+                self.fail("Whole video read into memory")
+            return read(z, member, *args, **kwargs)
+
+        with patch.object(ZipFile, "read", small_only):
+            item = self.receipt({"summary.json": CHECK, "clips/small.mp4": clip})[0]
+            self.assertEqual(
+                item["members"]["clips/small.mp4"],
+                sha256(json.dumps(clip).encode()).hexdigest(),
+            )
+            remote.recheck(self.d, item)
+
+    def test_download_retry_discards_partial_archive(self):
+        calls = []
+
+        def answer(args, stdout, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                stdout.write(b"previous partial content")
+                raise remote.subprocess.CalledProcessError(1, args)
+            stdout.write(b"new")
+
+        with (
+            patch.object(remote.subprocess, "run", side_effect=answer),
+            patch.object(remote.time, "sleep"),
+            io.BytesIO() as output,
+        ):
+            remote.api("artifacts/7/zip", output=output)
+            self.assertEqual(output.getvalue(), b"new")
+            self.assertEqual(len(calls), 2)
+
+    def test_failed_member_never_leaves_a_partial_file(self):
+        path = self.d / "clips/test.mp4"
+        with io.BytesIO() as stream:
+            with ZipFile(stream, "w") as z:
+                z.writestr("clips/test.mp4", b"file")
+            with ZipFile(stream) as z, patch.object(remote, "sha256") as digest:
+                digest.return_value.update.side_effect = OSError("write stopped")
+                self.assertRaises(OSError, remote.unpack, z, "clips/test.mp4", path)
+        self.assertEqual(list(path.parent.iterdir()), [])
 
     def test_recheck_downloaded_receipts(self):
         artifact = self.receipt({"summary.json": CHECK})[0]
