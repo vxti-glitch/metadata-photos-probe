@@ -18,6 +18,37 @@ final class ExclusiveOutputTests: XCTestCase {
         if let folder { try FileManager.default.removeItem(at: folder) }
     }
 
+    func testMissingStageAndMissingParentLeaveNoDestination() throws {
+        let missing = folder.appendingPathComponent("absent")
+        XCTAssertThrowsError(try ExclusiveOutput.publish(missing, to: output)) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .ENOENT)
+        }
+        XCTAssertThrowsError(try ExclusiveOutput.publish(input, to: missing.appendingPathComponent("target")))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+        XCTAssertEqual(try Data(contentsOf: input), original)
+    }
+
+    func testJpegMarkerFillAndUnexpectedMarkersBeforeAScan() throws {
+        let start = Data([0xff, 0xd8])
+        let scan = Data([0xff, 0xda, 0, 2, 8, 0xff, 0xd9])
+        let app = Data([0xff, 0xff, 0xed, 0, 4, 7, 9])
+        let padded = start + app + scan
+        try padded.write(to: input)
+        try (start + scan).write(to: output)
+        XCTAssertEqual(try JPEGInventory.read(input).scanCount, 1)
+        try JPEGMetadataPreserver.restoreOriginalAPP13(source: input, output: output)
+        XCTAssertEqual(try Data(contentsOf: output), padded)
+        for marker: UInt8 in [0x00, 0xd8, 0xd0, 0xd7, 0x01] {
+            let invalid = start + Data([0xff, marker]) + scan
+            try invalid.write(to: input)
+            XCTAssertThrowsError(try JPEGInventory.read(input))
+            XCTAssertThrowsError(try JPEGMetadataPreserver.restoreOriginalAPP13(source: input, output: output))
+            XCTAssertEqual(try Data(contentsOf: input), invalid)
+            XCTAssertEqual(try Data(contentsOf: output), padded)
+        }
+    }
+
     func testExistingDestinationIsNeverOpenedTruncatedOrRemoved() throws {
         try sentinel.write(to: output)
         let source = try FileHandle(forReadingFrom: input)

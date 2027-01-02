@@ -87,6 +87,26 @@ final class PNGScreenshotTests: XCTestCase {
             "offsetTimeDigitized": .string("-04:00")
         ])
     }
+    func testNoChangePngCopyAndCameraOnlyPathPreserveSamples() async throws {
+        let source = folder.appendingPathComponent("source.png")
+        let output = folder.appendingPathComponent("copy.png")
+        let changed = folder.appendingPathComponent("camera.png")
+        let bytes = screenshot(colorType: 6)
+        try bytes.write(to: source)
+        let copy = try await MetadataEngine.processMetadataPatch(source: source, output: output, patch: MetadataPatch())
+        XCTAssertEqual(try Data(contentsOf: output), bytes)
+        XCTAssertEqual(copy.integrity.status, .verified)
+        let camera = CameraPatch(make: "Apple", model: "iPhone 15 Pro", lens: "Main Camera")
+        let result = try await MetadataEngine.process(source: source, output: changed, patch: camera)
+        XCTAssertEqual(result.integrity.status, .verified)
+        let read = try await MetadataEngine.inspect(changed)
+        XCTAssertEqual(read.metadata["make"], camera.make)
+        XCTAssertEqual(read.metadata["model"], camera.model)
+        XCTAssertEqual(read.metadata["lens"], camera.lens)
+        XCTAssertEqual(try StillContainerMetadata.pngFingerprint(source), try StillContainerMetadata.pngFingerprint(changed))
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testEditorScreenshotReadbackSamples() async throws {
         let input = folder.appendingPathComponent("test-source.png")
         let edited = folder.appendingPathComponent("test-edit.png")

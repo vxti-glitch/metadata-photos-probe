@@ -392,6 +392,46 @@ final class VideoMetadataWriterTests: XCTestCase {
         print("Synthetic 4K H264/AAC metadata rewrite plus verification: \(Date().timeIntervalSince(start)) seconds; \(result.sourceInspection.byteCount) input bytes; 15 generated frames. This is a host fixture measurement, not a physical-device benchmark.")
     }
 
+    func testMovieReadbackRefusesMissingAndDuplicateMovieHeaders() async throws {
+        func brand(_ code: String) -> Data {
+            Data([0, 0, 0, 16]) + Data("ftyp".utf8) + Data(code.utf8) + Data(repeating: 0, count: 4)
+        }
+        let atom = Data([0, 0, 0, 8]) + Data("moov".utf8)
+        let media = Data([0, 0, 0, 9]) + Data("mdat".utf8) + Data([5])
+        for count in [0, 2] {
+            let file = directory.appendingPathComponent("header-\(count).mp4")
+            let bytes = brand("mp42") + (count == 0 ? Data() : atom + atom) + media
+            try bytes.write(to: file)
+            XCTAssertEqual(try MetadataEngine.videoKind(file), .mp4)
+            XCTAssertThrowsError(try VideoMetadataWriter.inspect(file))
+            XCTAssertThrowsError(try VideoMetadataWriter.indexedMovieMetadataAliases(file))
+            XCTAssertThrowsError(try VideoMetadataWriter.inspectVideoTrackMetadata(file))
+            XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(file, patch: MetadataPatch(removals: ["make"])))
+            if count == 0 {
+                do {
+                    _ = try await MetadataEngine.inspect(file)
+                    XCTFail("Missing movie header was accepted")
+                } catch ProbeError.unsupported { }
+            }
+            XCTAssertEqual(try Data(contentsOf: file), bytes)
+        }
+        let unknown = directory.appendingPathComponent("unknown.mp4")
+        try brand("XXXX").write(to: unknown)
+        XCTAssertThrowsError(try MetadataEngine.videoKind(unknown))
+    }
+
+    func testMovieWriterRejectsUnknownBrandsUserDataAndDirectories() async throws {
+        let brands = Data("XXXX".utf8) + word(0) + Data("ZZZZ".utf8) + word(0)
+        try await assertRefused(structuralMovie(ftypPayload: brands))
+        try await assertRefused(structuralMovie(userData: box("ZZZZ", Data([0]))))
+        let output = directory.appendingPathComponent("unused.mov")
+        do {
+            _ = try await VideoMetadataWriter.write(source: directory, output: output, patch: CameraPatch())
+            XCTFail("Directory accepted as a video file")
+        } catch ProbeError.malformed { }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+    }
+
     func testUneditedMovieBytesCannotProveAnUnwrittenEdit() async throws {
         for kind in [MediaKind.mov, .mp4] {
             let source = directory.appendingPathComponent("source-empty.\(kind.rawValue)")

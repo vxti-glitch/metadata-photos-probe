@@ -331,7 +331,7 @@ def required(job):
                 "read-address read-thread inspect-address inspect-thread undefined-probe"
             ).split()
         )
-        counts.update(address=207, thread=207)
+        counts.update(address=218, thread=218)
     elif lane == "corpus":
         stages.update("controls inputs readback requests".split())
         counts.update(directories=3, mirrors=2, simultaneous=2, transactions=4)
@@ -391,7 +391,7 @@ def required(job):
             counts["native-tests"] = 164
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
-        counts["engine"] = 207
+        counts["engine"] = 218
         if mode not in ("Quick", "Native"):
             stages.add("independent")
     return stages | set(counts), counts
@@ -506,6 +506,17 @@ def verify(directory, job, summary, sha=None):
                 "testMovieCoordinateChangeRetiresStaleFieldsAtMediaScope",
                 "testMovieLocationScopeAliasesAndExactDecimals",
                 "testUneditedMovieBytesCannotProveAnUnwrittenEdit",
+                "testPreviewLocatorPairsAndSecondaryDirectoryRemoval",
+                "testTinyNonzeroExposureCannotRoundToAnExifZero",
+                "testMissingStageAndMissingParentLeaveNoDestination",
+                "testJpegMarkerFillAndUnexpectedMarkersBeforeAScan",
+                "testMovieWriterRejectsUnknownBrandsUserDataAndDirectories",
+                "testSharedExifCannotUseReferenceCodesAsImageTypes",
+                "testSharedExifWithCodedToneMapInputsPreservesReferences",
+                "testPartialMovieCoordinatesAreRejectedBeforeSerialization",
+                "testLegacyExifDateConversionMaintainsTimeAndChecksOffsets",
+                "testNoChangePngCopyAndCameraOnlyPathPreserveSamples",
+                "testMovieReadbackRefusesMissingAndDuplicateMovieHeaders",
                 "testRequestedMovieValuesAndRemovalsStayBlockingWithMatchingSamples",
                 "testMovieSetRetiresCompetingValuesAcrossTrackAndMediaStores",
                 "testTrackSetRetiresCompetingMovieAndMediaAliases",

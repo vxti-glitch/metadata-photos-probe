@@ -29,6 +29,52 @@ final class CompactDirectoryTests: XCTestCase {
         return result
     }
 
+    func testPreviewLocatorPairsAndSecondaryDirectoryRemoval() throws {
+        for little in [true, false] {
+            func word(_ value: UInt32, _ width: Int = 4) -> Data {
+                ExifMetadataEditor.number(value, width: width, little: little)
+            }
+            let head = Data((little ? "II" : "MM").utf8) + word(42, 2) + word(8)
+            let make = MetadataPatch(values: ["make": .string("Studio")])
+            let address = word(0x0201, 2) + word(4, 2) + word(1) + word(38)
+            let length = word(0x0202, 2) + word(4, 2) + word(1) + word(4)
+            let tail = word(0) + Data([0xff, 0xd8, 0xff, 0xd9])
+            let original = head + word(2, 2) + address + length + tail
+            let result = try ExifMetadataEditor.patch(original, patch: make)
+            XCTAssertEqual(result.subdata(in: 38..<42), tail.suffix(4))
+            XCTAssertEqual(try ExifMetadataEditor.inspect(result)["make"], "Studio")
+
+            let wrongType = word(0x0201, 2) + word(1, 2) + word(1) + word(38)
+            let unpaired = head + word(1, 2) + address + tail
+            let wrong = head + word(2, 2) + wrongType + length + tail
+            for broken in [wrong, unpaired] {
+                XCTAssertThrowsError(try ExifMetadataEditor.patch(broken, patch: make)) { error in
+                    guard case ProbeError.unsupported(let why) = error else { return XCTFail("Unexpected refusal") }
+                    XCTAssertTrue(why.contains("preview locator"))
+                }
+            }
+
+            let entry = word(0x010f, 2) + word(2, 2) + word(2) + Data([65, 0, 0, 0])
+            let primary = head + word(1, 2) + entry + word(26)
+            let repeated = primary + word(1, 2) + entry + word(0)
+            XCTAssertEqual(try ExifMetadataEditor.inspect(repeated)["make"], "A")
+            XCTAssertThrowsError(try ExifMetadataEditor.patch(repeated, patch: MetadataPatch(removals: ["make"]))) { error in
+                guard case ProbeError.unsupported(let why) = error else { return XCTFail("Unexpected refusal") }
+                XCTAssertTrue(why.contains("secondary EXIF"))
+            }
+        }
+    }
+
+    func testTinyNonzeroExposureCannotRoundToAnExifZero() throws {
+        for little in [false, true] {
+            XCTAssertThrowsError(try ExifMetadataEditor.rational(1e-12, signed: false, little: little))
+            XCTAssertThrowsError(try ExifMetadataEditor.rational(-1e-12, signed: true, little: little))
+            let shutter = try ExifMetadataEditor.rational(1.0 / 12000, signed: false, little: little)
+            let numerator = ExifMetadataEditor.number(1, width: 4, little: little)
+            XCTAssertEqual(shutter, numerator + ExifMetadataEditor.number(12000, width: 4, little: little))
+        }
+    }
+
     func testChildOwnDataStartsExactlyAtEntryEnd() throws {
         for little in [false, true] {
             for compact in [false, true] {

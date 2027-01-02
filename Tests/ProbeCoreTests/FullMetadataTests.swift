@@ -3,6 +3,26 @@ import Foundation
 @testable import ProbeCore
 
 final class FullMetadataTests: XCTestCase {
+    func testPartialMovieCoordinatesAreRejectedBeforeSerialization() throws {
+        let partial = [
+            MetadataPatch(removals: ["latitude"]),
+            MetadataPatch(values: ["altitude": .number(3)], removals: ["latitude", "longitude"]),
+            MetadataPatch(values: ["longitude": .number(5)])
+        ]
+        for patch in partial {
+            XCTAssertThrowsError(try VideoMetadataFields.values(patch, existing: [:], track: false))
+        }
+    }
+
+    func testLegacyExifDateConversionMaintainsTimeAndChecksOffsets() throws {
+        let leapDay = "2024:02:29 04:10:00"
+        XCTAssertEqual(try MetadataPatch.exifDate(leapDay), leapDay)
+        XCTAssertEqual(try MetadataPatch.exifDate("2024-03-01T00:10:00+02:00"), "2024:02:29 22:10:00")
+        for text in ["2023:02:29 12:00:00", "2024-03-01T00:10:00+14:01", "2024:02:29 24:00:00"] {
+            XCTAssertThrowsError(try MetadataPatch.exifDate(text))
+        }
+    }
+
     func testTrackReadbackRejectsInvalidNumbersAndUnrelatedPrefixes() {
         for raw in ["NaN", "FNaN", "inf", "-inf", "", "1e9999", "F", "F-1.78", "1.79"] {
             XCTAssertFalse(MediaIntegrity.matchesVideoNumber(raw, for: "fNumber", expected: 1.78), raw)

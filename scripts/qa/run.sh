@@ -22,7 +22,7 @@ swift_controls() {
   phase generate python3 -I scripts/editor-video-controls.py
   export EDITOR_SYNTHETIC_READBACK=1 EDITOR_GENERATED_MOVIES=1
   phase engine swift test --enable-code-coverage
-  python3 scripts/qa/require_tests.py "$QA_PRIVATE/engine.log" 207 \
+  python3 scripts/qa/require_tests.py "$QA_PRIVATE/engine.log" 218 \
     testFullGPSReplacementCannotLeaveAnAlternateLocation \
     testVerifyGPSChangesAcrossEverySupportedStore \
     testAltitudeRemovalProofIncludesLegacyAndAlternateTuples \
@@ -31,6 +31,17 @@ swift_controls() {
     testMovieCoordinateChangeRetiresStaleFieldsAtMediaScope \
     testMovieLocationScopeAliasesAndExactDecimals \
     testUneditedMovieBytesCannotProveAnUnwrittenEdit \
+    testPreviewLocatorPairsAndSecondaryDirectoryRemoval \
+    testTinyNonzeroExposureCannotRoundToAnExifZero \
+    testMissingStageAndMissingParentLeaveNoDestination \
+    testJpegMarkerFillAndUnexpectedMarkersBeforeAScan \
+    testMovieWriterRejectsUnknownBrandsUserDataAndDirectories \
+    testSharedExifCannotUseReferenceCodesAsImageTypes \
+    testSharedExifWithCodedToneMapInputsPreservesReferences \
+    testPartialMovieCoordinatesAreRejectedBeforeSerialization \
+    testLegacyExifDateConversionMaintainsTimeAndChecksOffsets \
+    testNoChangePngCopyAndCameraOnlyPathPreserveSamples \
+    testMovieReadbackRefusesMissingAndDuplicateMovieHeaders \
     testRequestedMovieValuesAndRemovalsStayBlockingWithMatchingSamples \
     testMovieSetRetiresCompetingValuesAcrossTrackAndMediaStores \
     testTrackSetRetiresCompetingMovieAndMediaAliases \

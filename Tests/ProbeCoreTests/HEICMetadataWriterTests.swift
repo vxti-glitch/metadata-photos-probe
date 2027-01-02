@@ -103,6 +103,34 @@ final class HEICMetadataWriterTests: XCTestCase {
         }
     }
 
+    func testSharedExifCannotUseReferenceCodesAsImageTypes() throws {
+        for type in ["auxl", "dimg"] {
+            // A reference fourcc in infe cannot prove the identity of the other image.
+            try assertRejected(Fixture(typeOverrides: [3: type], exifTargets: [1, 3]).bytes,
+                               name: "wrong-kind-\(type)")
+            let refs: [Reference] = [("cdsc", 2, [3, 1]), ("cdsc", 4, [1])]
+            try assertRejected(Fixture(typeOverrides: [3: type], referenceOverrides: refs).bytes,
+                               name: "wrong-kind-unlinked-\(type)")
+        }
+    }
+
+    func testSharedExifWithCodedToneMapInputsPreservesReferences() throws {
+        let refs = sharedToneMapReferences.filter { !($0.0 == "dimg" && ($0.1 == 1 || $0.1 == 3)) }
+        let fixture = Fixture(typeOverrides: [1: "hvc1", 3: "hvc1"], sharedToneMap: true,
+                              referenceOverrides: refs)
+        let source = folder.appendingPathComponent("coded-tone-map.heic")
+        let output = folder.appendingPathComponent("coded-tone-map-edited.heic")
+        try fixture.bytes.write(to: source)
+        let original = try HEICMetadataWriter.inventory(source)
+        XCTAssertTrue(original.limitations.contains { $0.contains("camera edits apply to both") })
+        try HEICMetadataWriter.write(source: source, output: output,
+                                     patch: CameraPatch(make: "Shared maker", model: "Shared model"))
+        XCTAssertEqual(try HEICMetadataWriter.inventory(output), original)
+        XCTAssertEqual(try Data(contentsOf: source), fixture.bytes)
+        try assertRejected(Fixture(typeOverrides: [3: "hvc1"], sharedToneMap: true).bytes,
+                           name: "coded-with-dependencies")
+    }
+
     func testSharedPrimaryToneMapExifPreservesEveryItemAndReference() throws {
         for little in [false, true] {
             let references = little ? sharedToneMapReferences.replacing(type: "cdsc", from: 2, targets: [5, 1]) : sharedToneMapReferences
