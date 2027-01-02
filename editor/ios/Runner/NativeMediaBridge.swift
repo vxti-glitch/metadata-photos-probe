@@ -327,8 +327,7 @@ final class NativeMediaBridge: NSObject {
                 let args = try Self.arguments(call.arguments)
                 guard Set(args.keys) == Set(["latitude", "longitude", "appearance"]) else { throw NativeMediaError.invalidArgument }
                 let appearance = try Self.locationAppearance(args["appearance"])
-                let initialLat = (args["latitude"] as? NSNumber)?.doubleValue
-                let initialLng = (args["longitude"] as? NSNumber)?.doubleValue
+                let (initialLat, initialLng) = try Self.locationPoint(args)
                 try presentLocationPicker(initialLat: initialLat, initialLng: initialLng,
                                           appearance: appearance, result: result)
             case "getHostDevice":
@@ -630,6 +629,12 @@ final class NativeMediaBridge: NSObject {
         }
         presentedPicker = activity
         controller.present(activity, animated: true)
+    }
+
+    static func locationPoint(_ args: [String: Any]) throws -> (latitude: Double?, longitude: Double?) {
+        let initialLat = (args["latitude"] as? NSNumber)?.doubleValue
+        let initialLng = (args["longitude"] as? NSNumber)?.doubleValue
+        return (initialLat, initialLng)
     }
 
     static func locationAppearance(_ raw: Any?) throws -> UIUserInterfaceStyle {

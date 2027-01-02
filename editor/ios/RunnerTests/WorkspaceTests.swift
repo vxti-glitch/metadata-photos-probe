@@ -433,6 +433,31 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual((restored["activity"] as? [[String:String]])?.count, 1)
     }
 
+    func testPriorCheckDecisionCannotResolveANewerSaveOfTheSameCopy() async throws {
+        let store = workspace()
+        let item = try await deliveryItem(store)
+        let old = try await store.prepareDelivery(.files, items: [item])
+        let decision = try WorkspaceWire.ResolveDelivery([
+            "version": 2, "processingId": item.output.uuidString, "kind": "files",
+            "decision": "missing"
+        ])
+        _ = try await store.resolveDelivery(decision)
+        let newer = try await store.prepareDelivery(.files, items: [item])
+        XCTAssertNotEqual(old.receipt, newer.receipt)
+        do {
+            _ = try await store.resolveDelivery(decision)
+            XCTFail("Old decision released a different pending handoff")
+        } catch NativeMediaError.invalidArgument {}
+        let history = try await deliveryRows(store)
+        let latest = try XCTUnwrap(history.first { $0["kind"] == "files" })
+        XCTAssertEqual(latest["state"], "pending")
+        XCTAssertEqual(latest["receipt"], newer.receipt.uuidString)
+        do {
+            _ = try await store.prepareDelivery(.files, items: [item])
+            XCTFail("Old decision allowed a duplicate handoff")
+        } catch DeliveryFailure.previous {}
+    }
+
     func testInterruptedDeliveryRequiresCheckingBeforeRetryAndOldCallbackCannotReplaceNewReceipt() async throws {
         let store = workspace()
         let item = try await deliveryItem(store)

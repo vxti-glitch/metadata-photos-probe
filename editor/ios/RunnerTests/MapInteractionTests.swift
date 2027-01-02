@@ -5,6 +5,30 @@ import MapKit
 
 @MainActor
 final class MapInteractionTests: XCTestCase {
+    func testMapBridgeAcceptsOnlyACompleteNumericPointOrExplicitlyEmptySelection() throws {
+        func read(_ lat: Any, _ lon: Any) throws -> (latitude: Double?, longitude: Double?) {
+            try NativeMediaBridge.locationPoint(["latitude": lat, "longitude": lon])
+        }
+        let empty = try read(NSNull(), NSNull())
+        XCTAssertNil(empty.latitude)
+        XCTAssertNil(empty.longitude)
+        for (latitude, longitude) in [(0.0, 0.0), (-90, 180), (90, -180), (-0.125, 3.5)] {
+            let point = try read(latitude, longitude)
+            XCTAssertEqual(point.latitude, latitude)
+            XCTAssertEqual(point.longitude, longitude)
+        }
+        let invalid: [Any] = [NSNull(), true, false, "1", Double.nan, Double.infinity, -Double.infinity]
+        for value in invalid {
+            XCTAssertThrowsError(try read(value, 2))
+            XCTAssertThrowsError(try read(1, value))
+        }
+        XCTAssertThrowsError(try read(90.01, 0))
+        XCTAssertThrowsError(try read(-90.01, 0))
+        XCTAssertThrowsError(try read(0, 180.01))
+        XCTAssertThrowsError(try read(0, -180.01))
+        XCTAssertThrowsError(try NativeMediaBridge.locationPoint([:]))
+    }
+
     private func status(_ picker: LocationPickerViewController) throws -> UILabel {
         try XCTUnwrap(picker.view.subviews.first { $0.isAccessibilityElement && $0.accessibilityLabel?.hasPrefix("Tap to drop") == true }?.subviews.compactMap { $0 as? UILabel }.first)
     }
