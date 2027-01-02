@@ -32,17 +32,27 @@ class SelectionCard extends StatelessWidget {
             view.viewPadding.bottom) /
         view.devicePixelRatio;
     final shortBatch = multiple && usableHeight < 760;
+    final edited = sources.where((s) => s.origin == 'Photos edit').length;
+    final showScope = multiple && edited > 0 && batchDetail != null;
+    // A thumbnail divider can otherwise run through the controls and caption.
+    final surface = multiple
+        ? const Color(0xff38383c)
+        : const Color(0xaa000000);
+    final caption = multiple
+        ? const Color(0xff1e1e21)
+        : const Color(0xa8000000);
+    const detailStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w500);
     final compact =
+        showScope ||
         MediaQuery.textScalerOf(context).scale(15) > 19 ||
         MediaQuery.sizeOf(context).width < 350;
     // Reserve one band between the buttons and the caption for missing
     // thumbnails. The buttons must still fit in one row at larger text sizes.
     final iconOnly = MediaQuery.textScalerOf(context).scale(14) > 18;
     final title = multiple ? '$count files selected' : first.displayName;
-    final edited = sources.where((s) => s.origin == 'Photos edit').length;
     final detail = edited > 0
         ? (multiple
-              ? '$edited from Photos edits'
+              ? '$edited edited in Photos'
               : 'Photos edit · ${first.inspection.kind.label}')
         : multiple
         ? batchDetail ?? 'One shared metadata plan'
@@ -107,7 +117,7 @@ class SelectionCard extends StatelessWidget {
                                 ? 'Change selection'
                                 : 'Choose different files',
                             style: IconButton.styleFrom(
-                              backgroundColor: const Color(0xaa000000),
+                              backgroundColor: surface,
                               foregroundColor: Colors.white,
                               minimumSize: const Size.square(44),
                             ),
@@ -123,7 +133,7 @@ class SelectionCard extends StatelessWidget {
                           TextButton(
                             key: const Key('changeSources'),
                             style: TextButton.styleFrom(
-                              backgroundColor: const Color(0xaa000000),
+                              backgroundColor: surface,
                               foregroundColor: Colors.white,
                               minimumSize: const Size(44, 44),
                             ),
@@ -134,7 +144,7 @@ class SelectionCard extends StatelessWidget {
                           key: const Key('mediaInfo'),
                           tooltip: 'View file information',
                           style: IconButton.styleFrom(
-                            backgroundColor: const Color(0xaa000000),
+                            backgroundColor: surface,
                             foregroundColor: Colors.white,
                             minimumSize: const Size.square(44),
                             side: const BorderSide(
@@ -155,7 +165,7 @@ class SelectionCard extends StatelessWidget {
                   Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      const Positioned(
+                      Positioned(
                         top: -22,
                         left: 0,
                         right: 0,
@@ -171,12 +181,12 @@ class SelectionCard extends StatelessWidget {
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
                                       colors: [
-                                        Color(0x00000000),
-                                        Color(0xa8000000),
+                                        const Color(0x00000000),
+                                        caption,
                                       ],
                                     ),
                                   ),
-                                  child: SizedBox.expand(),
+                                  child: const SizedBox.expand(),
                                 ),
                               ),
                               Expanded(
@@ -186,12 +196,14 @@ class SelectionCard extends StatelessWidget {
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
                                       colors: [
-                                        Color(0xa8000000),
-                                        Color(0xd8000000),
+                                        caption,
+                                        multiple
+                                            ? const Color(0xff161618)
+                                            : const Color(0xd8000000),
                                       ],
                                     ),
                                   ),
-                                  child: SizedBox.expand(),
+                                  child: const SizedBox.expand(),
                                 ),
                               ),
                             ],
@@ -241,13 +253,17 @@ class SelectionCard extends StatelessWidget {
                                   ),
                                 ),
                               SizedBox(width: 8, height: compact ? 3 : null),
-                              Text(
-                                detail,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
+                              if (showScope)
+                                Wrap(
+                                  spacing: 12,
+                                  runSpacing: 3,
+                                  children: [
+                                    Text(detail, style: detailStyle),
+                                    Text(batchDetail!, style: detailStyle),
+                                  ],
+                                )
+                              else
+                                Text(detail, style: detailStyle),
                             ],
                           ),
                         ),

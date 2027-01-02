@@ -51,7 +51,7 @@ void main() {
         );
         await t.pumpAndSettle();
         expect(
-          find.text(batch ? '1 from Photos edits' : 'Photos edit · HEIC'),
+          find.text(batch ? '1 edited in Photos' : 'Photos edit · HEIC'),
           findsOneWidget,
         );
         expect(t.takeException(), isNull);

@@ -1,7 +1,9 @@
 // Dart · batch_exception_flow_test.dart · Flutter · real plan and editor, synthetic platform
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/camera_profiles.dart';
@@ -12,6 +14,7 @@ import 'package:metadata_editor/metadata_form.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/generation.dart';
 import 'package:metadata_editor/workspace/override_editor.dart';
+import 'package:metadata_editor/workspace/selection_card.dart';
 
 import 'fake_media_bridge.dart';
 import 'qa/matrix.dart' show frame;
@@ -60,12 +63,13 @@ void main() {
     String? zone,
     List<String> notes = const [],
     String? tracks,
+    bool edited = false,
   }) {
     final s = fixture(id: id, kind: kind);
     return MediaSession(
       id: id,
       displayName: 'Source_${id.substring(id.length - 2)}.${kind.name}',
-      origin: s.origin,
+      origin: edited ? 'Photos edit' : s.origin,
       createdAt: s.createdAt,
       notes: s.notes,
       inspection: MediaInspection(
@@ -1076,6 +1080,98 @@ void main() {
     });
   }
 
+  for (final (width, large) in [
+    (320, false),
+    (390, false),
+    (320, true),
+    (430, true),
+  ]) {
+    testWidgets(
+      'Mixed Photos batch keeps its scope at $width and large text $large',
+      (t) async {
+        t.platformDispatcher.textScaleFactorTestValue = large ? 2 : 1;
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        await mount(t, [
+          input(sourceId, edited: true),
+          input(second),
+        ], width: width);
+        final spacing = width != 320;
+        if (spacing) {
+          await key(t, 'manualEditing');
+          await space(t);
+        }
+        await key(t, 'primaryeditAction');
+        if (!spacing) {
+          await key(t, 'reviewFile-$second');
+          await key(t, 'restore-$second-iso');
+        }
+        await key(t, 'returnToEdit');
+        await show(t, by('mediaInfo'));
+        await snap(t, 'edited-$width-$large');
+        final origin = find.text('1 edited in Photos');
+        final plan = find.text(
+          spacing ? 'Time spacing · 10s' : '1 file customized',
+        );
+        expect(origin, findsOneWidget);
+        expect(plan, findsOneWidget);
+        expect(find.text('One shared metadata plan'), findsNothing);
+        expect(t.getRect(origin).overlaps(t.getRect(plan)), isFalse);
+        for (final part in [origin, plan]) {
+          expect(part.hitTestable(), findsOneWidget);
+          expect(t.getRect(part).right, lessThan(width.toDouble()));
+        }
+        expect(bridge.processes, 0);
+      },
+    );
+  }
+  testWidgets('Thumbnail divider stops behind batch controls and caption', (
+    t,
+  ) async {
+    await mount(t, [input(sourceId), input(second)], width: 320);
+    final cover = t.getRect(find.byType(SelectionCard));
+    final change = t.getRect(by('changeSources'));
+    final seam = cover.center.dx.floor();
+    final top = change.top.ceil() + 7;
+    final bottom = cover.bottom.floor() - 6;
+    expect(
+      change.deflate(6).contains(Offset(seam + 8, top.toDouble())),
+      isTrue,
+    );
+    expect(
+      change.deflate(6).contains(Offset(seam - 8, top.toDouble())),
+      isTrue,
+    );
+    final layer =
+        root.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final levels = await t.runAsync(() async {
+      final pic = await layer.toImage();
+      try {
+        final pixels = (await pic.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        // Sample an unlettered strip, avoiding curved edges, glyphs and shadows.
+        int red(int x, int y) => pixels.getUint8(4 * (y * pic.width + x));
+        return [
+          for (final y in [top, change.bottom.ceil() + 3, bottom])
+            (red(seam - 8, y) - red(seam, y)).abs(),
+        ];
+      } finally {
+        pic.dispose();
+      }
+    });
+    expect(levels, isNotNull);
+    expect(
+      levels![1],
+      greaterThan(40),
+      reason: 'Positive control between thumbnails',
+    );
+    expect(
+      levels[0],
+      lessThanOrEqualTo(3),
+      reason: 'Divider under change selection',
+    );
+    expect(levels[2], lessThanOrEqualTo(3), reason: 'Divider under caption');
+  });
   for (final w in [320, 390, 430]) {
     for (final n in [2, 3]) {
       testWidgets('Batch preview symbols clear controls at $w and $n items', (
