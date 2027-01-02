@@ -331,7 +331,7 @@ def required(job):
                 "read-address read-thread inspect-address inspect-thread undefined-probe"
             ).split()
         )
-        counts.update(address=205, thread=205)
+        counts.update(address=207, thread=207)
     elif lane == "corpus":
         stages.update("controls inputs readback requests".split())
         counts.update(directories=3, mirrors=2, simultaneous=2, transactions=4)
@@ -386,7 +386,7 @@ def required(job):
             counts["native-tests"] = 164
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
-        counts["engine"] = 205
+        counts["engine"] = 207
         if mode not in ("Quick", "Native"):
             stages.add("independent")
     return stages | set(counts), counts
@@ -500,6 +500,8 @@ def verify(directory, job, summary, sha=None):
                 "testMovieLocationUpdatesKeepUneditedPrecision",
                 "testMovieCoordinateChangeRetiresStaleFieldsAtMediaScope",
                 "testMovieLocationScopeAliasesAndExactDecimals",
+                "testUneditedMovieBytesCannotProveAnUnwrittenEdit",
+                "testRequestedMovieValuesAndRemovalsStayBlockingWithMatchingSamples",
                 "testMovieSetRetiresCompetingValuesAcrossTrackAndMediaStores",
                 "testTrackSetRetiresCompetingMovieAndMediaAliases",
                 "testMovieSetsPreserveSiblingsNormalizeDuplicatesAndRefreshLegacyValues",

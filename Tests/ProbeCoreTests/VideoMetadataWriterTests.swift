@@ -392,6 +392,83 @@ final class VideoMetadataWriterTests: XCTestCase {
         print("Synthetic 4K H264/AAC metadata rewrite plus verification: \(Date().timeIntervalSince(start)) seconds; \(result.sourceInspection.byteCount) input bytes; 15 generated frames. This is a host fixture measurement, not a physical-device benchmark.")
     }
 
+    func testUneditedMovieBytesCannotProveAnUnwrittenEdit() async throws {
+        for kind in [MediaKind.mov, .mp4] {
+            let source = directory.appendingPathComponent("source-empty.\(kind.rawValue)")
+            let output = directory.appendingPathComponent("copy-empty.\(kind.rawValue)")
+            try await makeNativeMOV(source, includeMetadata: false, kind: kind, includeAudio: true)
+            let original = try WholeFileDigest.sha256(source)
+            let copy = try await MetadataEngine.processMetadataPatch(source: source, output: output, patch: MetadataPatch())
+            XCTAssertEqual(copy.integrity.status, .verified)
+            XCTAssertEqual(try WholeFileDigest.sha256(output), original)
+            XCTAssertTrue(copy.integrity.checks.contains { $0.name == "exact complete file bytes" && $0.status == .passed })
+            // Exact bytes satisfy the media check but cannot substitute for selected fields.
+            let patch = MetadataPatch(values: [
+                "make": .string("Example Imaging"), "lensModel": .string("Example Lens"),
+                "iso": .number(320), "movieCreateDate": .string("2019-04-01T12:34:56Z")
+            ])
+            let report = try await MediaIntegrity.compareMetadata(source: source, output: output, patch: patch,
+                                                                 integrityPolicy: .allowAdditionalMetadataChanges)
+            XCTAssertEqual(report.status, .mismatch)
+            for name in ["requested movie dates", "requested metadata", "AVFoundation target make",
+                         "AVFoundation target lensModel", "AVFoundation target iso"] {
+                XCTAssertEqual(report.checks.first { $0.name == name }?.status, CheckStatus.failed, name)
+            }
+            XCTAssertEqual(try WholeFileDigest.sha256(source), original)
+            XCTAssertEqual(try WholeFileDigest.sha256(output), original)
+        }
+    }
+
+    func testRequestedMovieValuesAndRemovalsStayBlockingWithMatchingSamples() async throws {
+        for kind in [MediaKind.mov, .mp4] {
+            let source = directory.appendingPathComponent("input-values.\(kind.rawValue)")
+            let output = directory.appendingPathComponent("copy-values.\(kind.rawValue)")
+            let cleared = directory.appendingPathComponent("cleared-values.\(kind.rawValue)")
+            try await makeNativeMOV(source, includeMetadata: false, kind: kind, includeAudio: true)
+            let original = try WholeFileDigest.sha256(source)
+            let patch = MetadataPatch(values: [
+                "make": .string("Example Imaging"), "model": .string("Test Camera"),
+                "lensModel": .string("Lab Prime"), "iso": .number(320),
+                "fNumber": .number(1.78), "dateTimeOriginal": .string("2026-05-01T06:00:00-04:00")
+            ])
+            let seeded = try await MetadataEngine.processMetadataPatch(source: source, output: output, patch: patch,
+                                                                       integrityPolicy: .allowAdditionalMetadataChanges)
+            try patch.validateReadback(seeded.outputInspection)
+            let seededHash = try WholeFileDigest.sha256(output)
+            var wrong = patch
+            wrong.values["make"] = .string("Different maker")
+            wrong.values["iso"] = .number(321)
+            wrong.values["fNumber"] = .number(1.8)
+            wrong.values["dateTimeOriginal"] = .string("2026-05-01T10:00:01Z")
+            let erase = MetadataPatch(removals: patch.targetedKeys.sorted())
+            for supplied in [wrong, erase] {
+                let report = try await MediaIntegrity.compareMetadata(source: source, output: output, patch: supplied,
+                                                                     integrityPolicy: .allowAdditionalMetadataChanges)
+                XCTAssertEqual(report.status, .mismatch)
+                XCTAssertEqual(report.checks.first { $0.name == "requested metadata" }?.status, CheckStatus.failed)
+                for key in ["make", "iso", "fNumber", "dateTimeOriginal"] {
+                    XCTAssertEqual(report.checks.first { $0.name == "AVFoundation target " + key }?.status,
+                                   CheckStatus.failed, key)
+                }
+                if !supplied.removals.isEmpty {
+                    XCTAssertEqual(report.checks.first { $0.name == "requested removal across movie stores" }?.status,
+                                   CheckStatus.failed)
+                }
+                let streams = report.checks.filter { $0.name.contains("compressed data") }
+                XCTAssertEqual(streams.count, 2)
+                XCTAssertTrue(streams.allSatisfy { $0.status == .passed })
+            }
+            let result = try await MetadataEngine.processMetadataPatch(source: output, output: cleared, patch: erase,
+                                                                       integrityPolicy: .allowAdditionalMetadataChanges)
+            try erase.validateReadback(result.outputInspection)
+            try VideoMetadataWriter.verifyRemovals(cleared, patch: erase)
+            XCTAssertEqual(result.integrity.checks.first { $0.name == "requested removal across movie stores" }?.status,
+                           CheckStatus.passed)
+            XCTAssertEqual(try WholeFileDigest.sha256(source), original)
+            XCTAssertEqual(try WholeFileDigest.sha256(output), seededHash)
+        }
+    }
+
     func testAutomaticProfileOnUntaggedNativeMoviesPreservesEncodedSamples() async throws {
         // No user fixture is used or uploaded. This covers the first edit of an
         // ordinary movie with no camera mdta and the full automatic camera plan.
