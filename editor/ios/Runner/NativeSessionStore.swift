@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
@@ -823,9 +824,17 @@ actor NativeSessionStore {
         let staging = folder.appendingPathComponent(".\(processing.id.uuidString).partial")
         // A public hard link would let a Files editor mutate the private output.
         // Stage the separate copy, then move without overwriting collisions.
-        var published = false
-        defer { if !published { try? FileManager.default.removeItem(at: staging) } }
         try FileManager.default.copyItem(at: source, to: staging)
+        // Only a successful copy gives us a staging file to clean up. Never
+        // recursively remove an entry in Files, including a conflicting folder.
+        var published = false
+        defer {
+            if !published {
+                staging.withUnsafeFileSystemRepresentation { path in
+                    if let path { _ = Darwin.unlink(path) }
+                }
+            }
+        }
         try Self.requireRegularFile(staging, maximumBytes: mediaSizeLimit)
         guard try WholeFileDigest.sha256(staging) == processing.outputSHA256 else { throw NativeMediaError.storage }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)

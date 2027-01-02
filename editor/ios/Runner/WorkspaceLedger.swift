@@ -269,11 +269,27 @@ final class WorkspaceLedger {
 
     // Match ActivityLog.restore before JSONSerialization can shorten a double
     // or bridge a Boolean to 1. A damaged preference must not prune history.
-    private static func retainedVersions(_ raw: Any?) -> Int {
+    private static func retention(_ raw: Any?, allowed: [Int], fallback: Int) -> Int {
         guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
               ["i","s","l","q","I","S","L","Q"].contains(String(cString: number.objCType)),
-              let count = number as? Int, [1,3,5,10].contains(count) else { return 10 }
+              let count = number as? Int, allowed.contains(count) else { return fallback }
         return count
+    }
+
+    private static func retainedVersions(_ raw: Any?) -> Int {
+        retention(raw, allowed: [1, 3, 5, 10], fallback: 10)
+    }
+
+    // Cleanup and version selection can write the settings without a Flutter save.
+    func writeSettings(_ values: [String: Any]) throws {
+        var settings = values
+        if let raw = settings["versionLimit"] {
+            settings["versionLimit"] = Self.retainedVersions(raw)
+        }
+        if let raw = settings["historyLimit"] {
+            settings["historyLimit"] = Self.retention(raw, allowed: [0, 10, 30, 50], fallback: 30)
+        }
+        try set(.settings, "editor", Self.encode(settings))
     }
 
     func versionLimit() throws -> Int {
@@ -307,7 +323,7 @@ final class WorkspaceLedger {
               NativeSessionStore.isVersionOne(settings["schemaVersion"]) else { throw NativeMediaError.storage }
         settings.removeValue(forKey: "activeRun")
         for key in finished { try remove(.jobs, key) }
-        try set(.settings, "editor", Self.encode(settings))
+        try writeSettings(settings)
     }
 
     func writeEditor(_ state: [String: Any]) throws {
@@ -315,9 +331,6 @@ final class WorkspaceLedger {
         guard NativeSessionStore.isVersionOne(state["schemaVersion"]),
               try Self.encode(state).count <= Self.maxRow else { throw NativeMediaError.invalidArgument }
         var settings = state
-        if let raw = settings["versionLimit"] {
-            settings["versionLimit"] = Self.retainedVersions(raw)
-        }
         for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs),("activity",Bucket.history)] {
             let raw = settings.removeValue(forKey: name)
             let records: [Any]
@@ -329,7 +342,7 @@ final class WorkspaceLedger {
             }
             try replace(bucket, rows)
         }
-        try set(.settings, "editor", Self.encode(settings))
+        try writeSettings(settings)
     }
 
     func loadEditor() throws -> [String: Any] {

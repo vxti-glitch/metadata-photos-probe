@@ -104,7 +104,7 @@ extension WorkspaceLedger {
             }
         }
         if detach { settings.removeValue(forKey: "activeRun") }
-        try set(.settings, "editor", Self.encode(settings))
+        try writeSettings(settings)
     }
 }
 
