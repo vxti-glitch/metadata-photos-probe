@@ -28,10 +28,22 @@ String _summary(QueueItem item) {
 // Processing is separate from delivery. Only a matching manual receipt can
 // replace the review prompt. An automatic copy never counts as an export.
 class _Handoff {
-  const _Handoff(this.label, {this.uncertain = false, this.completed = false});
+  const _Handoff(
+    this.label, {
+    this.uncertain = false,
+    this.completed = false,
+    this.failedSaves = 0,
+    this.missing = false,
+    this.canceled = false,
+  });
   final String label;
   final bool uncertain;
   final bool completed;
+  final int failedSaves;
+  final bool missing;
+  final bool canceled;
+
+  bool get needsReview => uncertain || failedSaves > 0 || missing;
 
   static Map<String, _Handoff> fromQueue(
     EditorController c,
@@ -81,7 +93,17 @@ class _Handoff {
             'Other details may have changed',
         ],
       ].join('\n');
-      results[s.id] = _Handoff(label, completed: completed);
+      // A receipt can confirm an older save and still describe a failed
+      // retry. Keep the duplicate guard independent of the latest badge.
+      results[s.id] = _Handoff(
+        label,
+        completed: completed,
+        failedSaves: recent
+            .where((r) => r.outcome == SaveOutcome.failed)
+            .length,
+        missing: recent.any((r) => r.outcome == SaveOutcome.missing),
+        canceled: recent.any((r) => r.outcome == SaveOutcome.canceled),
+      );
     }
     return results;
   }
@@ -107,10 +129,14 @@ class BatchScreen extends StatelessWidget {
       final ready = c.queueCompletedCount;
       final handoffs = _Handoff.fromQueue(c, media);
       final review = handoffs.values.any((h) => h.uncertain);
+      final failedSaves = handoffs.values.fold<int>(
+        0,
+        (count, row) => count + row.failedSaves,
+      );
       final reviewIds = {
         for (final row in rows)
           if (row.stage == WorkStage.completed &&
-              (handoffs[row.sessionId]?.uncertain == true ||
+              (handoffs[row.sessionId]?.needsReview == true ||
                   _copyNote(media[row.sessionId]?.processing) != null))
             row.sessionId,
       };
@@ -139,7 +165,11 @@ class BatchScreen extends StatelessWidget {
       final waiting = c.queueWaitingCount;
       final failed = c.queueFailedCount;
       final paused = waiting > 0;
-      final failure = c.statePersistenceError ?? c.error;
+      final failure =
+          c.statePersistenceError ??
+          (failedSaves > 0 && c.error == 'The local media copy or session journal could not be accessed safely.'
+              ? 'Couldn’t access local files. Check storage and try saving again.'
+              : c.error);
       final working = c.operation == EditorOperation.processing;
       final available = !c.busy && c.ready;
       final status = working && c.cancellationRequested
@@ -154,6 +184,8 @@ class BatchScreen extends StatelessWidget {
           ? (rows.length == 1 ? 'Check your file' : 'Check your files')
           : ready == 0
           ? (rows.length == 1 ? 'Edit stopped' : 'Batch stopped')
+          : failedSaves > 0
+          ? 'Review saves'
           : ready == 1
           ? 'Copy ready'
           : 'Copies ready';
@@ -309,7 +341,9 @@ class BatchScreen extends StatelessWidget {
                           spacing: 8,
                           children: [
                             Text(
-                              '$ready of ${rows.length} ready',
+                              failedSaves > 0
+                                  ? '$ready of ${rows.length} processed'
+                                  : '$ready of ${rows.length} ready',
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
@@ -318,6 +352,10 @@ class BatchScreen extends StatelessWidget {
                             Text(
                               [
                                 if (waiting > 0) '$waiting waiting',
+                                if (failedSaves > 0)
+                                  failedSaves == 1
+                                      ? '1 save failed'
+                                      : '$failedSaves saves failed',
                                 if (attention > 0)
                                   attention == 1
                                       ? '1 needs help'
@@ -335,7 +373,14 @@ class BatchScreen extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 10),
-                        _BatchProgress(items: rows, reviewIds: reviewIds),
+                        _BatchProgress(
+                          items: rows,
+                          reviewIds: reviewIds,
+                          canceledIds: {
+                            for (final e in handoffs.entries)
+                              if (e.value.canceled) e.key,
+                          },
+                        ),
                         if (rows.isNotEmpty) ...[
                           const SizedBox(height: 18),
                           InsetGroup(
@@ -409,9 +454,11 @@ class BatchScreen extends StatelessWidget {
                                 controller: c,
                                 displayLabel: labels[item.sessionId],
                                 handoff: handoffs[item.sessionId]?.label,
-                                uncertain:
-                                    handoffs[item.sessionId]?.uncertain ??
+                                checkHandoff:
+                                    handoffs[item.sessionId]?.needsReview ??
                                     false,
+                                canceled:
+                                    handoffs[item.sessionId]?.canceled ?? false,
                               ),
                             ),
                         ],
@@ -613,8 +660,12 @@ class _FileCell extends StatelessWidget {
 }
 
 class _BatchProgress extends StatelessWidget {
-  const _BatchProgress({required this.items, required this.reviewIds});
-  final Set<String> reviewIds;
+  const _BatchProgress({
+    required this.items,
+    required this.reviewIds,
+    required this.canceledIds,
+  });
+  final Set<String> reviewIds, canceledIds;
   final List<QueueItem> items;
   @override
   Widget build(BuildContext context) {
@@ -625,6 +676,8 @@ class _BatchProgress extends StatelessWidget {
         row.stage == WorkStage.completed
             ? reviewIds.contains(row.sessionId)
                   ? c.warning
+                  : canceledIds.contains(row.sessionId)
+                  ? c.muted
                   : c.success
             : row.needsHelp
             ? c.warning
@@ -635,7 +688,10 @@ class _BatchProgress extends StatelessWidget {
     return SizedBox(
       height: 7,
       width: double.infinity,
-      child: CustomPaint(painter: _ProgressSegments(colors)),
+      child: CustomPaint(
+        key: const Key('batchProgress'),
+        painter: _ProgressSegments(colors),
+      ),
     );
   }
 }
@@ -699,14 +755,15 @@ class BatchFileRow extends StatelessWidget {
     this.expanded = false,
     this.handoff,
     this.displayLabel,
-    this.uncertain = false,
+    this.checkHandoff = false,
+    this.canceled = false,
   });
   final QueueItem item;
   final MediaSession? source;
   final EditorController controller;
   final bool expanded;
   final String? handoff, displayLabel;
-  final bool uncertain;
+  final bool checkHandoff, canceled;
 
   Future<void> _locate(BuildContext context) async {
     final photos = await showCupertinoModalPopup<bool>(
@@ -743,10 +800,12 @@ class BatchFileRow extends StatelessWidget {
     final ready = item.stage == WorkStage.completed;
     final missing = item.stage == WorkStage.missing;
     final note = ready ? _copyNote(s?.processing) : null;
-    final status = uncertain
+    final status = checkHandoff
         ? CupertinoIcons.exclamationmark_circle
         : note != null
         ? CupertinoIcons.info_circle
+        : canceled
+        ? CupertinoIcons.minus_circle
         : ready
         ? CupertinoIcons.checkmark_circle
         : item.needsHelp
@@ -767,11 +826,13 @@ class BatchFileRow extends StatelessWidget {
         ? const CupertinoActivityIndicator()
         : Icon(
             status,
-            semanticLabel: ready && !uncertain ? note ?? 'Ready' : null,
+            semanticLabel: ready && !checkHandoff && !canceled
+                ? note ?? 'Ready'
+                : null,
             size: 21,
-            color: uncertain || note != null || item.needsHelp
+            color: checkHandoff || note != null || item.needsHelp
                 ? c.warning
-                : ready
+                : ready && !canceled
                 ? c.success
                 : c.muted,
           );

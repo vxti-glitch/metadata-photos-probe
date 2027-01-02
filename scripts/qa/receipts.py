@@ -1184,7 +1184,15 @@ def verify(directory, job, summary, sha=None):
             )
         if mode == "Driven":
             expect(
-                result["confirmedNames"] == 50 and result["zipControls"] is True,
+                result["confirmedNames"] == 50
+                and result["zipControls"] is True
+                and [
+                    row[1]
+                    for row in c["restart"]["events"]
+                    if row[1]
+                    in ("check-failed-save-feedback", "check-recovered-save-feedback")
+                ]
+                == ["check-failed-save-feedback", "check-recovered-save-feedback"],
                 "custom names and ZIP review",
             )
         if mode == "Workflows":

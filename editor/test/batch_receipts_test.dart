@@ -1,6 +1,7 @@
 // Dart · batch_receipts_test.dart · Flutter · batch results after a manual handoff
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_theme.dart';
@@ -147,6 +148,189 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  Finder badge(IconData icon) => find.descendant(
+    of: find.byType(BatchFileRow),
+    matching: find.byIcon(icon),
+  );
+  for (final index in [1, 4, 0]) {
+    testWidgets('A failed save never shows a successful badge at size $index', (
+      t,
+    ) async {
+      await open(
+        t,
+        index: index,
+        earlier: [
+          for (final i in [11, 12])
+            SaveReceipt(
+              lab.idFor(i),
+              Destination.files,
+              SaveOutcome.failed,
+              when,
+            ),
+        ],
+      );
+      await shot(t, 'failed-$index');
+      expect(find.text('Review saves'), findsOneWidget);
+      expect(find.text('2 of 2 processed'), findsOneWidget);
+      expect(find.text('2 saves failed'), findsOneWidget);
+      await reveal(t);
+      await shot(t, 'failed-rows-$index');
+      expect(find.textContaining('Files · Save failed'), findsWidgets);
+      expect(badge(CupertinoIcons.checkmark_circle), findsNothing);
+      expect(badge(CupertinoIcons.exclamationmark_circle), findsWidgets);
+      expect(
+        find.byWidgetPredicate((w) => w is Icon && w.semanticLabel == 'Ready'),
+        findsNothing,
+      );
+      expect(find.text('Export 2 copies'), findsOneWidget);
+      expect(find.textContaining('Partially verified'), findsOneWidget);
+      expect(c.queueFailedCount, 0);
+      expect(c.completedCopies, hasLength(2));
+      expect(api.requested, isEmpty);
+    });
+  }
+  testWidgets(
+    'Same second failed and saved destinations need attention until a later success',
+    (t) async {
+      final id = lab.idFor(11);
+      await open(
+        t,
+        earlier: [
+          SaveReceipt(
+            id,
+            Destination.files,
+            SaveOutcome.failed,
+            when,
+            earlier: SaveOutcome.saved,
+          ),
+          SaveReceipt(id, Destination.photos, SaveOutcome.saved, when),
+        ],
+      );
+      await shot(t, 'tied');
+      expect(find.textContaining('Files · Save failed'), findsOneWidget);
+      expect(find.textContaining('Photos · Saved'), findsOneWidget);
+      expect(badge(CupertinoIcons.checkmark_circle), findsNothing);
+      expect(find.textContaining('1 save failed'), findsOneWidget);
+      expect(badge(CupertinoIcons.exclamationmark_circle), findsOneWidget);
+      final theme = AppTheme.of(t.element(find.byType(BatchScreen)));
+      final dots = find.byKey(const Key('batchProgress'));
+      expect(
+        dots,
+        paints
+          ..rrect(color: theme.warning)
+          ..rrect(color: theme.warning),
+      );
+      api.results.add(
+        SaveReceipt(
+          id,
+          Destination.share,
+          SaveOutcome.handedOff,
+          when.add(const Duration(seconds: 1)),
+        ),
+      );
+      await c.refreshDeliveries();
+      await t.pumpAndSettle();
+      await shot(t, 'later');
+      expect(find.textContaining('Files · Save failed'), findsNothing);
+      expect(find.textContaining('Share · Handed off'), findsOneWidget);
+      expect(find.textContaining('1 save failed'), findsNothing);
+      expect(badge(CupertinoIcons.checkmark_circle), findsOneWidget);
+      expect(
+        dots,
+        paints
+          ..rrect(color: theme.success)
+          ..rrect(color: theme.warning),
+      );
+    },
+  );
+  for (final outcome in [SaveOutcome.missing, SaveOutcome.canceled]) {
+    testWidgets(
+      'A $outcome receipt preserves prior success without a fresh check mark',
+      (t) async {
+        await open(
+          t,
+          earlier: [
+            SaveReceipt(
+              lab.idFor(11),
+              Destination.files,
+              outcome,
+              when,
+              earlier: SaveOutcome.saved,
+            ),
+          ],
+        );
+        await shot(t, 'prior-${outcome.name}');
+        expect(badge(CupertinoIcons.checkmark_circle), findsNothing);
+        expect(
+          find.textContaining('Earlier handoff confirmed'),
+          findsOneWidget,
+        );
+        expect(find.textContaining(outcome.label), findsOneWidget);
+        expect(
+          badge(
+            outcome == SaveOutcome.canceled
+                ? CupertinoIcons.minus_circle
+                : CupertinoIcons.exclamationmark_circle,
+          ),
+          findsOneWidget,
+        );
+        final theme = AppTheme.of(t.element(find.byType(BatchScreen)));
+        expect(
+          find.byKey(const Key('batchProgress')),
+          paints
+            ..rrect(
+              color: outcome == SaveOutcome.canceled
+                  ? theme.muted
+                  : theme.warning,
+            )
+            ..rrect(color: theme.warning),
+        );
+      },
+    );
+  }
+  testWidgets(
+    'A storage failure after export names the next action without replacing other errors',
+    (t) async {
+      await open(
+        t,
+        index: 1,
+        earlier: [
+          SaveReceipt(
+            lab.idFor(11),
+            Destination.files,
+            SaveOutcome.failed,
+            when,
+          ),
+        ],
+      );
+      const raw =
+          'The local media copy or session journal could not be accessed safely.';
+      c.error = raw;
+      await t.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: MaterialApp(
+            theme: AppTheme.lightTheme(),
+            debugShowCheckedModeBanner: false,
+            home: BatchScreen(controller: c),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await shot(t, 'trouble');
+      expect(
+        find.textContaining('Check storage and try saving again.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('session journal'), findsNothing);
+      expect(c.error, raw);
+      c.statePersistenceError = 'Pending work could not be stored.';
+      c.dismissMessage();
+      await t.pumpAndSettle();
+      expect(find.text(c.statePersistenceError!), findsOneWidget);
+      expect(c.completedCopies, hasLength(2));
+    },
+  );
   final video = lab.idFor(12);
   for (final index in [0, 1, 4, 8]) {
     testWidgets(

@@ -1975,6 +1975,25 @@ class _Drive {
       'failed-provider',
     );
     await shot('failure');
+    if (phase == 'restart') {
+      check(
+        find.text('Review saves').evaluate().length == 1 &&
+            find.text('$volumeCount saves failed').evaluate().length == 1 &&
+            find
+                    .text('$volumeCount of $volumeCount processed')
+                    .evaluate()
+                    .length ==
+                1 &&
+            find.textContaining('Files · Save failed').evaluate().isNotEmpty &&
+            find
+                .byWidgetPredicate(
+                  (w) => w is Icon && w.semanticLabel == 'Ready',
+                )
+                .evaluate()
+                .isEmpty,
+        'failed-save-feedback',
+      );
+    }
     c.dismissMessage();
     file('sink').writeAsStringSync('copies');
     stage('export');
@@ -1998,6 +2017,18 @@ class _Drive {
               volumeCount,
       'retried-once',
     );
+    if (phase == 'restart') {
+      await waitFor(
+        () =>
+            find.text('Save options').evaluate().isNotEmpty &&
+            find.textContaining('Files · Saved').evaluate().isNotEmpty,
+      );
+      check(
+        find.text('Review saves').evaluate().isEmpty &&
+            find.textContaining('Files · Save failed').evaluate().isEmpty,
+        'recovered-save-feedback',
+      );
+    }
     await sendTo('copies');
     check(
       c.error != null &&
