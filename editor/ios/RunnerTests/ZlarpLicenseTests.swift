@@ -427,6 +427,34 @@ final class ZlarpLicenseTests: XCTestCase {
         XCTAssertFalse(service.allowsAccess)
     }
 
+    func testRetryDuringDelayedActivationReportsProgressWithoutReposting() async throws {
+        let signing = Curve25519.Signing.PrivateKey()
+        var pending: CheckedContinuation<Void, Never>?
+        var calls = 0
+        let service = ZlarpLicenseService(storage: MemoryLicenseStorage(), now: { self.clock }, publicKey: signing.publicKey.rawRepresentation) { request in
+            calls += 1
+            if calls == 1 { await withCheckedContinuation { pending = $0 } }
+            return (try self.lease(request, signing: signing), self.response())
+        }
+        let first = Task { await service.refresh(key: "test-only") }
+        for _ in 0..<1000 where pending == nil { await Task.yield() }
+        guard let continuation = pending else {
+            first.cancel()
+            return XCTFail("The delayed request did not start")
+        }
+        let retry = await service.refresh()
+        continuation.resume()
+        let result = await first.value
+        XCTAssertEqual(retry["allowed"] as? Bool, false)
+        XCTAssertEqual(retry["reason"] as? String, "verification_in_progress")
+        XCTAssertEqual(retry["hasStoredKey"] as? Bool, true)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(result["allowed"] as? Bool, true)
+        let refreshed = await service.refresh()
+        XCTAssertEqual(refreshed["allowed"] as? Bool, true)
+        XCTAssertEqual(calls, 2)
+    }
+
     func testConcurrentNewKeyDoesNotExposeTheOldAccount() async throws {
         let signing = Curve25519.Signing.PrivateKey()
         var pending: CheckedContinuation<Void, Never>?

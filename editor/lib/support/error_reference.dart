@@ -22,6 +22,7 @@ final _supportNotes = <String, String>{
     'offline',
     'temporarily_unavailable',
     'timeout',
+    'verification_timeout',
     'protected_data',
     'installation_identity',
     'storage',

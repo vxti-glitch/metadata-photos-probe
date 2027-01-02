@@ -303,6 +303,7 @@ void main() {
     ('verification_failed', 'Couldn’t verify the reply', 'LIC-09'),
     ('temporarily_unavailable', 'Service unavailable', 'NET-03'),
     ('timeout', 'Connection timed out', 'NET-04'),
+    ('verification_timeout', 'Verification timed out', 'APP-06'),
     ('installation_identity', 'Check installation', 'APP-03'),
     ('protected_data', 'Unlock your iPhone', 'STO-01'),
     ('device_limit', 'Device limit reached', 'LIC-03'),
@@ -318,8 +319,16 @@ void main() {
       await showGate(tester, bridge);
       expect(find.text(title), findsOneWidget);
       expect(find.text('Contact support'), findsOneWidget);
-      expect(find.text('Restore license'), findsOneWidget);
+      expect(
+        find.text(
+          reason == 'verification_timeout'
+              ? 'Retry verification'
+              : 'Restore license',
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(TextField), findsNothing);
+      await tester.ensureVisible(find.text('Show details'));
       await tester.tap(find.text('Show details'));
       await tester.pumpAndSettle();
       expect(find.textContaining(code), findsOneWidget);
@@ -390,14 +399,14 @@ void main() {
       await showGate(tester, bridge);
       await tester.pump(const Duration(seconds: 31));
       await tester.pumpAndSettle();
-      expect(find.text('Connection timed out'), findsOneWidget);
+      expect(find.text('Verification timed out'), findsOneWidget);
       held.complete(active());
       await tester.pump();
       expect(find.text('Protected editor'), findsNothing);
       bridge.pending = null;
       bridge.access = active();
-      await tester.ensureVisible(find.text('Activate / retry'));
-      await tester.tap(find.text('Activate / retry'));
+      await tester.ensureVisible(find.text('Retry verification'));
+      await tester.tap(find.text('Retry verification'));
       await tester.pumpAndSettle();
       expect(find.text('Protected editor'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -457,12 +466,59 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 9));
       await tester.pumpAndSettle();
-      expect(find.text('Connection timed out'), findsOneWidget);
+      expect(find.text('Verification timed out'), findsOneWidget);
+      expect(find.text('Connection timed out'), findsNothing);
       bridge.statusWait!.complete(active());
       await tester.pump();
       expect(find.text('Protected editor'), findsNothing);
     },
   );
+  testWidgets(
+    'a late first key reply does not resubmit the key on retry or reopen a blocked account',
+    (t) async {
+      final delayed = Completer<LicenseAccess>();
+      final bridge = FakeLicenseBridge();
+      await showGate(t, bridge);
+      bridge.pending = delayed;
+      await t.enterText(find.byType(TextField), 'sample');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pump();
+      expect(bridge.submittedKey, 'sample');
+      await t.pump(const Duration(seconds: 31));
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Retry verification').hitTestable(), findsOneWidget);
+      bridge.pending = null;
+      bridge.access = const LicenseAccess(
+        allowed: false,
+        reason: 'verification_in_progress',
+        hasStoredKey: true,
+      );
+      await t.tap(find.text('Retry verification'));
+      await t.pumpAndSettle();
+      expect(bridge.submittedKey, isNull);
+      expect(bridge.refreshes, 3);
+      expect(find.text('Verification in progress'), findsOneWidget);
+      delayed.complete(active());
+      await t.pumpAndSettle();
+      expect(find.text('Protected editor'), findsNothing);
+      expect(bridge.refreshes, 3);
+      bridge.access = const LicenseAccess(
+        allowed: false,
+        reason: 'not_entitled',
+        hasStoredKey: true,
+      );
+      await t.ensureVisible(find.text('Restore license'));
+      await t.tap(find.text('Restore license'));
+      await t.pumpAndSettle();
+      expect(bridge.refreshes, 4);
+      expect(bridge.submittedKey, isNull);
+      expect(find.text('Subscription inactive'), findsOneWidget);
+      expect(find.text('Protected editor'), findsNothing);
+      expect(bridge.clears, 0);
+    },
+  );
+
   testWidgets('concurrent activation taps coalesce into one refresh', (
     tester,
   ) async {

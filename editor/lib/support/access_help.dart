@@ -106,6 +106,12 @@ AccessHelp accessHelp(String? reason) {
       'The license service is temporarily unavailable. Wait and retry or contact support.',
       CupertinoIcons.cloud,
     ),
+    'verification_timeout' => (
+      'APP-06',
+      'Verification timed out',
+      'The app couldn’t finish checking your license. Try again to continue.',
+      CupertinoIcons.clock,
+    ),
     'timeout' => (
       'NET-04',
       'Connection timed out',

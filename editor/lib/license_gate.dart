@@ -206,7 +206,13 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_check(forceRefresh: true));
+    // Give the launch cover its first frame before starting the reply clock.
+    // A lifecycle transition transfers the check to _resume instead.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_suspended && _epoch == 0) {
+        unawaited(_check(forceRefresh: true));
+      }
+    });
   }
 
   @override
@@ -276,7 +282,9 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
       } on TimeoutException {
         result = LicenseAccess(
           allowed: false,
-          reason: 'timeout',
+          // No native reply arrived. We don't know whether the service was
+          // contacted, or even whether the device has a stored key.
+          reason: 'verification_timeout',
           hasStoredKey: _access?.hasStoredKey ?? false,
         );
       } catch (_) {
@@ -291,7 +299,9 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
         _resetFeedback();
         _diagnostics = false;
         _remaining = result.retryAfterSeconds ?? 0;
-        _newKey = !result.hasStoredKey || result.reason == 'invalid_key';
+        _newKey =
+            result.reason != 'verification_timeout' &&
+            (!result.hasStoredKey || result.reason == 'invalid_key');
         _reveal = false;
         _busy = false;
         _covered = false;
@@ -301,7 +311,9 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
           _key.clear();
         } else {
           _fromActivation = true;
-          if (result.hasStoredKey) _key.clear();
+          if (result.hasStoredKey || result.reason == 'verification_timeout') {
+            _key.clear();
+          }
         }
       });
       _schedule();
@@ -464,8 +476,20 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
   Widget _activation(BuildContext context) {
     final c = AppTheme.of(context);
     final info = accessHelp(_access?.reason);
-    final enter = _newKey || _access?.hasStoredKey != true;
+    final waitingForCheck = _access?.reason == 'verification_timeout';
+    final enter =
+        !waitingForCheck && (_newKey || _access?.hasStoredKey != true);
     final issue = info.code.isNotEmpty;
+    final action = MainAction(
+      label: _remaining > 0
+          ? 'Retry in ${_remaining}s'
+          : waitingForCheck
+          ? 'Retry verification'
+          : enter
+          ? 'Activate / retry'
+          : 'Restore license',
+      onPressed: _remaining > 0 ? null : _submit,
+    );
     final compact =
         MediaQuery.sizeOf(context).height <= 720 &&
         MediaQuery.textScalerOf(context).scale(16) >= 19;
@@ -513,6 +537,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 15, height: 1.42, color: c.muted),
                 ),
+                if (waitingForCheck) ...[const SizedBox(height: 18), action],
                 if (enter) ...[
                   SizedBox(height: compact ? 12 : 22),
                   Semantics(
@@ -617,7 +642,9 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                         padding: EdgeInsets.all(16),
                         child: Text('Select and copy the code above.'),
                       ),
-                    if (!enter && _access?.hasStoredKey == true)
+                    if (!enter &&
+                        !waitingForCheck &&
+                        _access?.hasStoredKey == true)
                       ActionRow(
                         icon: Icons.key_outlined,
                         title: 'Use a different key',
@@ -686,15 +713,7 @@ class _ZlarpLicenseGateState extends State<ZlarpLicenseGate>
                       'Email vxti.dev@gmail.com with the subject Metadata Editor Support. Leave out keys and personal files.',
                     ),
                   ),
-                const SizedBox(height: 22),
-                MainAction(
-                  label: _remaining > 0
-                      ? 'Retry in ${_remaining}s'
-                      : enter
-                      ? 'Activate / retry'
-                      : 'Restore license',
-                  onPressed: _remaining > 0 ? null : _submit,
-                ),
+                if (!waitingForCheck) ...[const SizedBox(height: 22), action],
                 TextButton.icon(
                   key: const Key('activationChecks'),
                   onPressed: () => setState(() => _diagnostics = !_diagnostics),

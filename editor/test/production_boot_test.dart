@@ -110,6 +110,58 @@ void main() {
     );
   }
   testWidgets(
+    'an overdue first reply requires a fresh check before asking for a key',
+    (t) async {
+      final late = Completer<Object?>();
+      license(
+        (call) async => switch (requests.length) {
+          1 => await late.future,
+          2 => {
+            'allowed': false,
+            'reason': 'activation_required',
+            'hasStoredKey': false,
+          },
+          _ => _grant(),
+        },
+      );
+      await boot(t);
+      await t.pumpAndSettle();
+      expect(requests.single.method, 'refresh');
+      await t.pump(const Duration(seconds: 31));
+      await t.pumpAndSettle();
+      expect(find.text('Verification timed out'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.textContaining('connection'), findsNothing);
+      expect(calls, isEmpty);
+      late.complete(_grant());
+      await t.pumpAndSettle();
+      expect(requests, hasLength(1));
+      expect(calls, isEmpty);
+      final retry = find.text('Retry verification');
+      await t.ensureVisible(retry);
+      await t.tap(retry);
+      await t.pumpAndSettle();
+      expect(requests, hasLength(2));
+      expect(
+        requests.every((r) => r.method == 'refresh' && r.arguments == null),
+        isTrue,
+      );
+      expect(find.text('Activate Metadata Editor'), findsOneWidget);
+      expect(home, findsNothing);
+      expect(calls, isEmpty);
+      await t.enterText(find.byType(TextField), 'qa-fixture');
+      final go = find.text('Activate / retry');
+      await t.ensureVisible(go);
+      await t.tap(go);
+      await t.pumpAndSettle();
+      expect(requests, hasLength(3));
+      expect(requests.last.arguments, {'key': 'qa-fixture'});
+      expect(calls.where((m) => m == 'listSessions'), hasLength(1));
+      expect(home, findsOneWidget);
+      await close(t);
+    },
+  );
+  testWidgets(
     'cold activation opens once, survives memory pressure and hides the workspace during revalidation',
     (t) async {
       final response = Completer<Object?>();

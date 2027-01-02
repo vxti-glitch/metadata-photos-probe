@@ -203,7 +203,7 @@ void main() {
       for (final prefix in {
         'NET': 6,
         'LIC': 12,
-        'APP': 5,
+        'APP': 6,
         'STO': 7,
         'MET': 5,
         'EXP': 2,

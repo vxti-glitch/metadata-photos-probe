@@ -214,8 +214,15 @@ final class ZlarpLicenseService {
             if key != nil {
                 _ = clear()
                 if record != nil { reason = "verification_in_progress" }
+                return status
             }
-            return status
+            // The UI may have reached its deadline while the first submission
+            // is still pending. A keyless retry must not ask for the key again.
+            var current = status
+            if current["allowed"] as? Bool == false, current["hasStoredKey"] as? Bool == true {
+                current["reason"] = "verification_in_progress"
+            }
+            return current
         }
         loadIdentity()
         guard record != nil else { return status }

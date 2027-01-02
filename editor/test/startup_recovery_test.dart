@@ -9,6 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 
+import 'package:metadata_editor/license_gate.dart';
+
+import 'license_gate_test.dart' show FakeLicenseBridge;
 import 'delivery_test.dart' show DeliveryLab;
 import 'qa/matrix.dart' show configure, displays, frame;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
@@ -98,6 +101,50 @@ void main() {
     }
   }
 
+  for (final small in [false, true]) {
+    testWidgets(
+      'a delayed local check offers a clear retry at ${small ? 320 : 390} points',
+      (t) async {
+        configure(
+          t,
+          displays[small ? 0 : 3],
+          dark: small,
+          scale: small ? 1.55 : 1,
+          bold: small,
+          reduce: true,
+          index: 0,
+        );
+        final reply = Completer<LicenseAccess>();
+        final gate = FakeLicenseBridge()..pending = reply;
+        boundary = GlobalKey();
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MetadataEditorApp(
+              applicationBuilder: (_, child) =>
+                  ZlarpLicenseGate(bridge: gate, child: child!),
+            ),
+          ),
+        );
+        await t.pump();
+        await t.pump(const Duration(seconds: 31));
+        await t.pumpAndSettle();
+        await shot(t, 'verification-$small');
+        expect(find.text('Verification timed out'), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        final retry = find.text('Retry verification');
+        expect(retry.hitTestable(), findsOneWidget);
+        await t.tap(retry);
+        gate.pending = null;
+        reply.complete(gate.access);
+        await t.pumpAndSettle();
+        expect(gate.refreshes, 2);
+        expect(find.text('Activate Metadata Editor'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
+        expect(key('selectMedia'), findsNothing);
+      },
+    );
+  }
   Future<void> waitPaint(WidgetTester t) async {
     for (int i = 0; i < 5; i++) {
       await t.pump(const Duration(milliseconds: 140));
