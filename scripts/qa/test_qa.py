@@ -1795,6 +1795,60 @@ class Events(Scratch):
                 (2, 3, ["lib/missing.dart"]),
             )
 
+    def test_native_suite_must_match_compiled_scope_even_if_total_is_exact(self):
+        cases = [
+            dict(
+                name=name,
+                tests=[
+                    {
+                        "class": "RunnerTests." + name,
+                        "test": "testSame",
+                        "status": "passed",
+                    }
+                ],
+            )
+            for name in ("ZlarpLicenseTests", "TransportTests", "WorkspaceTests")
+        ]
+        src = {
+            item["name"] + ".swift": "final class "
+            + item["name"]
+            + ": XCTestCase {\n    func testSame() async throws {}\n}"
+            for item in cases
+        }
+        proven = [row for item in cases[:2] for row in item["tests"]]
+        with patch.object(receipts, "committed_source", return_value=src):
+            receipts.confirm_native_scope(SHA, "license", proven)
+            for alternative in (
+                proven[:-1],
+                proven + cases[2]["tests"],
+                [proven[0], *cases[2]["tests"]],
+                [proven[0], dict(proven[1], test="testDisplaced")],
+            ):
+                with self.assertRaises(ValueError):
+                    receipts.confirm_native_scope(SHA, "license", alternative)
+
+    def test_native_targets_match_current_minimum_and_disjoint_corpus(self):
+        for mode, expected in [
+            ("Simulator", {"native-tests": 173, "engine": 219}),
+            ("Keychain", {"license": 32}),
+            ("Workspace", {"workspace": 60}),
+            ("Media", {"transactions": 4}),
+            ("Diagnostics", {"address": 219, "thread": 219}),
+        ]:
+            job = matrix(mode)["include"][0]
+            minimum = receipts.required(job)[1]
+            for phase, n in expected.items():
+                self.assertEqual(minimum[phase], n)
+                root = local.ROOT / (
+                    "Tests/ProbeCoreTests"
+                    if phase in {"engine", "transactions", "address", "thread"}
+                    else "editor/ios/RunnerTests"
+                )
+                paths = {
+                    p.name: p.read_text(encoding="utf8") for p in root.glob("*.swift")
+                }
+                self.assertEqual(len(receipts.native_scope(paths, phase)), n, phase)
+
     def test_duplicate_or_missing_native_cases_fail(self):
         case = "Test Case '-[RunnerTests.Store testResume]' passed (1.12 seconds)\n"
         data = evidence.parse(case)

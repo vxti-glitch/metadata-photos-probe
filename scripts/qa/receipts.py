@@ -7,7 +7,7 @@ from collections import Counter
 
 import line_coverage
 from capture_clock import verify_clock
-from local import committed_source, coverage, flutter_cases, load, local_plan
+from local import ROOT, committed_source, coverage, flutter_cases, load, local_plan
 from plan import DISPLAYS, matrix, series_checks
 from remote import MAX_CAPACITY_ATTEMPTS, allowed, recheck
 
@@ -370,7 +370,7 @@ def required(job):
         if mode == "Visual":
             stages.update(["text-scale", "appearance", "display-ready"])
         if mode == "Keychain":
-            counts["license"] = 31
+            counts["license"] = 32
         if mode == "Reconnect":
             stages.update(
                 ["seed", "comparator", "disconnect", "reset", "verify-reconnect"]
@@ -393,13 +393,58 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 172
+            counts["native-tests"] = 173
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
         counts["engine"] = 219
         if mode not in ("Quick", "Native"):
             stages.add("independent")
     return stages | set(counts), counts
+
+
+# All the regular test targets use one XCTestCase class per source file.
+# The two extra Photos methods compile only in their own disposable lanes.
+CORE_PHASES = {"engine", "address", "thread", "transactions"}
+IOS_GROUPS = {
+    "workspace": {"WorkspaceTests", "TransportTests", "MapInteractionTests"},
+    "license": {"TransportTests", "ZlarpLicenseTests"},
+    "native-tests": None,
+}
+SEPARATE_PHOTOS = {
+    "testExportForPhotosInfoPanel",
+    "testSimulatorUserInterfaceSavedExactlyOneCopy",
+}
+
+
+def native_scope(sources, phase):
+    expected = set()
+    for path, src in sources.items():
+        name = path.removesuffix(".swift")
+        if phase in CORE_PHASES:
+            if (name == "HostedCorpusTests") != (phase == "transactions"):
+                continue
+            bundle = "ProbeCoreTests"
+        else:
+            group = IOS_GROUPS[phase]
+            if group is not None and name not in group:
+                continue
+            bundle = "RunnerTests"
+        for method in re.findall(r"^\s*func (test\w+)\(\)", src, re.M):
+            if name == "PhotosFlowTests" and method in SEPARATE_PHOTOS:
+                continue
+            expected.add((bundle + "." + name, method))
+    return expected
+
+
+def confirm_native_scope(sha, phase, tests):
+    path = "Tests/ProbeCoreTests" if phase in CORE_PHASES else "editor/ios/RunnerTests"
+    sources = committed_source(sha, ROOT / path, ".swift")
+    expected = native_scope(sources, phase)
+    actual = {(t["class"], t["test"]) for t in tests}
+    expect(
+        expected and actual == expected,
+        "XCTest selection differs from source in " + phase,
+    )
 
 
 def test_counts(data, minimum):
@@ -619,6 +664,9 @@ def verify(directory, job, summary, sha=None):
 
     tests = read("tests")
     test_counts(tests, counts)
+    if sha is not None:
+        for phase in sorted(counts.keys() & (CORE_PHASES | IOS_GROUPS.keys())):
+            confirm_native_scope(sha, phase, tests[phase]["tests"])
     if "library" in counts:
         expect(
             ["CHECK", "full-access-confirmed"] in tests["library"]["markers"],

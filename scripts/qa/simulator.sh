@@ -240,7 +240,7 @@ if [[ "$QA_MODE" == Keychain ]]; then
   ui_run renewal PickerTests testInterruptedActivationAndRevocation
   bundle="$QA_PRIVATE/license.xcresult"
   phase license "${target[@]}" -only-testing:RunnerTests/ZlarpLicenseTests -only-testing:RunnerTests/TransportTests -resultBundlePath "$bundle" test-without-building || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/license.log" 31 testProductionReaderEnforcesBothAnnouncedAndStreamedBounds testSavedVerificationReportsCachedThroughOutageThenRecovers testKeychainRoundTripAndColdIdentityWithoutNetwork testMalformedKeychainRecordNeverAllowsAccess || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/license.log" 32 testRetryDuringDelayedActivationReportsProgressWithoutReposting testProductionReaderEnforcesBothAnnouncedAndStreamedBounds testSavedVerificationReportsCachedThroughOutageThenRecovers testKeychainRoundTripAndColdIdentityWithoutNetwork testMalformedKeychainRecordNeverAllowsAccess || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi
@@ -277,7 +277,8 @@ if [[ "$native_suite" == 1 ]]; then
   phase map-panels python3 "$qa_path/map_stills.py" || qa_failed=1
   phase results python3 "$QA_ROOT/scripts/editor-test-results.py" --result "$bundle" --evidence "$QA_LAB" || qa_failed=1
   phase code-coverage xcrun xccov view --report --json "$bundle" || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 172 \
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 173 \
+    testRetryDuringDelayedActivationReportsProgressWithoutReposting \
     testColdReopenRestoresSavedDecisionAfterDelayedAutomaticReceipt \
     testLostPermissionAfterZIPPreparationRemovesOnlyStagedArchive \
     testLateGroupCompletionRollsBackWhenLastOutputAlreadyReconciled \
