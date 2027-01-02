@@ -11,6 +11,58 @@ import 'package:metadata_editor/workspace/field_input.dart';
 import 'fake_media_bridge.dart';
 
 void main() {
+  for (final (field, limit) in [('flash', 127), ('meteringMode', 255)]) {
+    testWidgets(
+      'Enter validates custom $field and Cancel preserves the previous code',
+      (t) async {
+        final input = TextEditingController(text: '1');
+        addTearDown(input.dispose);
+        var changes = 0;
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, update) => FieldInput(
+                  field: Inspection.fieldIndex[field]!,
+                  controller: input,
+                  image: true,
+                  controlKey: Key(field),
+                  onChanged: () => update(() {
+                    changes++;
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        final code = find.byKey(const Key('customCode'));
+        Future<void> enter(int n) async {
+          await t.tap(find.byKey(Key(field)));
+          await t.pumpAndSettle();
+          final custom = find.text('Enter EXIF code…').last;
+          await t.ensureVisible(custom);
+          await t.pumpAndSettle();
+          await t.tap(custom);
+          await t.pumpAndSettle();
+          await t.enterText(code, '$n');
+          await t.testTextInput.receiveAction(TextInputAction.done);
+          await t.pumpAndSettle();
+        }
+
+        await enter(limit + 1);
+        expect(find.text('Use 0 to $limit.'), findsOneWidget);
+        await t.tap(find.text('Cancel'));
+        await t.pumpAndSettle();
+        expect(input.text, '1');
+        expect(changes, 0);
+        await enter(limit);
+        expect(code, findsNothing);
+        expect(input.text, '$limit');
+        expect(changes, 1);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
   test(
     'white balance and star ratings accept exact integers in their own range',
     () {

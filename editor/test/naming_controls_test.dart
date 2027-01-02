@@ -140,6 +140,28 @@ class _Lab {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(prepareEditorAssets);
+  testWidgets('Minimum digits pads each new counter without reusing a name', (
+    t,
+  ) async {
+    final l = _Lab(t, 3);
+    await l.populate(NamingStyle.counter, count: 100);
+    final width = find.byType(DropdownButton<int>);
+    await t.ensureVisible(width);
+    await t.pumpAndSettle();
+    await t.tap(width);
+    await t.pumpAndSettle();
+    final choice = find.text('9').last;
+    await t.ensureVisible(choice);
+    await t.pumpAndSettle();
+    await t.tap(choice);
+    await t.pumpAndSettle();
+    await l.use();
+    final names = l.selected!.names;
+    expect(names.values.toSet(), hasLength(100));
+    expect(names[lab.idFor(1)], '000000001.HEIC');
+    expect(names[lab.idFor(100)], '000000100.HEIC');
+    expect(t.takeException(), isNull);
+  });
   for (final target in [
     NamingStyle.camera,
     NamingStyle.digits,

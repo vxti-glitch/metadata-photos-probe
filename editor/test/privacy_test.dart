@@ -9,6 +9,7 @@ import 'package:metadata_editor/metadata_form.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/generation.dart';
 import 'package:metadata_editor/workspace/removal.dart';
+import 'package:metadata_editor/workspace/inspector_screen.dart';
 
 import 'fake_media_bridge.dart';
 
@@ -23,6 +24,58 @@ class _Recording extends FakeMediaBridge {
 }
 
 void main() {
+  for (final ambiguous in [false, true]) {
+    testWidgets(
+      'Privacy review opens a read-only original with a timed track and competing stores=$ambiguous',
+      (t) async {
+        final sources = [
+          fixture(
+            kind: MediaKind.mov,
+            additionalStructure: {
+              'trackTypes': 'vide, soun, mdta',
+              if (ambiguous) 'competingMetadata': 'true',
+            },
+          ),
+        ];
+        final caps = await FakeMediaBridge().capabilities();
+        final inventory = RemovalInventory(sources, caps);
+        expect(inventory.timed, 1);
+        expect(inventory.select(linkedLocationFields), isEmpty);
+        expect(inventory.allowed.isEmpty, ambiguous);
+        await t.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme(),
+            home: RemovalScreen(
+              sources: sources,
+              capabilities: caps,
+              current: const {},
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(find.textContaining('A timed track may'), findsOneWidget);
+        expect(
+          find.textContaining('Multiple metadata stores'),
+          ambiguous ? findsOneWidget : findsNothing,
+        );
+        expect(
+          t.widget<ListTile>(find.byKey(const Key('allRemovable'))).enabled,
+          !ambiguous,
+        );
+        await t.tap(find.byKey(const Key('checkOriginalTags')));
+        await t.pumpAndSettle();
+        final page = t.widget<InspectorScreen>(find.byType(InspectorScreen));
+        expect(page.startPrivacy, isTrue);
+        expect(page.canApply, isFalse);
+        expect(page.allowed, isEmpty);
+        expect(page.sources.single.session, same(sources.single));
+        await t.pageBack();
+        await t.pumpAndSettle();
+        expect(find.byType(RemovalScreen), findsOneWidget);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
   test('categories cover all declared fields without adding unknown or presentation tags', () async {
     final caps = await FakeMediaBridge().capabilities();
     final inventory = RemovalInventory([

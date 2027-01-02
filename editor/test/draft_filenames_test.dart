@@ -4,11 +4,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/camera_profiles.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/metadata_form.dart';
+import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/filenames.dart';
 
 import 'form_test_helpers.dart';
 import 'preferences_test.dart' show PreferredLab;
 import 'workspace_recovery_test.dart' show open;
+
+class _Interrupt extends EditorController {
+  _Interrupt(super.bridge);
+  bool rejectReview = false, rejectStart = false;
+  @override
+  Future<Map<String, String>> reserveOutputNames(
+    List<String> ids, {
+    bool background = false,
+    Map<String, String>? stems,
+  }) async {
+    if (rejectReview && !background) {
+      throw const FormatException('Review interrupted.');
+    }
+    return super.reserveOutputNames(ids, background: background, stems: stems);
+  }
+
+  @override
+  Future<void> processBatch(
+    Map<String, MetadataPatch> patches, {
+    bool retry = false,
+    String? presetId,
+  }) async {
+    if (rejectStart) throw const FormatException('Creation interrupted.');
+    return super.processBatch(patches, retry: retry, presetId: presetId);
+  }
+}
 
 class _ReservationLab extends PreferredLab {
   _ReservationLab(super.n);
@@ -32,13 +59,17 @@ Future<void> tap(WidgetTester t, String key) async {
   await t.pumpAndSettle();
 }
 
-Future<EditorController> draft(WidgetTester t, PreferredLab b) async {
+Future<EditorController> draft(
+  WidgetTester t,
+  PreferredLab b, {
+  EditorController? controller,
+}) async {
   t.view.physicalSize = const Size(430, 932);
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   await t.runAsync(loadCameraProfiles);
-  final c = await open(b);
+  final c = controller ?? await open(b);
   await c.changePreference(
     'names',
     const NameOptions(style: NamingStyle.counter, prefix: 'Day_').toMap(),
@@ -70,6 +101,56 @@ Future<void> rename(WidgetTester t, String prefix) async {
 }
 
 void main() {
+  testWidgets(
+    'Changed reservation holds quick batch until the new name is reviewed',
+    (t) async {
+      final b = PreferredLab(2);
+      final c = await draft(t, b);
+      final id = c.sessions.first.id;
+      expect(b.reservedOutputNames[id], 'Day_0001.HEIC');
+      b.reservedOutputNames[id] = 'Day_0001-2.HEIC';
+      await tap(t, 'processCopy');
+      expect(b.calls, isEmpty);
+      expect(
+        find.textContaining('Review the adjusted filenames'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('primaryreviewAction')), findsOneWidget);
+      await tap(t, 'primaryreviewAction');
+      expect(b.calls, hasLength(2));
+      expect(c.queue.first.reservedName, 'Day_0001-2.HEIC');
+      expect(c.queue.last.reservedName, 'Day_0002.HEIC');
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'Transient exceptions preparing and committing a review leave an editable plan',
+    (t) async {
+      final b = PreferredLab(2);
+      final c = _Interrupt(b);
+      addTearDown(c.dispose);
+      await c.initialize();
+      await draft(t, b, controller: c);
+      c.rejectReview = true;
+      await tap(t, 'primaryeditAction');
+      expect(c.lastErrorMessage, 'Review interrupted.');
+      expect(b.calls, isEmpty);
+      c.rejectReview = false;
+      await tap(t, 'primaryeditAction');
+      c.rejectStart = true;
+      await tap(t, 'primaryreviewAction');
+      expect(c.lastErrorMessage, 'Creation interrupted.');
+      expect(b.calls, isEmpty);
+      expect(c.queue, isEmpty);
+      c.rejectStart = false;
+      await tap(t, 'primaryreviewAction');
+      expect(b.calls, hasLength(2));
+      expect(c.queue.first.reservedName, 'Day_0001.HEIC');
+      expect(c.queue.last.reservedName, 'Day_0002.HEIC');
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'undo and redo restore each reserved name before creating files',
     (t) async {

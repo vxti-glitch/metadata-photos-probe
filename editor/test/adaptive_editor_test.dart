@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_brand.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
+import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/workspace/selection_card.dart';
 import 'package:metadata_editor/camera_profiles.dart';
 
@@ -16,6 +17,47 @@ import 'form_test_helpers.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'Selection caption distinguishes a Photos edit and a mixed selection',
+    (t) async {
+      final item = fixture();
+      final edited = MediaSession(
+        id: item.id,
+        displayName: item.displayName,
+        origin: 'Photos edit',
+        inspection: item.inspection,
+        createdAt: item.createdAt,
+        notes: item.notes,
+      );
+      for (final batch in [false, true]) {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 375,
+                height: 220,
+                child: SelectionCard(
+                  sources: [
+                    edited,
+                    if (batch) fixture(id: outputId),
+                  ],
+                  inspect: () {},
+                  change: () {},
+                  batch: batch,
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(
+          find.text(batch ? '1 from Photos edits' : 'Photos edit · HEIC'),
+          findsOneWidget,
+        );
+        expect(t.takeException(), isNull);
+      }
+    },
+  );
   setUpAll(() async {
     final fonts =
         "${Platform.environment['FLUTTER_ROOT']!}/bin/cache/artifacts/material_fonts";
@@ -151,6 +193,29 @@ void main() {
       );
       expect(boxes.map((b) => b.top).toSet(), hasLength(1));
       expect(find.text('Processed copy ready.'), findsNothing);
+      final compare = find.text('Compare original and copy');
+      await t.ensureVisible(compare);
+      await t.pumpAndSettle();
+      await t.tap(compare);
+      await t.pumpAndSettle();
+      expect(find.text('Compare copies'), findsOneWidget);
+      final changed = find.widgetWithText(FilterChip, 'Changes only');
+      await t.scrollUntilVisible(
+        changed,
+        150,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 14,
+      );
+      await t.pumpAndSettle();
+      expect(t.widget<FilterChip>(changed).selected, isTrue);
+      await t.tap(changed);
+      await t.pumpAndSettle();
+      expect(t.widget<FilterChip>(changed).selected, isFalse);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      visible('shareFiles');
+      expect(find.text('Copy created'), findsOneWidget);
+      expect(t.takeException(), isNull);
     });
   }
 }

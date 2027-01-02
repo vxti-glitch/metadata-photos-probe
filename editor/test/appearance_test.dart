@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_controller.dart';
 
 import 'fake_media_bridge.dart';
+import 'workspace_recovery_test.dart' show open;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -46,6 +47,28 @@ void main() {
     await opening;
     await Future<void>.delayed(Duration.zero);
     expect(bridge.editorState['appearance'], 'light');
+  });
+
+  test('Failed write after a busy appearance switch is recoverable', () async {
+    final bridge = FakeMediaBridge()
+      ..supportEmailCompletion = Completer<void>();
+    final c = await open(bridge);
+    final opening = c.openSupportEmail();
+    await Future<void>.delayed(Duration.zero);
+    await c.setAppearance('light');
+    expect(c.busy, isTrue);
+    expect(c.appearance, 'light');
+    bridge.stateSaveError = const FormatException('State rejected.');
+    bridge.supportEmailCompletion!.complete();
+    await opening;
+    await Future<void>.delayed(Duration.zero);
+    expect(c.statePersistenceError, isNotNull);
+    expect(c.busy, isFalse);
+    expect(c.appearance, 'light');
+    bridge.stateSaveError = null;
+    await c.setAppearance('dark');
+    expect(c.statePersistenceError, isNull);
+    expect((await open(bridge)).appearance, 'dark');
   });
 
   test('failed engine startup still restores theme and saves it without erasing stored projects or presets', () async {
