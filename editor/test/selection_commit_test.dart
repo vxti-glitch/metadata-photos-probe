@@ -153,8 +153,23 @@ void main() {
         expect(earlier.ids, hasLength(2));
         Future<void> press(String id) async {
           final target = find.byKey(Key(id));
+          if (id == 'clearCacheButton' && target.evaluate().isEmpty) {
+            await t.scrollUntilVisible(
+              target,
+              135,
+              scrollable: find
+                  .descendant(
+                    of: find.byType(ListView),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+              maxScrolls: 12,
+            );
+            await t.pumpAndSettle();
+          }
           await Scrollable.ensureVisible(t.element(target), alignment: .5);
           await t.pumpAndSettle();
+          expect(target.hitTestable(), findsOneWidget, reason: id);
           await t.tap(target);
           await t.pumpAndSettle();
         }
