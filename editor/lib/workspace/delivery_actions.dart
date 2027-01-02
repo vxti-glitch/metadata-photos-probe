@@ -199,7 +199,7 @@ extension DeliveryActions on EditorController {
         notice = found
             ? 'Marked as found by you.'
             : 'Marked as missing. Save again when ready.';
-      });
+      }, transfer: _Transfer.receipt);
   bool sameVerifiedCopy(MediaSession original, MediaSession current) =>
       current.processing?.needsRecheck == false && _sameCopy(original, current);
 
@@ -327,32 +327,37 @@ extension DeliveryActions on EditorController {
   }) {
     final copies = List<MediaSession>.of(chosen);
     final accepted = Set<String>.of(acknowledgedIds);
-    return _run(EditorOperation.exporting, (generation) async {
-      final byId = {for (final s in sessions) s.id: s};
-      final current = <MediaSession>[];
-      for (final original in copies) {
-        final source = byId[original.id];
-        if (source == null ||
-            original.processing?.needsRecheck != false ||
-            !sameVerifiedCopy(original, source) ||
-            !_sameReport(
-              original.processing!.integrity,
-              source.processing!.integrity,
-            )) {
-          throw const FormatException(
-            'These results changed. Review your copies again.',
-          );
+    return _run(
+      EditorOperation.exporting,
+      (generation) async {
+        final byId = {for (final s in sessions) s.id: s};
+        final current = <MediaSession>[];
+        for (final original in copies) {
+          final source = byId[original.id];
+          if (source == null ||
+              original.processing?.needsRecheck != false ||
+              !sameVerifiedCopy(original, source) ||
+              !_sameReport(
+                original.processing!.integrity,
+                source.processing!.integrity,
+              )) {
+            throw const FormatException(
+              'These results changed. Review your copies again.',
+            );
+          }
+          current.add(source);
         }
-        current.add(source);
-      }
-      await _handoff(
-        where,
-        current,
-        accepted,
-        generation,
-        permitRepeat: permitRepeat,
-      );
-    }, reconcileOnFailure: true);
+        await _handoff(
+          where,
+          current,
+          accepted,
+          generation,
+          permitRepeat: permitRepeat,
+        );
+      },
+      reconcileOnFailure: true,
+      transfer: _Transfer.forDestination(where),
+    );
   }
 
   Future<void> _handoff(
@@ -466,41 +471,46 @@ extension DeliveryActions on EditorController {
     Destination where,
     bool acknowledgeIncomplete,
     bool onlyReady,
-  ) => _run(EditorOperation.exporting, (generation) async {
-    if (_reconcileCompletedQueueRows()) await _persist();
-    final completedIds = queue
-        .where((q) => q.stage == WorkStage.completed)
-        .map((q) => q.sessionId)
-        .toSet();
-    final chosen = sessions
-        .where(
-          (s) => (onlyReady ? completedIds : batchSelection).contains(s.id),
-        )
-        .toList();
-    final ready = chosen
-        .where(
-          (s) =>
-              readyToSave(s) &&
-              (!s.processing!.integrity.needsAcknowledgment ||
-                  acknowledgeIncomplete),
-        )
-        .toList();
-    if (ready.isEmpty) {
-      throw const FormatException(
-        'No processed copies are ready. Review the results and any unchecked items first.',
+  ) => _run(
+    EditorOperation.exporting,
+    (generation) async {
+      if (_reconcileCompletedQueueRows()) await _persist();
+      final completedIds = queue
+          .where((q) => q.stage == WorkStage.completed)
+          .map((q) => q.sessionId)
+          .toSet();
+      final chosen = sessions
+          .where(
+            (s) => (onlyReady ? completedIds : batchSelection).contains(s.id),
+          )
+          .toList();
+      final ready = chosen
+          .where(
+            (s) =>
+                readyToSave(s) &&
+                (!s.processing!.integrity.needsAcknowledgment ||
+                    acknowledgeIncomplete),
+          )
+          .toList();
+      if (ready.isEmpty) {
+        throw const FormatException(
+          'No processed copies are ready. Review the results and any unchecked items first.',
+        );
+      }
+      if (ready.length != chosen.length) {
+        throw const FormatException(
+          'Selected files contain unprocessed copies or checks that still need review.',
+        );
+      }
+      await _handoff(
+        where,
+        ready,
+        acknowledgeIncomplete ? ready.map((s) => s.processing!.id).toSet() : {},
+        generation,
+        batch: true,
       );
-    }
-    if (ready.length != chosen.length) {
-      throw const FormatException(
-        'Selected files contain unprocessed copies or checks that still need review.',
-      );
-    }
-    await _handoff(
-      where,
-      ready,
-      acknowledgeIncomplete ? ready.map((s) => s.processing!.id).toSet() : {},
-      generation,
-      batch: true,
-    );
-  }, reconcileOnFailure: true);
+    },
+    reconcileOnFailure: true,
+    transfer: _Transfer.forDestination(where),
+  );
 }

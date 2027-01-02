@@ -149,7 +149,7 @@ extension PresetActions on EditorController {
       if (raw != null && _current(generation)) {
         incoming = PresetBundle.read(raw);
       }
-    });
+    }, transfer: _Transfer.openPreset);
     return request != null && _current(request!) ? incoming : const [];
   }
 
@@ -175,5 +175,5 @@ extension PresetActions on EditorController {
         } else {
           throw const FormatException('This version cannot send a collection.');
         }
-      });
+      }, transfer: share ? _Transfer.sharePreset : _Transfer.savePreset);
 }

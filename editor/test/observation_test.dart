@@ -58,6 +58,7 @@ class ObservationLab extends FakeMediaBridge
   Future<List<FileObservation>> inspectPhotos(
     void Function(ImportProgress) progress,
   ) async {
+    if (pause != null) await pause!.future;
     progress(const ImportProgress(1, 2, ImportPhase.inspecting, null));
     progress(const ImportProgress(2, 2, ImportPhase.inspecting, null));
     return FileObservation.decode({'reports': livePair()}, photos: true);
@@ -297,6 +298,32 @@ void main() {
     expect((await bridge.inspectFiles((_) {})).single.id, idA);
   });
 
+  test('Cancel a Photos inspection without consulting or clearing the selected project', () async {
+    final lab = ObservationLab()
+      ..sessions = [fixture()]
+      ..pause = Completer<void>();
+    final c = EditorController(lab);
+    addTearDown(c.dispose);
+    await c.initialize();
+    c.select(c.sessions.single);
+    final labels = <String>[];
+    c.addListener(() {
+      if (c.busy) labels.add(c.progressLabel);
+    });
+    final pending = c.inspectFiles(photos: true);
+    expect(c.progressLabel, 'Choose one item in Photos…');
+    lab.historyError = const FormatException('No journal available');
+    await c.cancel();
+    lab.pause!.complete();
+    expect(await pending, isEmpty);
+    expect(c.ready, isTrue);
+    expect(c.selected?.id, lab.sessions.single.id);
+    expect(c.notice, 'Inspection canceled.');
+    expect(c.progressLabel, isEmpty);
+    expect(labels.first, 'Choose one item in Photos…');
+    expect(labels.last, startsWith('Cancel'));
+  });
+
   test('late inspection messages have no effect and canceled reports leave sessions alone', () async {
     final lab = ObservationLab()
       ..pause = Completer<void>()
@@ -307,9 +334,13 @@ void main() {
     final future = c.inspectFiles();
     await Future<void>.delayed(Duration.zero);
     expect(c.progressLabel, startsWith('Opening'));
+    lab.historyError = const FormatException('Project store unavailable');
     await c.cancel();
     lab.pause!.complete();
     expect(await future, isEmpty);
+    expect(c.ready, isTrue);
+    expect(c.error, isNull);
+    expect(c.notice, 'Inspection canceled.');
     lab.push!(const ImportProgress(1, 1, ImportPhase.inspecting, null));
     expect(c.busy, isFalse);
     expect(c.progressFraction, isNull);

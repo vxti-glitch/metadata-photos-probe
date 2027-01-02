@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
+import 'package:metadata_editor/camera_profiles.dart';
 import 'package:metadata_editor/workspace/batch_screen.dart';
 
 import 'package:metadata_editor/media_models.dart';
@@ -40,6 +41,117 @@ class _FinalRead extends DeliveryLab {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(prepareEditorAssets);
+  test('Preset handoffs stay independent of the media save journal', () async {
+    final api = DeliveryLab();
+    final c = await lab.open(api);
+    final labels = <String>[];
+    c.addListener(() {
+      if (c.busy) labels.add(c.progressLabel);
+    });
+    api.unavailable = true;
+    final preset = SavedPreset(
+      '00000000-0000-4000-8000-000000000012',
+      'Work',
+      lab.patch,
+    );
+    await c.exportPreset(preset);
+    await c.sendPresets([preset], share: false);
+    expect(api.presetExports, 2);
+    expect(c.receiptIssue, isFalse);
+    expect(c.error, isNull);
+    expect(labels.toSet(), {'Choose where to save the preset file…'});
+    labels.clear();
+    api.nextImportedPreset = preset.toMap();
+    await c.importPreset();
+    expect(labels.toSet(), {'Choose a preset file…', 'Saving presets…'});
+    expect(c.presets.single.name, 'Work');
+    expect(c.progressLabel, isEmpty);
+  });
+  for (final (route, label) in [
+    (Destination.files, 'Choose where to save in Files…'),
+    (Destination.share, 'Choose how to share…'),
+    (Destination.photos, 'Saving to Photos…'),
+    (Destination.archive, 'Choose where to save the ZIP file…'),
+  ]) {
+    test(
+      'Show $route progress only for its own handoff and clear it on cancel',
+      () async {
+        final api = DeliveryLab()
+          ..sessions = [
+            fixture(
+              processingId: '00000000-0000-4000-8000-000000000012',
+              status: IntegrityStatus.verified,
+              outputDisplayName: 'Result.heic',
+            ),
+          ]
+          ..waiting = Completer<void>()
+          ..cancelNext = true;
+        final c = await lab.open(api);
+        final job = c.deliverCopies(route, c.sessions);
+        final pending = c.progressLabel;
+        api.waiting!.complete();
+        await job;
+        expect(pending, label);
+        expect(c.progressLabel, isEmpty);
+        expect(api.requested, [route]);
+        expect(c.error, isNull);
+        expect(c.receipts.single.outcome, SaveOutcome.canceled);
+      },
+    );
+  }
+  for (final index in [1, 4]) {
+    testWidgets(
+      'Share opens a chooser with action-specific feedback on display $index',
+      (t) async {
+        final key = GlobalKey();
+        configure(
+          t,
+          displays[index],
+          dark: index == 1,
+          scale: 1,
+          reduce: true,
+          bold: false,
+          index: index,
+        );
+        final api = _FinalRead()..batchImportResult = [lab.source(1)];
+        final c = EditorController(api);
+        addTearDown(c.dispose);
+        api.hold.complete();
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MetadataEditorApp(controller: c),
+          ),
+        );
+        await t.pumpAndSettle();
+        await press(t, 'browseFiles');
+        await press(t, 'primaryeditAction');
+        await press(t, 'primaryreviewAction');
+        api.waiting = Completer<void>();
+        await t.tap(find.byKey(const Key('shareFiles')));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 450));
+        if (Platform.isWindows &&
+            Platform.environment.containsKey('EDITOR_QA_OUTPUT')) {
+          await frame(t, key, 'sharing-$index', folder: 'commit');
+        }
+        final shown = find
+            .text('Choose how to share…')
+            .hitTestable()
+            .evaluate()
+            .length;
+        api.waiting!.complete();
+        await t.pumpAndSettle();
+        expect(api.requested, [Destination.share]);
+        expect(c.error, isNull);
+        expect(c.progressLabel, isEmpty);
+        expect(shown, 1);
+        expect(c.receipts.single.outcome, SaveOutcome.handedOff);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
+
   for (final route in [
     Destination.files,
     Destination.photos,

@@ -33,7 +33,7 @@ extension ImportActions on EditorController {
         _acquiringFrom = null;
         _importProgress = null;
       }
-    });
+    }, transfer: photos ? _Transfer.inspectPhotos : _Transfer.inspectFiles);
     return results;
   }
 

@@ -217,7 +217,14 @@ void main() {
       normal,
     ], permitRepeat: true);
     expect(api.requested, hasLength(1));
-    await restored.checkDestination(restored.unconfirmedSaves.single, false);
+    final update = restored.checkDestination(
+      restored.unconfirmedSaves.single,
+      false,
+    );
+    final during = restored.progressLabel;
+    await update;
+    expect(during, 'Updating save history…');
+    expect(restored.progressLabel, isEmpty);
     expect(restored.unconfirmedSaves, isEmpty);
     expect(api.requested, hasLength(1));
     api.drop = false;

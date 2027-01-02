@@ -32,6 +32,7 @@ class _Documents extends _Deferred
   bool allow = true;
   final replies = <BatchImport>[];
   Completer<BatchImport>? defer;
+  Completer<void>? sending;
   @override
   Future<BatchImport> importBatch({required bool photos}) async {
     final result = defer == null ? replies.removeAt(0) : await defer!.future;
@@ -54,6 +55,7 @@ class _Documents extends _Deferred
     Map<String, Object?> document,
   ) async {
     expect(kind, DocumentKind.presets);
+    if (sending != null) await sending!.future;
     if (allow) delivered.add(document);
     return allow;
   }
@@ -64,6 +66,7 @@ class _Documents extends _Deferred
     Map<String, Object?> document,
   ) async {
     expect(kind, DocumentKind.presets);
+    if (sending != null) await sending!.future;
     if (allow) shared.add(document);
     return allow;
   }
@@ -167,6 +170,56 @@ class _Shelf {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(prepareEditorAssets);
+  for (final (action, expected) in [
+    ('open', 'Choose a preset file…'),
+    ('save', 'Choose where to save the preset file…'),
+    ('share', 'Choose how to share the preset file…'),
+  ]) {
+    testWidgets(
+      'Preset $action identifies the document while the picker is open',
+      (t) async {
+        final shelf = _Shelf(t, _Documents());
+        await shelf.start(compact: action == 'share');
+        shelf.api.sending = Completer<void>();
+        shelf.api.allow = false;
+        if (action != 'open') {
+          await shelf.edit(
+            sourceId,
+            action == 'save' ? 'Export to Files' : 'Share',
+          );
+        }
+        final target = find.byKey(
+          Key(
+            action == 'open' ? 'importPresetFromSettings' : 'acceptPresetFile',
+          ),
+        );
+        await shelf.show(target);
+        await t.tap(target);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        await t.pump(const Duration(milliseconds: 400));
+        final during = shelf.c.progressLabel;
+        await shelf.snap('transfer-$action');
+        final visible = find.text(expected).hitTestable().evaluate().length;
+        // A second request while the platform dialog is up must leave the label alone.
+        await shelf.c.exportPreset(_rights);
+        final afterTap = shelf.c.progressLabel;
+        shelf.api.chosen.complete(null);
+        shelf.api.sending!.complete();
+        await t.pumpAndSettle();
+        expect(during, expected);
+        expect(afterTap, expected);
+        expect(visible, 1);
+        expect(shelf.c.progressLabel, isEmpty);
+        expect(shelf.c.error, isNull);
+        expect(shelf.api.presetExports, 0);
+        expect(shelf.api.delivered, isEmpty);
+        expect(shelf.api.shared, isEmpty);
+        expect(shelf.c.presets, hasLength(2));
+      },
+    );
+  }
+
   testWidgets(
     'delayed successful retry keeps the preset after the progress rebuild',
     (t) async {
@@ -303,6 +356,30 @@ void main() {
         });
         expect(seen, {sourceId});
         expect(shelf.c.presetRevision, 1);
+      },
+    );
+  }
+  for (final action in ['open', 'share', 'save']) {
+    test(
+      'Cancel preset $action during a project history outage keeps editing available',
+      () async {
+        final api = _Documents()..sending = Completer<void>();
+        final c = EditorController(api);
+        addTearDown(c.dispose);
+        await c.initialize();
+        api.historyError = const FormatException('Unrelated project read');
+        final done = action == 'open'
+            ? c.readPresetFile().then<void>((_) {})
+            : c.sendPresets([_item], share: action == 'share');
+        await c.cancel();
+        api.chosen.complete(_item.toMap());
+        api.sending!.complete();
+        await done;
+        expect(c.ready, isTrue);
+        expect(c.error, isNull);
+        expect(c.notice, contains('cancel'));
+        expect(c.progressLabel, isEmpty);
+        expect(c.presets, isEmpty);
       },
     );
   }

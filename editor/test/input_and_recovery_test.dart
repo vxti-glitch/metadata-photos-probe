@@ -220,6 +220,19 @@ void main() {
     expect(c.error, isNull);
     expect(c.selected!.processing!.inspection.metadata['lens'], 'Standard 50');
   });
+  test('Canceling a file comparison keeps the rechecked project and names the action', () async {
+    final b = FakeMediaBridge()
+      ..sessions = [fixture(status: IntegrityStatus.verified)];
+    final c = await open(b);
+    c.select(c.sessions.single);
+    final done = c.verifyOriginal();
+    await c.cancel();
+    await done;
+    expect(c.notice, 'Comparison canceled.');
+    expect(c.error, isNull);
+    expect(c.selected?.id, b.sessions.single.id);
+    expect(c.progressLabel, isEmpty);
+  });
   test(
     'Method channel comparison cancellation cannot be reported as a match',
     () async {
@@ -238,7 +251,11 @@ void main() {
       addTearDown(c.dispose);
       c.capabilities = await FakeMediaBridge().capabilities();
       c.select(item);
-      await c.verifyOriginal();
+      final comparison = c.verifyOriginal();
+      final label = c.progressLabel;
+      await comparison;
+      expect(label, 'Choose a file to compare…');
+      expect(c.progressLabel, isEmpty);
       expect(calls, ['verifyOriginal']);
       expect(c.error, isNull);
       expect(c.notice, 'Comparison canceled.');

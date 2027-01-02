@@ -55,6 +55,36 @@ enum EditorOperation {
   choosingLocation,
 }
 
+// A document picker, a media destination and a receipt check can share a
+// platform sheet, but only media writes need to reconcile the save journal.
+enum _Transfer {
+  openPreset('Choose a preset file…', preset: true),
+  savePreset('Choose where to save the preset file…', preset: true),
+  sharePreset('Choose how to share the preset file…', preset: true),
+  compare('Choose a file to compare…'),
+  inspectPhotos('Choose one item in Photos…'),
+  inspectFiles('Choose one or two files…'),
+  receipt('Updating save history…'),
+  files('Choose where to save in Files…'),
+  share('Choose how to share…'),
+  archive('Choose where to save the ZIP file…'),
+  photos('Saving to Photos…');
+
+  const _Transfer(this.label, {this.preset = false});
+  final String label;
+  final bool preset;
+  bool get inspection => this == inspectPhotos || this == inspectFiles;
+
+  static _Transfer? forDestination(Destination where) => switch (where) {
+    Destination.files => files,
+    Destination.share => share,
+    Destination.archive => archive,
+    Destination.photos => photos,
+    // An automatic save has no picker. Manual requests reject it in _handoff.
+    Destination.automatic => null,
+  };
+}
+
 class EditorController extends ChangeNotifier {
   static const copyReadyNotice = 'Processed copy ready.';
   EditorController(this.bridge);
@@ -172,6 +202,7 @@ class EditorController extends ChangeNotifier {
   // The native writer or destination has already replied. The journal may
   // still need a round trip, but a late cancel cannot undo this commit.
   String? _finishing;
+  _Transfer? _transfer;
   bool get finalizing => _finishing != null;
   void _finishTransfer(String label) {
     if (_disposed || cancellationRequested || finalizing) return;
@@ -468,6 +499,7 @@ class EditorController extends ChangeNotifier {
       EditorOperation.loading => 'Opening your projects…',
       EditorOperation.importing =>
         _importProgress?.label ??
+            _transfer?.label ??
             switch (_acquiringFrom) {
               ImportSource.original => 'Choose originals in Photos…',
               ImportSource.edited => 'Choose full-size edits in Photos…',
@@ -487,7 +519,7 @@ class EditorController extends ChangeNotifier {
             : 'Processing file ${_attempted + 1} of $_attemptTotal…',
       EditorOperation.processing =>
         'Writing metadata and checking media integrity…',
-      EditorOperation.exporting => 'Choose where to save the processed copy…',
+      EditorOperation.exporting => _transfer?.label ?? 'Preparing export…',
       EditorOperation.deleting => 'Removing app-owned copies…',
       EditorOperation.openingBrowser => 'Opening iCloud Photos…',
       EditorOperation.openingWebsite => 'Opening the Zlarp website…',
@@ -811,6 +843,7 @@ class EditorController extends ChangeNotifier {
     Future<void> Function(int generation) action, {
     bool needsReady = true,
     bool reconcileOnFailure = false,
+    _Transfer? transfer,
     MediaSession? legacyEdit,
     ({String session, String output})? switchRequest,
   }) async {
@@ -818,7 +851,10 @@ class EditorController extends ChangeNotifier {
     final generation = ++_generation;
     final selectedId = selected?.id;
     if (next == EditorOperation.loading) _startupAttempted = true;
+    final preset = transfer?.preset ?? false;
+    final mediaExport = next == EditorOperation.exporting && !preset;
     operation = next;
+    _transfer = transfer;
     _finishing = null;
     _lastFailure = null;
     error = null;
@@ -880,6 +916,13 @@ class EditorController extends ChangeNotifier {
         if (generation != _generation &&
             next == EditorOperation.choosingLocation) {
           notice = 'Location selection canceled.';
+        } else if (generation != _generation && transfer?.inspection == true) {
+          // Read-only inspection creates no project to reconcile.
+          notice = 'Inspection canceled.';
+        } else if (generation != _generation && preset) {
+          // A canceled preset cannot commit media, replace a project or
+          // invalidate an acknowledgment. Don't reload the project store.
+          notice = next == EditorOperation.importing ? 'Import canceled.' : 'You asked to cancel. Check the destination before trying again.';
         } else if (generation != _generation && ready) {
           try {
             final recovered = await _refreshSessions(switchRequest);
@@ -916,7 +959,9 @@ class EditorController extends ChangeNotifier {
                   }
                 }
               }
-              notice = next == EditorOperation.importing
+              notice = transfer == _Transfer.compare
+                  ? 'Comparison canceled.'
+                  : next == EditorOperation.importing
                   ? (pendingImport == null
                         ? 'Import canceled. Your originals are unchanged.'
                         : null)
@@ -938,24 +983,22 @@ class EditorController extends ChangeNotifier {
           }
         }
         if (ready && _current(generation)) {
-          if (next == EditorOperation.exporting) {
+          if (mediaExport) {
             _finishTransfer('Checking save history…');
           } else if (next == EditorOperation.processing) {
             _finishTransfer('Finishing your copy…');
           }
         }
         if (ready &&
-            {
-              EditorOperation.exporting,
-              EditorOperation.processing,
-              EditorOperation.deleting,
-            }.contains(next)) {
+            (mediaExport ||
+                next == EditorOperation.processing ||
+                next == EditorOperation.deleting)) {
           if (_deliveryReadGeneration != generation) {
             await _readDeliveries();
           }
           if (!_disposed &&
               ready &&
-              next == EditorOperation.exporting &&
+              mediaExport &&
               (activity.entries.isNotEmpty ||
                   _uncertainSaves.isNotEmpty ||
                   _hasStoredSaveHolds)) {
@@ -972,6 +1015,7 @@ class EditorController extends ChangeNotifier {
         }
         if (!_disposed) {
           operation = null;
+          _transfer = null;
           _finishing = null;
           cancellationRequested = false;
           _emit();
@@ -1245,13 +1289,13 @@ class EditorController extends ChangeNotifier {
           PresetBundle.append(presets, [PresetBundle.entry(raw)]),
           'Preset imported.',
         );
-      });
+      }, transfer: _Transfer.openPreset);
 
   Future<void> exportPreset(SavedPreset preset) =>
       _run(EditorOperation.exporting, (_) async {
         final exported = await bridge.exportPreset(preset.toMap());
         if (exported) notice = 'Preset exported.';
-      });
+      }, transfer: _Transfer.savePreset);
 
   Future<void> verifyOriginal() =>
       _run(EditorOperation.importing, (generation) async {
@@ -1267,7 +1311,7 @@ class EditorController extends ChangeNotifier {
         notice = validateComparison(result, output: output)
             ? 'The selected original exactly matches the processed file, byte for byte.'
             : 'The selected file differs from the processed file. Download the unmodified original for comparison.';
-      });
+      }, transfer: _Transfer.compare);
   void _validateProcessed(
     MediaSession source,
     MetadataPatch patch,
