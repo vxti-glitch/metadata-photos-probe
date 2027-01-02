@@ -22,7 +22,17 @@ swift_controls() {
   phase generate python3 -I scripts/editor-video-controls.py
   export EDITOR_SYNTHETIC_READBACK=1 EDITOR_GENERATED_MOVIES=1
   phase engine swift test --enable-code-coverage
-  require_tests engine 164
+  python3 scripts/qa/require_tests.py "$QA_PRIVATE/engine.log" 197 \
+    testAltitudeRemovalProofIncludesLegacyAndAlternateTuples \
+    testMapPinCannotDiscardAnUnrequestedMovieAltitude \
+    testMovieLocationUpdatesKeepUneditedPrecision \
+    testMovieCoordinateChangeRetiresStaleFieldsAtMediaScope \
+    testMovieLocationScopeAliasesAndExactDecimals \
+    testAbsentAltitudeRemovalDoesNotCreateAPoint \
+    testAltitudeOnlyRemovalOnPlayableMoviesPreservesBothStreams \
+    testRemovingCoordinatesMustExplicitlyRemoveExistingAltitude \
+    testDateAndOffsetConsumeTheWholeField \
+    testAltitudeNeedsAnExistingOrEditedVideoLocation
   touch "$QA_PRIVATE/swift-complete"
   phase screenshot-control python3 -I scripts/editor-screen-control.py
 }

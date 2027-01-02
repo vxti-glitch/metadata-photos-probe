@@ -84,7 +84,12 @@ enum VideoMetadataFields {
             else {
                 let lat = patch.values["latitude"]?.number ?? existing["latitude"].flatMap(Double.init)
                 let lon = patch.values["longitude"]?.number ?? existing["longitude"].flatMap(Double.init)
-                guard let lat, let lon else { throw ProbeError.invalidPatch }
+                guard let lat, let lon else {
+                    if patch.values["altitude"] != nil {
+                        throw ProbeError.unsupported("Altitude requires a movie location")
+                    }
+                    throw ProbeError.invalidPatch
+                }
                 let altitude = patch.removals.contains("altitude") ? nil : patch.values["altitude"]?.number ?? existing["altitude"].flatMap(Double.init)
                 func coordinate(_ value: Double, digits: Int) -> String {
                     // Explicit ASCII sign and degree padding avoid Foundation's

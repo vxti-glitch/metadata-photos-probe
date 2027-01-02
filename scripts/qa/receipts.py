@@ -371,10 +371,10 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 147
+            counts["native-tests"] = 158
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
-        counts["engine"] = 164
+        counts["engine"] = 197
         if mode not in ("Quick", "Native"):
             stages.add("independent")
     return stages | set(counts), counts
@@ -480,6 +480,41 @@ def verify(directory, job, summary, sha=None):
 
     tests = read("tests")
     test_counts(tests, counts)
+    if "engine" in counts:
+        expect(
+            {
+                "testAltitudeRemovalProofIncludesLegacyAndAlternateTuples",
+                "testMapPinCannotDiscardAnUnrequestedMovieAltitude",
+                "testMovieLocationUpdatesKeepUneditedPrecision",
+                "testMovieCoordinateChangeRetiresStaleFieldsAtMediaScope",
+                "testMovieLocationScopeAliasesAndExactDecimals",
+                "testAbsentAltitudeRemovalDoesNotCreateAPoint",
+                "testAltitudeOnlyRemovalOnPlayableMoviesPreservesBothStreams",
+                "testRemovingCoordinatesMustExplicitlyRemoveExistingAltitude",
+                "testDateAndOffsetConsumeTheWholeField",
+                "testAltitudeNeedsAnExistingOrEditedVideoLocation",
+            }
+            <= {c["test"] for c in tests["engine"]["tests"]},
+            "missing Swift location or date controls",
+        )
+    if "native-tests" in counts:
+        expect(
+            {
+                "testEditingOrClearingAQueryCancelsItsPendingResult",
+                "testLargestTextLeavesRoomForAnInteractiveMap",
+                "testProductionReaderEnforcesBothAnnouncedAndStreamedBounds",
+                "testPublicServiceReaderDistinguishesBadDataFromReachability",
+                "testRedirectHandlerDeclinesEvenAnHTTPSDestination",
+                "testSavedVerificationReportsCachedThroughOutageThenRecovers",
+                "testUnavailableStorageDuringBackoffKeepsRecoveryReason",
+                "testFailedClearPreservesRecoveryDuringInvalidAndConcurrentSubmissions",
+                "testUnrecognizedProviderRefusalCannotRetainAccessOrLeakArbitraryReason",
+                "testMovieAltitudeErrorsOfferSpecificOptionsWithoutRawContext",
+                "testOpaqueVideoLocationFailureExplainsAltitudeChoiceWithoutLeakingDetail",
+            }
+            <= {c["test"] for c in tests["native-tests"]["tests"]},
+            "missing movie location guidance",
+        )
     if mode in ("Workspace", "Simulator"):
         from map_stills import EXPECTED
 

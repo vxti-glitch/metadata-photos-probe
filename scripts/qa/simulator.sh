@@ -259,7 +259,19 @@ if [[ "$native_suite" == 1 ]]; then
   phase map-panels python3 "$qa_path/map_stills.py" || qa_failed=1
   phase results python3 "$QA_ROOT/scripts/editor-test-results.py" --result "$bundle" --evidence "$QA_LAB" || qa_failed=1
   phase code-coverage xcrun xccov view --report --json "$bundle" || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 147 testPhotoPromptWaitsForActiveWindowAndRespectsCancellationOrReplacedLease testDisposablePhotosOriginalEditSaveAndReimport testEditorThroughPlatformChannels testKeychainRoundTripAndColdIdentityWithoutNetwork || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 158 \
+    testEditingOrClearingAQueryCancelsItsPendingResult \
+    testLargestTextLeavesRoomForAnInteractiveMap \
+    testProductionReaderEnforcesBothAnnouncedAndStreamedBounds \
+    testPublicServiceReaderDistinguishesBadDataFromReachability \
+    testRedirectHandlerDeclinesEvenAnHTTPSDestination \
+    testSavedVerificationReportsCachedThroughOutageThenRecovers \
+    testUnavailableStorageDuringBackoffKeepsRecoveryReason \
+    testFailedClearPreservesRecoveryDuringInvalidAndConcurrentSubmissions \
+    testUnrecognizedProviderRefusalCannotRetainAccessOrLeakArbitraryReason \
+    testMovieAltitudeErrorsOfferSpecificOptionsWithoutRawContext \
+    testOpaqueVideoLocationFailureExplainsAltitudeChoiceWithoutLeakingDetail \
+    testPhotoPromptWaitsForActiveWindowAndRespectsCancellationOrReplacedLease testDisposablePhotosOriginalEditSaveAndReimport testEditorThroughPlatformChannels testKeychainRoundTripAndColdIdentityWithoutNetwork || qa_failed=1
   # Only materialize raw simulator outputs for independent readers on this runner.
   mv "$QA_PRIVATE/native-tests.log" "$QA_LAB/native-tests.log"
   cd "$QA_ROOT"

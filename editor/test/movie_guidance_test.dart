@@ -20,6 +20,8 @@ const pin =
     "This video's location cannot be changed safely with only a map pin. In Manual editing, set Altitude along with the map location, or select Remove for latitude, longitude, and altitude together.";
 const erase =
     'This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together.';
+const point =
+    'To set altitude on this video, set a map pin or enter both latitude and longitude.';
 const timed =
     'This video has a timed metadata track, so its location cannot be changed safely. Leave Location unchanged or choose another video.';
 final edit = MetadataPatch(values: {'latitude': 15.5, 'longitude': -117.125});
@@ -116,6 +118,41 @@ void main() {
     },
   );
 
+  test('Dart rejects whole-field trailing date and offset separators while permitting multiline notes', () {
+    for (final entry in {
+      'offsetTime': '+14:00',
+      'offsetTimeDigitized': '-03:30',
+      'offsetTimeOriginal': '+00:00',
+      'movieModifyDate': '2024-02-29T00:00:00.100Z',
+      'dateTimeOriginal': '2024:02:29 00:01:02',
+      'createDate': '2024-02-29T00:00:00-04:00',
+    }.entries) {
+      MetadataPatch patch(String tail) =>
+          MetadataPatch(values: {entry.key: entry.value + tail});
+      expect(patch('').validate(), isNull, reason: entry.key);
+      for (final tail in [
+        '\r',
+        '\n',
+        '\r\n',
+        '\u2028',
+        '\u2029',
+        ' ',
+        '\t',
+        'Z',
+      ]) {
+        expect(
+          patch(tail).validate(),
+          isNotNull,
+          reason: '${entry.key} accepted ${tail.codeUnits}',
+        );
+      }
+    }
+    expect(
+      MetadataPatch(values: {'description': 'First\nSecond\n'}).validate(),
+      isNull,
+    );
+  });
+
   test('Heading advice agrees with the fractional compass limit', () {
     final issue = MetadataPatch(values: {'imageDirection': 360}).validate()!;
     expect(simplifyUserError(issue), contains('less than 360'));
@@ -126,7 +163,7 @@ void main() {
   });
 
   test('Movie location guidance is distinct from invalid coordinates', () {
-    for (final message in [pin, erase, timed]) {
+    for (final message in [pin, erase, timed, point]) {
       expect(simplifyUserError(message), isNot(contains('range')));
       expect(simplifyUserError(message).length, lessThan(46));
     }
@@ -180,6 +217,7 @@ void main() {
     (3, 1.0, pin),
     (0, 2.0, erase),
     (11, 1.0, timed),
+    (1, 1.6, point),
   ]) {
     testWidgets('Movie guidance is available from Details at $size', (t) async {
       configure(
@@ -223,7 +261,11 @@ void main() {
       final guidance = find.descendant(
         of: latest,
         matching: find.textContaining(
-          text == timed ? 'Leave Location' : 'altitude together',
+          text == timed
+              ? 'Leave Location'
+              : text == point
+              ? 'map pin'
+              : 'altitude together',
         ),
       );
       expect(guidance, findsOneWidget);

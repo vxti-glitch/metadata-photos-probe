@@ -792,6 +792,8 @@ const _pinVideo =
     "This video's location cannot be changed safely with only a map pin. In Manual editing, set Altitude along with the map location, or select Remove for latitude, longitude, and altitude together.";
 const _eraseVideo =
     'This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together.';
+const _altitudeVideo =
+    'To set altitude on this video, set a map pin or enter both latitude and longitude.';
 const _timedVideo =
     'This video has a timed metadata track, so its location cannot be changed safely. Leave Location unchanged or choose another video.';
 
@@ -806,6 +808,10 @@ const _timedVideo =
       _eraseVideo => (
         summary: 'Check location.',
         step: 'Open Manual editing and remove latitude, longitude and altitude together. You can also keep the original location.',
+      ),
+      _altitudeVideo => (
+        summary: 'Add a location.',
+        step: 'Choose a map pin or set both coordinates in Manual editing. You can also leave Altitude unchanged.',
       ),
       _timedVideo => (
         summary: 'Location is fixed.',

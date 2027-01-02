@@ -1107,7 +1107,10 @@ final class NativeMediaBridge: NSObject {
         if detail.contains("ISO location is opaque") || detail.contains("Legacy movie location is opaque") {
             return "This video's location cannot be changed safely with only a map pin. In Manual editing, set Altitude along with the map location, or select Remove for latitude, longitude, and altitude together."
         }
-        if detail.contains("Altitude-only removal") {
+        if detail.contains("Altitude requires a movie location") {
+            return "To set altitude on this video, set a map pin or enter both latitude and longitude."
+        }
+        if detail.contains("Altitude-only removal") || detail.contains("Removing a movie location also removes its altitude") {
             return "This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together."
         }
         if detail.contains("timed metadata tracks") {
