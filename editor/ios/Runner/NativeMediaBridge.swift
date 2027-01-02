@@ -1008,6 +1008,9 @@ final class NativeMediaBridge: NSObject {
         case CleanupFailure.pending:
             code = "cleanup_pending"
             message = "Project removed. Open Storage to retry clearing temporary files."
+        case NativeMediaError.sourceChanged:
+            code = "source_changed"
+            message = "The working file changed. Select the original again."
         case NativeMediaError.outputNameTaken:
             code = "name_in_use"
             message = "This filename is taken. Check Processed Media in Files before trying again."

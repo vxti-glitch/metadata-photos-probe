@@ -159,7 +159,7 @@ extension _EditorControls on _MetadataFormState {
         child: SingleChildScrollView(
           primary: false,
           padding: EdgeInsets.fromLTRB(18, landscape ? 4 : 8, 18, 6),
-          child: landscape
+          child: landscape && actions.length > 1
               ? Row(
                   children: [
                     Expanded(
@@ -278,6 +278,15 @@ extension _EditorControls on _MetadataFormState {
       final showOptions = needsOptions([current], preferred);
       final recheck = showOptions && output?.needsRecheck == true;
       final isNew = output != null && _resultIsCurrent(current);
+      if (!isNew && c.hasWorkToResume) {
+        return [
+          TextButton(
+            key: const Key('primaryresultAction'),
+            onPressed: c.busy ? null : _returnToEdit,
+            child: const Text('Back to edit'),
+          ),
+        ];
+      }
       final canExport =
           isNew &&
           (widget.controller.canExport ||

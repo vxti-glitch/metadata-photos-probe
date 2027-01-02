@@ -621,6 +621,7 @@ class EditorController extends ChangeNotifier {
         'unsupported' || 'inspection' || 'malformed' => 'ERR_UNSUPPORTED_MEDIA',
         'readback' || 'integrity' => 'ERR_MEDIA_INTEGRITY',
         'not_found' ||
+        'source_changed' ||
         'processing' ||
         'invalid_argument' ||
         'busy' ||

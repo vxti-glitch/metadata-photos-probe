@@ -936,7 +936,12 @@ class _Drive {
       await blocked(3, 'ERR_PROCESSING', 'source-changed');
       check(!c.error!.contains(name), 'current-reason');
       check(
-        find.text('Edit failed.').hitTestable().evaluate().length == 1,
+        find.text('Working file changed.').hitTestable().evaluate().length ==
+                1 &&
+            find.text('Edit failed.').evaluate().isEmpty &&
+            find.textContaining('You can retry').evaluate().isEmpty &&
+            key('openRecovery').hitTestable().evaluate().length == 1 &&
+            c.error == 'The working file changed. Skip this edit and select the original again.',
         'brief-cause',
       );
     } finally {

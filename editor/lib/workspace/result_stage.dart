@@ -78,6 +78,33 @@ extension _ResultStage on _MetadataFormState {
             name != null &&
             validOutputName(name) &&
             pending?.message == nameConflictMessage(name);
+        final changedSource =
+            pending?.canRetry == true &&
+            pending?.message == changedSourceMessage;
+        final VoidCallback? review = controller.busy
+            ? null
+            : () => BatchScreen.open(context, controller);
+        final VoidCallback? retry = controller.busy || !controller.ready
+            ? null
+            : () => controller.retryFile(current.id);
+        final reviewButton = FilledButton.tonal(
+          key: const Key('openRecovery'),
+          onPressed: review,
+          child: const Text('Review file', textAlign: TextAlign.center),
+        );
+        final checkButton = TextButton(
+          key: const Key('retrySingleEdit'),
+          onPressed: retry,
+          child: const Text(
+            'Check file and retry',
+            textAlign: TextAlign.center,
+          ),
+        );
+        final size = MediaQuery.sizeOf(context);
+        final sideBySide =
+            size.width > size.height &&
+            size.width >= 510 &&
+            MediaQuery.textScalerOf(context).scale(14) <= 18;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -86,30 +113,47 @@ extension _ResultStage on _MetadataFormState {
                   ? 'Finish the previous edit before starting a new one.'
                   : nameTaken
                   ? 'Check $name in Files → Processed Media. Move or rename it before retrying.'
+                  : changedSource
+                  ? 'Choose Skip in Recovery, then select the original again.'
                   : pending.stage == WorkStage.review
                   ? 'A copy may have been saved. Check it before starting over.'
                   : pending.stage == WorkStage.missing
                   ? 'Locate the original file to resume this edit.'
                   : 'Your original is unchanged. You can retry with the same edits or skip this file to start over.',
             ),
-            if (pending != null && (pending.canRetry || pending.canResume))
-              FilledButton.tonalIcon(
-                key: const Key('retrySingleEdit'),
-                onPressed: controller.busy || !controller.ready
-                    ? null
-                    : () => controller.retryFile(current.id),
-                icon: const Icon(CupertinoIcons.refresh),
-                label: Text(
-                  pending.canRetry ? 'Retry this edit' : 'Resume this edit',
+            if (changedSource) ...[
+              const SizedBox(height: 12),
+              if (sideBySide)
+                Row(
+                  children: [
+                    Expanded(child: reviewButton),
+                    const SizedBox(width: 8),
+                    Expanded(child: checkButton),
+                  ],
+                )
+              else ...[
+                reviewButton,
+                checkButton,
+              ],
+            ] else ...[
+              if (pending != null && (pending.canRetry || pending.canResume))
+                FilledButton.tonalIcon(
+                  key: const Key('retrySingleEdit'),
+                  onPressed: retry,
+                  icon: const Icon(CupertinoIcons.refresh),
+                  label: Text(
+                    pending.canRetry ? 'Retry this edit' : 'Resume this edit',
+                  ),
+                ),
+              TextButton(
+                key: const Key('openRecovery'),
+                onPressed: review,
+                child: const Text(
+                  'Review unfinished files',
+                  textAlign: TextAlign.center,
                 ),
               ),
-            TextButton(
-              key: const Key('openRecovery'),
-              onPressed: controller.busy
-                  ? null
-                  : () => BatchScreen.open(context, controller),
-              child: const Text('Review unfinished files'),
-            ),
+            ],
           ],
         );
       }

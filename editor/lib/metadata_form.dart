@@ -38,7 +38,8 @@ import 'camera_profiles.dart';
 import 'camera/lens_picker.dart';
 import 'camera/profile_browser.dart';
 import 'editor_controller.dart';
-import 'media_bridge.dart' show nameConflictMessage, simplifyUserError;
+import 'media_bridge.dart'
+    show changedSourceMessage, nameConflictMessage, simplifyUserError;
 import 'media_models.dart';
 import 'metadata_patch.dart';
 import 'metadata_dates.dart';

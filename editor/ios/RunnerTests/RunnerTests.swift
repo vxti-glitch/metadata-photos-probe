@@ -331,6 +331,51 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(reserved.values.first?.hasSuffix(".JPG") == true)
   }
 
+  func testChangedWorkingFileBlocksBothSidesOfWriteAndReportsRecovery() async throws {
+    for changeDuringWrite in [false, true] {
+      let provider = folder.appendingPathComponent("provider-\(changeDuringWrite).jpg")
+      let image = jpeg()
+      try image.write(to: provider)
+      let root = folder.appendingPathComponent("change-\(changeDuringWrite)", isDirectory: true)
+      let publish = folder.appendingPathComponent("copies-\(changeDuringWrite)", isDirectory: true)
+      try FileManager.default.createDirectory(at: publish, withIntermediateDirectories: false)
+      let replacement = Data("Changed local bytes".utf8)
+      let store = NativeSessionStore(authorize: {}, root: root, autoExportRoot: publish,
+        processOperation: { source, output, patch in
+          guard changeDuringWrite else {
+            XCTFail("The writer should not start on a changed input")
+            throw NativeMediaError.processing
+          }
+          let result = try await Self.verifiedCopy(source, output, patch)
+          try replacement.write(to: source, options: .atomic)
+          return result
+        })
+      let session = try await store.importFile(provider)
+      let names = try await store.reserveOutputNames(sessionIDs: [session.id])
+      let name = try XCTUnwrap(names[session.id.uuidString])
+      let local = root.appendingPathComponent(session.id.uuidString)
+      let source = local.appendingPathComponent(session.sourceName)
+      if !changeDuringWrite { try replacement.write(to: source, options: .atomic) }
+      do {
+        _ = try await store.process(sessionID: session.id, patch: CameraPatch(make: "Same", model: "Same"))
+        XCTFail("A changed input produced a copy")
+      } catch {
+        let mapped = NativeMediaBridge.flutterError(error)
+        XCTAssertEqual(mapped.code, "source_changed")
+        XCTAssertEqual(mapped.message, "The working file changed. Select the original again.")
+        XCTAssertEqual(mapped.details as? [String: String], ["stage": "source_changed"])
+      }
+      let rows = try await store.list()
+      XCTAssertEqual(rows.count, 1)
+      XCTAssertNil(rows.first?.processing)
+      XCTAssertEqual(rows.first?.reservedOutputDisplayName, name)
+      XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: local.path).contains { $0.hasPrefix("output-") })
+      XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: publish.path).isEmpty)
+      XCTAssertEqual(try Data(contentsOf: provider), image)
+      XCTAssertEqual(try Data(contentsOf: source), replacement)
+    }
+  }
+
   func testCollisionCreatedDuringProcessingKeepsReservationAndDiscardsPrivateStaging() async throws {
     let provider = folder.appendingPathComponent("late-collision.jpg")
     try jpeg().write(to: provider)

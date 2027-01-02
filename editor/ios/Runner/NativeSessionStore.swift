@@ -7,7 +7,7 @@ import ProbeCore
 
 enum NativeMediaError: Error {
     case busy, canceled, permission, invalidArgument, notFound, storage, unsupported(String), processing
-    case outputNameTaken
+    case outputNameTaken, sourceChanged
 }
 
 struct NativeProcessing: Codable, Sendable {
@@ -408,7 +408,7 @@ actor NativeSessionStore {
         if let reserved = original.reservedOutputDisplayName { try requireAvailableReservation(reserved, sessionID: sessionID) }
         guard original.inspection.kind.isImage || cameraPatch?.lens == nil else { throw NativeMediaError.invalidArgument }
         let source = try ownedFile(sessionID, name: original.sourceName)
-        guard try WholeFileDigest.sha256(source) == original.sourceSHA256 else { throw NativeMediaError.processing }
+        guard try WholeFileDigest.sha256(source) == original.sourceSHA256 else { throw NativeMediaError.sourceChanged }
         // Persist the loss of active output before starting. If processing fails
         // or the app terminates, an earlier successful result cannot be exported
         // under the new request. Prior successful files remain native history.
@@ -442,7 +442,7 @@ actor NativeSessionStore {
         try Task.checkCancellation()
         try Self.requireRegularFile(output, maximumBytes: mediaSizeLimit)
         try await authorize()
-        guard try WholeFileDigest.sha256(source) == original.sourceSHA256 else { throw NativeMediaError.processing }
+        guard try WholeFileDigest.sha256(source) == original.sourceSHA256 else { throw NativeMediaError.sourceChanged }
         guard result.integrity.status != .mismatch,
               !result.integrity.checks.contains(where: { $0.status == .failed }) else {
             let names = result.integrity.checks.filter { $0.status == .failed }.map(\.name)

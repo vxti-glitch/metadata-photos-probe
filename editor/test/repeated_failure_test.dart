@@ -145,5 +145,115 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
+    testWidgets(
+      'A changed working file needs its own recovery steps at ${displays[index].$1}',
+      (t) async {
+        configure(
+          t,
+          displays[index],
+          dark: index != 1,
+          scale: index == 0 ? 1.8 : 1,
+          reduce: index == 0,
+          bold: index == 0,
+          index: index,
+        );
+        final item = lab.source(1, null, MediaKind.png);
+        final b = _RetryJournal()
+          ..batchImportResult = [item]
+          ..reject.add(item.id)
+          ..rejectedCode = 'source_changed';
+        final c = EditorController(b);
+        addTearDown(c.dispose);
+        final layer = GlobalKey();
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: layer,
+            child: MetadataEditorApp(controller: c),
+          ),
+        );
+        await t.pumpAndSettle();
+        await press(t, 'browseFiles');
+        await press(t, 'primaryeditAction');
+        await press(t, 'primaryreviewAction');
+        final row = c.queue.single;
+        final plan = row.planId;
+        if (render) await frame(t, layer, '$index-source', folder: 'repeat');
+        const help = 'Choose Skip in Recovery, then select the original again.';
+        final summary = find.text('Working file changed.');
+        expect(summary.hitTestable(), findsOneWidget);
+        expect(
+          t.renderObject<RenderParagraph>(summary).didExceedMaxLines,
+          isFalse,
+        );
+        expect(find.text(help), findsOneWidget);
+        expect(find.textContaining('You can retry'), findsNothing);
+        expect(
+          c.error,
+          'The working file changed. Skip this edit and select the original again.',
+        );
+        expect(c.error, row.message);
+        expect(find.byKey(const Key('exportFiles')), findsNothing);
+        expect(find.byKey(const Key('shareFiles')), findsNothing);
+        expect(find.byKey(const Key('primaryresultAction')), findsOneWidget);
+        expect(
+          find.byKey(const Key('openRecovery')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(c.lastErrorCode, 'ERR_PROCESSING');
+        expect(c.canExport, isFalse);
+        expect(c.receipts, isEmpty);
+        expect(
+          t.getRect(find.byKey(const Key('retrySingleEdit'))).bottom,
+          lessThanOrEqualTo(
+            t.getRect(find.byKey(const Key('primaryresultAction'))).top,
+          ),
+        );
+        expect(row.canRetry, isTrue);
+        expect(plan, isNotNull);
+        await press(t, 'retrySingleEdit');
+        expect(row.attempt, 2);
+        expect(c.queue.single.planId, plan);
+        expect(find.text(help), findsOneWidget);
+        expect(c.canExport, isFalse);
+        await press(t, 'openRecovery');
+        expect(find.byKey(const Key('retryFailures')), findsNothing);
+        final skip = 'skip-${row.sessionId}';
+        final control = find.byKey(Key(skip));
+        if (control.evaluate().isEmpty) {
+          await t.scrollUntilVisible(
+            control,
+            110,
+            scrollable: find.byType(Scrollable).first,
+            maxScrolls: 20,
+          );
+          await t.pumpAndSettle();
+        }
+        expect(find.text(row.message!), findsOneWidget);
+        await Scrollable.ensureVisible(
+          t.element(find.byKey(Key(skip))),
+          alignment: .8,
+        );
+        await t.pumpAndSettle();
+        if (render) await frame(t, layer, '$index-explain', folder: 'repeat');
+        expect(find.byKey(Key('retry-${row.sessionId}')), findsOneWidget);
+        await press(t, skip);
+        await t.tap(find.text('Cancel').last);
+        await t.pumpAndSettle();
+        expect(row.canRetry, isTrue);
+        expect(c.canExport, isFalse);
+        await press(t, skip);
+        await t.tap(find.text('Skip file').last);
+        await t.pumpAndSettle();
+        expect(c.hasWorkToResume, isFalse);
+        expect(c.receipts, isEmpty);
+        expect(c.sessions.single.id, item.id);
+        await press(t, 'closeQueue');
+        expect(c.canExport, isFalse);
+        expect(c.error, isNull);
+        expect(t.takeException(), isNull);
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
   }
 }

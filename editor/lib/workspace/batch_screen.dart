@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_theme.dart';
 import '../components/controls.dart';
 import '../editor_controller.dart';
+import '../media_bridge.dart' show changedSourceMessage;
 import '../media_models.dart';
 import '../media_preview.dart';
 import 'save_screen.dart';
@@ -165,6 +166,10 @@ class BatchScreen extends StatelessWidget {
       final waiting = c.queueWaitingCount;
       final failed = c.queueFailedCount;
       final paused = waiting > 0;
+      final changedSource =
+          rows.length == 1 &&
+          rows.single.canRetry &&
+          rows.single.message == changedSourceMessage;
       final failure =
           c.statePersistenceError ??
           (failedSaves > 0 && c.error == 'The local media copy or session journal could not be accessed safely.'
@@ -297,7 +302,8 @@ class BatchScreen extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 700),
               child: Column(
                 children: [
-                  if (failure != null)
+                  if (failure != null &&
+                      !(changedSource && failure == changedSourceMessage))
                     ConstrainedBox(
                       constraints: BoxConstraints(
                         maxHeight: MediaQuery.sizeOf(context).height * .26,
@@ -475,40 +481,41 @@ class BatchScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          MainAction(
-                            key: Key(
-                              working
+                          if (!changedSource || working)
+                            MainAction(
+                              key: Key(
+                                working
+                                    ? (showPause
+                                          ? 'pauseBatch'
+                                          : 'processingBatch')
+                                    : key,
+                              ),
+                              label: label,
+                              icon: working && c.cancellationRequested
+                                  ? CupertinoIcons.stop
+                                  : working
                                   ? (showPause
-                                        ? 'pauseBatch'
-                                        : 'processingBatch')
-                                  : key,
+                                        ? CupertinoIcons.pause
+                                        : CupertinoIcons.hourglass)
+                                  : waiting > 0
+                                  ? CupertinoIcons.play
+                                  : failed > 0
+                                  ? CupertinoIcons.refresh
+                                  : ready > 0
+                                  ? CupertinoIcons.folder
+                                  : CupertinoIcons.check_mark,
+                              onPressed: working
+                                  ? (c.canPause ? c.pauseAfterCurrent : null)
+                                  : !available
+                                  ? null
+                                  : waiting > 0
+                                  ? c.resumeWaiting
+                                  : failed > 0
+                                  ? c.retryFailures
+                                  : ready > 0
+                                  ? exportReady
+                                  : () => Navigator.pop(context),
                             ),
-                            label: label,
-                            icon: working && c.cancellationRequested
-                                ? CupertinoIcons.stop
-                                : working
-                                ? (showPause
-                                      ? CupertinoIcons.pause
-                                      : CupertinoIcons.hourglass)
-                                : waiting > 0
-                                ? CupertinoIcons.play
-                                : failed > 0
-                                ? CupertinoIcons.refresh
-                                : ready > 0
-                                ? CupertinoIcons.folder
-                                : CupertinoIcons.check_mark,
-                            onPressed: working
-                                ? (c.canPause ? c.pauseAfterCurrent : null)
-                                : !available
-                                ? null
-                                : waiting > 0
-                                ? c.resumeWaiting
-                                : failed > 0
-                                ? c.retryFailures
-                                : ready > 0
-                                ? exportReady
-                                : () => Navigator.pop(context),
-                          ),
                           Footnote(
                             c.statePersistenceError != null
                                 ? 'Leave the app open until progress can be saved.'

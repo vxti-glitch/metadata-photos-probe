@@ -677,7 +677,13 @@ class NativeMediaBridge
 String nameConflictMessage(String name) =>
     '$name is taken. Check Files → Processed Media. Move or rename the existing file before retrying.';
 
+const changedSourceMessage =
+    'The working file changed. Skip this edit and select the original again.';
+
 String jobError(Object failure, String? reserved) {
+  if (failure is PlatformException && failure.code == 'source_changed') {
+    return changedSourceMessage;
+  }
   if (failure is PlatformException &&
       failure.code == 'name_in_use' &&
       reserved != null &&
@@ -690,6 +696,8 @@ String jobError(Object failure, String? reserved) {
 String readableError(Object error) {
   if (error is PlatformException) {
     switch (error.code) {
+      case 'source_changed':
+        return 'The working file changed. Select the original again.';
       case 'canceled':
         return 'Operation canceled. Your original is unchanged.';
       case 'permission':
@@ -846,6 +854,7 @@ String simplifyUserError(String message) {
     return 'An unexpected issue occurred. Please check your inputs and try again.';
   }
 
+  if (trimmed == changedSourceMessage) return 'Working file changed.';
   final guidance = movieLocationHelp(trimmed);
   if (guidance != null) return guidance.summary;
   if (trimmed == 'Latitude and Longitude must both be provided together.' ||
