@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'catalog_recovery_test.dart' show openProject;
+import 'catalog_recovery_test.dart' show openProject, InterruptedLibrary;
 import 'preferences_test.dart' show PreferredLab;
 import 'qa/matrix.dart' show frame, press;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
@@ -11,6 +11,32 @@ import 'qa/visual_windows.dart' show prepareEditorAssets;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(prepareEditorAssets);
+  testWidgets(
+    'synchronous catalog interruption on a retained project still applies the default credit',
+    (t) async {
+      final b = PreferredLab(1);
+      final library = InterruptedLibrary();
+      final (c, _) = await openProject(
+        t,
+        b,
+        saved: true,
+        preset: true,
+        cameras: library,
+      );
+      expect(library.interrupted, isTrue);
+      expect(find.textContaining('camera catalog'), findsOneWidget);
+      expect(find.textContaining('Default preset · Byline'), findsOneWidget);
+      await press(t, 'processCopy');
+      expect(b.calls, isEmpty);
+      await press(t, 'primaryreviewAction');
+      expect(b.calls, hasLength(1));
+      final pending = c.queue.single;
+      expect(pending.patch.values['artist'], 'Creator');
+      expect(pending.patch.removals, containsAll(['latitude', 'longitude']));
+      expect(pending.reservedName, 'Day_0001.HEIC');
+      expect(t.takeException(), isNull);
+    },
+  );
   for (final fixed in [true, false]) {
     testWidgets(
       'opening an old result for a new edit respects location removal, preset=$fixed',

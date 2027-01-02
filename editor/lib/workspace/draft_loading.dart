@@ -180,9 +180,7 @@ extension _DraftLoading on _MetadataFormState {
     if (ids.isEmpty) return;
     Map<String, String>? stems;
     final options = _nameOptions;
-    if (options.style != NamingStyle.camera ||
-        options.prefix.isNotEmpty ||
-        options.suffix.isNotEmpty) {
+    if (!options.usesAutomaticStem) {
       try {
         stems = options.plan(_sources, random, DateTime.now());
       } on FormatException catch (e) {

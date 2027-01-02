@@ -279,14 +279,26 @@ class _MetadataFormState extends State<MetadataForm>
       _apply(patch, notify: false);
     }
 
+    List<CameraProfile> combine(List<CameraProfile> builtIn) {
+      if (!mounted) return const [];
+      try {
+        return widget.controller.cameras.all(builtIn);
+      } catch (_) {
+        // A failed merge must still prepare the filename and fixed presets.
+        // Cached loads can invoke this callback synchronously.
+        _catalogUnavailable = true;
+        return const [];
+      }
+    }
+
     catalog = loadCameraProfiles()
         .then(
-          widget.controller.cameras.all,
+          combine,
           onError: (Object failure) {
             // Camera data is optional. A failed bundle lookup must not bypass
             // privacy defaults, independent presets or filename reservations.
             if (mounted) _catalogUnavailable = true;
-            return widget.controller.cameras.all(const []);
+            return combine(const []);
           },
         )
         .then((profiles) async {
@@ -304,11 +316,22 @@ class _MetadataFormState extends State<MetadataForm>
             setState(() {
               _preparingDraft = false;
               _defaultIssue = 'Some editing defaults could not be loaded. Review the proposed changes.';
-              formError = _defaultIssue;
-              if (widget.fillAvailableSpace && profileBaseline == null) {
-                _initializeValues(datesOnly: true);
+              // The full editor already shows this at the top and in Review.
+              if (!widget.fillAvailableSpace) formError = _defaultIssue;
+              if (widget.fillAvailableSpace) {
+                // A late failure must not reset a fixed preset or silently
+                // replace an unreserved name pattern with a random name.
+                if (profileBaseline == null && _presetId == null) {
+                  _initializeValues(datesOnly: true);
+                }
+                _applyLocationDefault();
+                if (_draftNames.isEmpty &&
+                    widget.controller.bridge is NamedCopies &&
+                    !_nameOptions.usesAutomaticStem) {
+                  _nameFailure =
+                      'Check the filename pattern before processing.';
+                }
               }
-              if (widget.fillAvailableSpace) _applyLocationDefault();
             });
           }
           return <CameraProfile>[];

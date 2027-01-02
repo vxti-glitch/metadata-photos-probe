@@ -13,13 +13,16 @@ import 'workspace_recovery_test.dart' show open;
 
 class _Interrupt extends EditorController {
   _Interrupt(super.bridge);
-  bool rejectReview = false, rejectStart = false;
+  bool rejectReview = false, rejectStart = false, rejectPreparation = false;
   @override
   Future<Map<String, String>> reserveOutputNames(
     List<String> ids, {
     bool background = false,
     Map<String, String>? stems,
   }) async {
+    if (rejectPreparation && background) {
+      throw const FormatException('Initial name reservation interrupted.');
+    }
     if (rejectReview && !background) {
       throw const FormatException('Review interrupted.');
     }
@@ -101,6 +104,65 @@ Future<void> rename(WidgetTester t, String prefix) async {
 }
 
 void main() {
+  testWidgets(
+    'interrupted preparation keeps a fixed preset and requires filename repair',
+    (t) async {
+      final b = PreferredLab(2);
+      final c = _Interrupt(b);
+      addTearDown(c.dispose);
+      await c.initialize();
+      await c.savePreset('Credit', MetadataPatch(values: {'artist': 'Signed'}));
+      await c.changePreference('preset', c.presets.single.id);
+      await c.changePreference('removeLocation', true);
+      c.rejectPreparation = true;
+      await draft(t, b, controller: c);
+      expect(b.calls, isEmpty);
+      expect(find.textContaining('Some editing defaults'), findsOneWidget);
+      expect(find.textContaining('Default preset · Credit'), findsOneWidget);
+      expect(find.byKey(const Key('processCopy')), findsNothing);
+      expect(t.takeException(), isNull);
+      c.rejectPreparation = false;
+      await tap(t, 'repairNames');
+      await tap(t, 'saveNames');
+      await tap(t, 'processCopy');
+      expect(b.calls, isEmpty);
+      await tap(t, 'primaryreviewAction');
+      expect(b.calls, hasLength(2));
+      expect(
+        c.queue.map((q) => q.reservedName),
+        orderedEquals(['Day_0001.HEIC', 'Day_0002.HEIC']),
+      );
+      for (final item in c.queue) {
+        expect(item.patch.values['artist'], 'Signed');
+        expect(item.patch.removals, containsAll(['latitude', 'longitude']));
+      }
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'early name interruption without a preset keeps the draft editable and blocks an unreviewed copy',
+    (t) async {
+      final b = PreferredLab(1);
+      final c = _Interrupt(b);
+      addTearDown(c.dispose);
+      await c.initialize();
+      c.rejectPreparation = true;
+      await draft(t, b, controller: c);
+      expect(b.calls, isEmpty);
+      expect(find.textContaining('Some editing defaults'), findsOneWidget);
+      expect(find.byKey(const Key('processCopy')), findsNothing);
+      c.rejectPreparation = false;
+      await tap(t, 'repairNames');
+      await tap(t, 'saveNames');
+      await tap(t, 'processCopy');
+      expect(b.calls, isEmpty);
+      await tap(t, 'primaryreviewAction');
+      expect(c.queue.single.reservedName, 'Day_0001.HEIC');
+      expect(c.queue.single.patch.values, isNotEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
   testWidgets(
     'Changed reservation holds quick batch until the new name is reviewed',
     (t) async {

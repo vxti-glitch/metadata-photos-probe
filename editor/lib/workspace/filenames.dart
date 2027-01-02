@@ -110,6 +110,10 @@ class NameOptions {
   final NamingStyle style;
   final String prefix, suffix, template;
   final int start, padding;
+
+  bool get usesAutomaticStem =>
+      style == NamingStyle.camera && prefix.isEmpty && suffix.isEmpty;
+
   Map<String, Object> toMap() => {
     'style': style.name,
     'prefix': prefix,
