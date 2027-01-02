@@ -107,6 +107,43 @@ void main() {
     );
   }
 
+  for (final reset in [true, false]) {
+    test(
+      'A new request wins after a pending update is canceled by reset $reset',
+      () async {
+        final b = _UpdateLab();
+        final c = await open(b);
+        final old = c.updateNotifications(true);
+        await Future<void>.delayed(Duration.zero);
+        if (reset) {
+          await c.resetPreferences();
+        } else {
+          await c.updateNotifications(false);
+        }
+        expect(c.checkingUpdate, isFalse);
+        final current = c.updateNotifications(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(b.pendingVersions, hasLength(2));
+        b.pendingVersions.first.completeError(const FormatException('offline'));
+        await old;
+        expect(c.checkingUpdate, isTrue);
+        expect(c.release, isNull);
+        expect(b.editorState.containsKey('updateChecked'), isFalse);
+        b.pendingVersions.last.complete(
+          PublishedBuild.read({'state': 'published', 'tag': '2.0.1+31'}),
+        );
+        await current;
+        expect(c.showUpdate, isTrue);
+        expect(c.checkingUpdate, isFalse);
+        expect(b.editorState.containsKey('updateChecked'), isTrue);
+        await c.resetPreferences();
+        expect(c.release, isNull);
+        expect(c.showUpdate, isFalse);
+        expect(b.editorState.containsKey('updateChecked'), isFalse);
+      },
+    );
+  }
+
   test('An interrupted update request stays retryable and a saved dismissal is per build', () async {
     final b = _UpdateLab();
     final c = await open(b);

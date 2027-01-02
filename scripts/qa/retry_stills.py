@@ -55,6 +55,20 @@ CASES = (
         for v in ("missing camera", "incompatible default")
     ),
     "undo_review_test.dart::Adjusted names require review until the exact other reservation is restored",
+    *(
+        f"journal_boundaries_test.dart::A new request wins after a pending update is canceled by reset {v}"
+        for v in ("true", "false")
+    ),
+    *(
+        f"undo_review_test.dart::Confirm a name collision before processing, initial {v}"
+        for v in ("true", "false")
+    ),
+    "saved_input_edges_test.dart::Require agreement between GPS tag components and their references",
+    "saved_input_edges_test.dart::Quarantine invalid, repeated and excess places with no change on reopening",
+    "saved_input_edges_test.dart::Reject impossible capture and sampling constraints before drawing",
+    "saved_input_edges_test.dart::Resampling replaces stale hardware tags but respects an explicit keep",
+    "saved_input_edges_test.dart::Recover a single historic preset record and isolate a damaged queue",
+    "saved_input_edges_test.dart::Batch counts distinguish waiting rows from files needing attention",
 )
 SIZES = {
     "last-retry-1": (563, 1001),

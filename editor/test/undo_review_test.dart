@@ -138,6 +138,31 @@ void main() {
     );
   }
 
+  for (final initial in [true, false]) {
+    testWidgets(
+      'Confirm a name collision before processing, initial $initial',
+      (t) async {
+        final b = _ConflictingNames()..conflict = initial;
+        final c = await names.draft(t, b);
+        final warning = find.textContaining('adjusted filenames');
+        if (!initial) {
+          expect(warning, findsNothing);
+          b.conflict = true;
+          await names.rename(t, 'Day_trip_');
+        }
+        expect(b.reservedOutputNames.values.first, endsWith('0001-2.HEIC'));
+        final requested = b.reservedOutputNames.values.toList();
+        await names.tap(t, 'processCopy');
+        expect(b.calls, isEmpty);
+        expect(warning, findsWidgets);
+        await names.tap(t, 'primaryreviewAction');
+        expect(c.queue.map((q) => q.reservedName), requested);
+        expect(b.calls, hasLength(2));
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'Adjusted names require review until the exact other reservation is restored',
     (t) async {
