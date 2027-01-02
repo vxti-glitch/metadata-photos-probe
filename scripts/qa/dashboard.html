@@ -70,6 +70,7 @@ pre{margin:0;white-space:pre-wrap;max-height:420px;overflow:auto}
 select,input{font:inherit;background:var(--white);color:var(--ink);border:1px solid #b3c1d2;padding:9px 12px;border-radius:9px;max-width:100%}
 input{flex:1;min-width:10em}
 .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(202px,100%),1fr));gap:15px}
+.gallery.pair{max-width:650px;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:22px}
 .gallery.clips{grid-template-columns:repeat(auto-fill,minmax(min(254px,100%),1fr))}
 figure{margin:0;background:#ecf1f6;padding:10px}
 figure img,video{display:block;object-fit:contain;width:100%;height:355px}
@@ -112,26 +113,40 @@ const opts=(id,first,vals)=>html(id,'<option value="">'+esc(first)+'</option>'+u
 const file=s=>s.split('/').map(encodeURIComponent).join('/');
 const failed=[...Object.entries(R.windows.stages||{}).filter(([,stage])=>stage.passed!==true).map(([name])=>'Windows / '+name),...R.lanes.filter(j=>j.status!=='success').map(j=>'Apple / '+j.name)];
 html('hero','<div class="banner"><div><div class="eyebrow">'+esc(C.target)+' / '+esc(C.mode)+' · '+esc(C.start.substring(0,16).replace('T',' '))+' UTC</div><h1>Quality review <span style="color:#657389">'+esc(S.version)+'</span></h1><p class="muted">'+esc(S.branch)+' · <code title="'+esc(S.sha)+'">'+esc(S.sha.slice(0,12))+'</code> '+(S.dirty?badge('Local edits','warn'):'')+'</p></div><div class="stamp '+(R.passed?'good':'bad')+'">'+(R.passed?'Selected checks passed':'Failed or incomplete')+'</div></div>'+
-'<div class="grid">'+kpi('Named cases',count(N.unique),count(N.executions)+' executions across all layers')+kpi('Passed',count(N.passed),count(N.failed)+' failed · '+count(N.skipped)+' skipped')+kpi('Simulators',count(R.lanes.filter(j=>j.runtime!=='—').length),count(R.lanes.length)+' Apple jobs recorded')+kpi('Captures',count(R.screens.length),count(R.clips.length)+' recordings · '+count(sum(R.clips,'decoded'))+' frames decoded')+'</div>'+(failed.length?'<div class="call"><strong>Check failed</strong> · '+esc(failed.join(' · '))+'</div>':'')+(C.error?'<div class="call">'+esc(C.error)+'</div>':''));
+'<div class="grid">'+kpi('Named cases',count(N.unique),count(N.executions)+' executions across all layers')+kpi('Passed',count(N.passed),count(N.failed)+' failed · '+count(N.skipped)+' skipped')+kpi('Device pairs',count(R.configurations.length),count(R.lanes.length)+' Apple jobs recorded')+kpi('Captures',count(R.screens.length),count(R.clips.filter(x=>x.path).length)+' recordings · '+count(sum(R.clips,'decoded'))+' frames decoded')+'</div>'+(failed.length?'<div class="call"><strong>Check failed</strong> · '+esc(failed.join(' · '))+'</div>':'')+(C.error?'<div class="call">'+esc(C.error)+'</div>':''));
 html('tests','<h2>Execution layers</h2><p>Each repeat counts once in its layer. A case can run in multiple environments.</p>'+table(['Layer','Distinct','Passed','Failed','Skipped'],Object.entries(R.totals).map(([k,v])=>[esc(k),count(v.unique),count(v.passed),count(v.failed),count(v.skipped)]))+
 '<details><summary>Local checks and timings</summary>'+table(['Stage','Status','Seconds'],Object.entries(R.windows.stages||{}).map(([n,s])=>[esc(n),pass(s.passed),esc(s.seconds)]))+'</details>'+dump('Build provenance',C));
 html('coverage','<h2>Line coverage</h2><p>Each tool uses its own instrumented source set.</p>'+table(['Measured scope','Covered lines'],Object.entries(R.coverage).map(([k,d])=>[esc(k),'<div class="score">'+(d.covered*100/d.lines).toFixed(2)+'% · '+count(d.covered)+' / '+count(d.lines)+'<meter min="0" max="'+Number(d.lines)+'" value="'+Number(d.covered)+'"></meter></div>']))+'<div class="call">'+esc(V.recommendation||'Device qualification pending. Automated checks do not establish sideload or physical performance.')+'</div>'+dump('Environment',R.windows.environment||{})+'<p><a href="QA-COVERAGE.md">Uncovered files and lines →</a></p>');
 html('devices','<div class="row between"><h2>Apple execution</h2>'+gh(W.html_url,W.id?'Actions run '+W.id:'')+'</div><p>'+esc(R.repository)+' · '+(sum(W.jobs||[],'seconds')/60).toFixed(1)+' job minutes recorded across all runners</p>'+table(['Job','Mode','macOS','Xcode','Device','iOS','Time','Status'],R.lanes.map(j=>[gh(j.url,j.name),esc(j.mode),esc(j.os),esc(j.xcode),esc(j.model),esc(j.runtime),esc(j.seconds)+' s',pass(j.status==='success')]))+R.lanes.map(j=>dump(j.name+' · phases, measurements and diagnostic limits',j)).join(''));
 let issues=V.bugs||[];
-html('review','<h2>Engineering review</h2><p>'+esc(V.recommendation||'Findings require review against the actual evidence.')+'</p>'+list(V.readiness)+list(V.findings)+list(V.limitations)+'<div class="tools"><select id="sev" aria-label="Defect severity"></select></div><div id="bugs"></div>');
+const block=V.limits||[], sessions=V.journeys||[], obs=R.inspections;
+const links=Object.entries(R.documents).map(([k,p])=>'<a href="'+file(p)+'">'+esc(k)+' →</a>').join('');
+const impact=uniq(issues.map(r=>r.severity)).map(k=>badge(k+' · '+issues.filter(r=>r.severity===k).length,'')).join(' ');
+html('review','<div class="row between"><h2>Engineering review</h2>'+badge(count(issues.filter(r=>r.status==='FIXED AND RETESTED').length)+' of '+count(issues.length)+' retested')+'</div><p>'+esc(V.recommendation||'Findings require review against the actual evidence.')+'</p>'+
+(links?'<div class="tools">'+links+'</div>':'')+
+(sessionTable())+
+(V.readiness?.length?'<h3>Readiness by area</h3>'+list(V.readiness):'')+
+(block.length?'<h3>Outside automated coverage</h3>'+table(['Check','Evidence limit','Remaining work'],block.map(r=>[esc(r.area),badge(r.status,'warn'),esc(r.next)])):'')+
+list(V.findings)+list(V.limitations)+'<h3>Defect register</h3><p>'+impact+'</p><div class="tools"><select id="sev" aria-label="Defect severity"></select><input id="issuesq" type="search" aria-label="Find a defect" placeholder="Find a defect or test"><span role="status" id="issueCount"></span></div><div id="bugs"></div>');
+function sessionTable(){return sessions.length?'<h3>Customer journeys</h3>'+table(['Scenario','Evidence','Observed outcome'],sessions.map(row=>[esc(row.name),esc(row.layer),esc(row.result)])):''}
 opts('sev','All severities',issues.map(r=>r.severity));
-function bugs(){const b=issues.filter(r=>!$('sev').value||r.severity===$('sev').value);html('bugs',b.length?b.map(r=>dump(r.id+' · '+r.severity+' · '+r.title+' · '+r.status,r)).join(''):'<p class="muted">No adjudicated entries for this filter.</p>')}
-$('sev').onchange=bugs;bugs();
+function bugs(){
+ const q=$('issuesq').value.trim().toLowerCase();
+ const b=issues.filter(r=>(!$('sev').value||r.severity===$('sev').value)&&[r.id,r.test,r.screen,r.title,r.status].join(' ').toLowerCase().includes(q));
+ $('issueCount').textContent=count(b.length)+' matches';
+ html('bugs',b.length?b.map(r=>'<details><summary>'+esc(r.id+' · '+r.severity+' · '+r.title+' · '+r.status)+'</summary>'+table(['Finding','Evidence'],Object.entries(r).filter(([k])=>!['title','id','before','after','severity','source','status'].includes(k)).map(([k,v])=>[esc(k),esc(v)]))+(r.before?'<a href="#evidence-'+esc(r.id)+'">See comparison ↓</a>':'')+'</details>').join(''):'<p class="muted">No entries for this filter.</p>')
+}
+$('sev').onchange=bugs;$('issuesq').oninput=bugs;bugs();
 opts('env','All layers',R.cases.map(r=>r.layer));opts('state','All outcomes',R.cases.map(r=>r.result));
 function cases(){const q=$('q').value.toLowerCase(),rows=R.cases.filter(r=>(!$('env').value||$('env').value===r.layer)&&(!$('state').value||$('state').value===r.result)&&[r.feature,r.suite,r.case].join(' ').toLowerCase().includes(q));$('found').textContent=count(rows.length)+' entries';html('records',table(['Layer','Suite','Feature','Test','Result'],rows.map(r=>[esc(r.layer),esc(r.suite),esc(r.feature),esc(r.case.split('::').pop()),badge(r.result,r.result==='passed'?'good':'bad')])))}
 ['q','env','state'].forEach(id=>$(id).oninput=cases);cases();
 html('media','<h2>Media, recovery and performance</h2><p>Independent reader totals and measured events stay separate from test counts.</p>'+Object.entries(R.checks).map(([k,d])=>dump(k+' · '+Object.keys(d).slice(0,5).join(', '),d)).join('')+dump('Local metrics and fixture controls',{controls:R.windows.stages?.corpus,...R.measurements})+dump('Recorded journey markers',R.journeys));
 function fig(path,title){return '<figure><a href="'+file(path)+'"><img loading="lazy" src="'+file(path)+'" alt="'+esc(title)+'"></a><figcaption>'+esc(title)+'</figcaption></figure>'}
-$('reviewed').textContent=(V.visual||[]).length+' review entries. '+count(sum(R.clips,'selected'))+' selected frames. Capture totals below are independent of personal review.';
+$('reviewed').textContent=count(obs.screenshots)+' stills and '+count(obs.recordings)+' recordings reviewed using '+count(obs.samples)+' samples. '+count(R.screens.length)+' stills captured and '+count(sum(R.clips,'selected'))+' frames selected. These totals are for this run.';
 if(R.pixels?.checked)$('reviewed').textContent+=' Windows compared '+R.pixels.checked+' deterministic renders with reviewed '+R.pixels.baseline.slice(0,10)+'. '+R.pixels.changed.length+' changed.';
-html('compare',(V.comparisons||[]).map(r=>'<h3>'+esc(r.name)+'</h3><div class="gallery">'+fig(r.before,'Before')+fig(r.after,'After')+'</div>').join('')+(V.visual||[]).map(r=>dump(r.name+' · '+r.outcome,r)).join(''));
+html('compare',(V.comparisons||[]).map(r=>'<h3 id="evidence-'+esc(r.name.split(' ')[0])+'">'+esc(r.name)+'</h3><div class="gallery pair">'+fig(r.before,'Before')+fig(r.after,'After')+'</div>').join('')+(V.visual||[]).map(r=>dump(r.name+' · '+r.outcome,r)).join(''));
 opts('lane','All devices',R.screens.map(s=>s.where));opts('screen','All groups',R.screens.map(s=>s.suite));
-function gallery(){const show=s=>(!$('lane').value||$('lane').value===s.where)&&(!$('screen').value||$('screen').value===s.suite)&&s.name.includes($('filter').value.toLowerCase());
+function gallery(){const show=s=>(!$('lane').value||$('lane').value===s.where)&&(!$('screen').value||$('screen').value===s.suite)&&s.name.toLowerCase().includes($('filter').value.toLowerCase());
 const choices=R.screens.filter(show).sort((a,b)=>a.name.localeCompare(b.name));
 html('images',choices.map(s=>fig(s.path,s.where+' · '+s.name)).join(''));html('movies',R.clips.filter(s=>s.path&&show({...s,suite:s.name})).map(s=>'<figure><video controls preload="none" muted playsinline aria-label="'+esc(s.name)+'" src="'+file(s.path)+'"></video><figcaption>'+esc(s.where+' · '+s.name+' · '+s.seconds+'s · '+s.decoded+' frames')+(s.inspection?' · <a href="'+file(s.inspection)+'">timing</a>':'')+'</figcaption></figure>').join(''))}
 ['filter','lane','screen'].forEach(id=>$(id).oninput=gallery);gallery();

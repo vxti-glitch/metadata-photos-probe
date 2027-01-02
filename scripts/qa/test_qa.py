@@ -630,6 +630,20 @@ class Isolation(Scratch):
             self.assertCountEqual(re.findall(r"'(\w+)'", declaration[1]), modes)
         self.assertIn("Diagnostics", controller.REMOTE_MODES)
         self.assertIn("Controls", controller.REMOTE_MODES)
+        self.assertIn("Core", controller.REMOTE_MODES)
+        self.assertEqual(
+            {j["lane"] for j in matrix("Core")["include"]}, {"native", "simulator"}
+        )
+        self.assertEqual(
+            re.findall(
+                r"'(\w+)'",
+                re.search(
+                    r"ValidateSet\(([^)]+)\)",
+                    (local.ROOT / "run-qa.ps1").read_text(encoding="utf8"),
+                )[1],
+            ),
+            ["Everything"],
+        )
 
     def test_upgrade_adapter_requires_distinct_builds(self):
         job = matrix("Upgrade")["include"][0]
@@ -1302,6 +1316,52 @@ class Events(Scratch):
         self.assertEqual(sorted(labels), sorted(set(labels)))
         self.assertIn("presentation", labels)
         self.assertIn("presentation-26", labels)
+
+    def test_review_counts_only_attributed_visible_media(self):
+        import report
+
+        shots = [{"path": "one.png"}, {"path": "other.png"}]
+        clips = [{"path": "one.mp4", "selected": 8, "decoded": 140}]
+
+        def count(*rows):
+            return report.inspection_counts({"visual": list(rows)}, shots, clips)
+
+        self.assertEqual(count()["recordings"], 0)
+        entry = dict(
+            name="A",
+            outcome="Read the update alert",
+            screens=["one.png"],
+            clips=["one.mp4"],
+            frames={"one.mp4": 8},
+        )
+        other = dict(entry, name="B", frames={"one.mp4": 1})
+        self.assertEqual(
+            count(entry, other),
+            dict(observations=2, screenshots=1, recordings=1, samples=8),
+        )
+        for change in [
+            dict(name=""),
+            dict(outcome=" "),
+            dict(screens=["missing.png"]),
+            dict(clips=[]),
+            dict(frames={}),
+            dict(frames={"one.mp4": 9}),
+            dict(frames={"one.mp4": True}),
+        ]:
+            self.assertRaises(ValueError, count, entry | change)
+        self.assertRaises(ValueError, count, entry, entry)
+        for path in (
+            "QA-SUMMARY.md",
+            "../notes.md",
+            "QA-OPEN.cmd",
+            "https://external.example",
+        ):
+            self.assertRaises(
+                ValueError, report.verified_links, self.d, dict(links={"More": path})
+            )
+        (self.d / "QA-SUMMARY.md").write_text("Reviewed", encoding="ascii")
+        ok = {"Read": "QA-SUMMARY.md"}
+        self.assertEqual(report.verified_links(self.d, dict(links=ok)), ok)
 
     def test_report_does_not_inherit_stale_success(self):
         import report

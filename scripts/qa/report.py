@@ -82,6 +82,54 @@ def lane_label(lane, host):
     return lane
 
 
+def inspection_counts(review, screens, clips):
+    """Count explicit observations only. A list of generated files isn't a verdict."""
+    paths = {s["path"] for s in screens}
+    videos = {c["path"]: c for c in clips if c["path"]}
+    frame_sets, images = {}, set()
+    titles = set()
+    for entry in review.get("visual", []):
+        label = entry["name"].strip()
+        if not label or not entry["outcome"].strip() or label in titles:
+            raise ValueError("Need distinct review titles and observations")
+        titles.add(label)
+        for p in entry.get("screens", []):
+            if p not in paths:
+                raise ValueError("Visual review names absent screenshot")
+            images.add(p)
+        seen = entry.get("frames", {})
+        if set(seen) != set(entry.get("clips", [])):
+            raise ValueError("Record how many selected frames were reviewed per clip")
+        for p, n in seen.items():
+            if (
+                p not in videos
+                or type(n) is not int
+                or not 0 < n <= videos[p]["selected"]
+            ):
+                raise ValueError("Visual review exceeds available samples")
+            # Multiple notes about a clip may refer to the same selected frames.
+            frame_sets[p] = max(n, frame_sets.get(p, 0))
+    return dict(
+        screenshots=len(images),
+        recordings=len(frame_sets),
+        samples=sum(frame_sets.values()),
+        observations=len(titles),
+    )
+
+
+def verified_links(folder, review):
+    links = review.get("links", {})
+    for name, path in links.items():
+        if not name.strip() or not re.fullmatch(
+            r"QA-[A-Z0-9-]+\.(md|csv|json|html)", path
+        ):
+            raise ValueError("Expected a named local QA document")
+        p = folder / path
+        if not p.is_file() or p.is_symlink() or relative(folder, p) != path:
+            raise ValueError("Review document missing")
+    return links
+
+
 def compile_results(folder):
     campaign = load(folder / "campaign.json")
     src = campaign["source"]
@@ -307,14 +355,15 @@ def compile_results(folder):
         )
         if len(prior) == 12:
             break
-    unique_screens = {s["path"] for s in screens}
-    unique_clips = {s["path"] for s in clips if s["path"]}
-    for entry in reviewed.get("visual", []):
-        if (
-            not set(entry.get("screens", [])) <= unique_screens
-            or not set(entry.get("clips", [])) <= unique_clips
-        ):
-            raise ValueError("Visual review names absent evidence")
+    observations = inspection_counts(reviewed, screens, clips)
+    documents = verified_links(folder, reviewed)
+    configurations = sorted(
+        {
+            (j["model"], j["runtime"])
+            for j in lanes
+            if j["model"] not in (None, "—", "") and j["runtime"] not in (None, "—", "")
+        }
+    )
     for obj in reviewed.get("comparisons", []):
         for lab in ("before", "after"):
             p = folder / obj[lab]
@@ -374,6 +423,9 @@ def compile_results(folder):
         journeys=events,
         measurements=highlights,
         history=prior,
+        inspections=observations,
+        configurations=configurations,
+        documents=documents,
         review=reviewed,
         phone=PHONE,
     )
@@ -423,6 +475,10 @@ def markdown(folder, r):
             for k, v in r["windows"].get("stages", {}).items()
         ],
     )
+    if r["documents"]:
+        report += "\n\n## Supporting evidence\n\n" + " · ".join(
+            f"[{text(k)}]({p})" for k, p in r["documents"].items()
+        )
     if r["workflow"]:
         report += (
             "\n\n[GitHub Actions]("
@@ -478,6 +534,8 @@ def markdown(folder, r):
         "# Recorded environments\n\n"
         + header
         + "\n\n"
+        + str(len(r["configurations"]))
+        + " distinct device and runtime pairs. Each lane is shown separately.\n\n"
         + mdtable(
             ["Lane", "macOS", "Xcode", "Device", "Runtime", "Job", "Seconds"],
             [
@@ -542,15 +600,27 @@ def markdown(folder, r):
             3,
             f"Windows · {comparison['checked']} deterministic 2× RGBA renders vs reviewed {comparison['baseline'][:10]}. Changes requiring inspection · {', '.join(comparison['changed']) or 'none'}. This comparison does not count as a new visual inspection.",
         )
+    obs = r["inspections"]
+    visual.insert(
+        2,
+        f"Reviewed {obs['screenshots']:,} of {len(r['screens']):,} captured stills and {obs['recordings']} recordings using {obs['samples']:,} selected frames. These are unique evidence paths within this run. A sample only supports a conclusion about the frames examined.",
+    )
     for v in review.get("visual", []):
         visual += [
             "## " + v["name"],
             "\n".join(
                 "- **" + k + "** " + text(value)
                 for k, value in v.items()
-                if k != "name"
+                if k not in {"name", "screens", "frames", "clips"}
             ),
         ]
+        visual.append(
+            f"{len(v.get('screens',[]))} stills · {len(v.get('clips',[]))} recordings · {sum(v.get('frames',{}).values())} sampled frames"
+        )
+    if review.get("visual"):
+        visual.append(
+            "[Complete file lists per observation](QA-STATUS.json) · review.visual"
+        )
     if not review.get("visual"):
         visual.append("Visual judgment pending. No personal review credited.")
     out(folder, "QA-VISUAL-REVIEW.md", "\n\n".join(visual))
