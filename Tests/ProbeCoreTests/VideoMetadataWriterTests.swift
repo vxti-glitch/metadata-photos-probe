@@ -905,6 +905,134 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertEqual(inspected["longitude"], "-122.4194")
     }
 
+    private func legacyPoint(_ point: String, extra: Data = Data()) -> Data {
+        let bytes = Data(point.utf8)
+        let body = word(UInt32(bytes.count) << 16) + bytes + extra
+        return word(UInt32(body.count + 8)) + word(0xa978797a) + body
+    }
+
+    private func indexedPoint(_ point: String, dataType: UInt32 = 1) -> Data {
+        let identifier = Data(VideoMetadataFields.locationKey.utf8)
+        let keys = box("keys", word(0) + word(1) + box("mdta", identifier))
+        let data = box("data", word(dataType) + word(0) + Data(point.utf8))
+        let item = word(UInt32(data.count + 8)) + word(1) + data
+        let handler = box("hdlr", word(0) + word(0) + Data("mdta".utf8) + Data(repeating: 0, count: 13))
+        return box("meta", handler + keys + box("ilst", item))
+    }
+
+    func testAltitudeRemovalProofIncludesLegacyAndAlternateTuples() throws {
+        let removal = RemovalEvidence(MetadataPatch(removals: ["altitude"]))
+        let flat = "+12.125-034.5/"
+        let elevated = "+12.125-034.5+41.5/"
+        let fields = indexedPoint(flat)
+        XCTAssertNoThrow(try removal.verify(fields + box("udta", legacyPoint(flat))))
+        XCTAssertThrowsError(try removal.verify(indexedPoint(elevated)))
+        XCTAssertThrowsError(try removal.verify(indexedPoint(flat, dataType: 21)))
+        XCTAssertThrowsError(try removal.verify(indexedPoint(flat + "\n")))
+        XCTAssertThrowsError(try removal.verify(indexedPoint("+95.0-182.0/")))
+        XCTAssertThrowsError(try RemovalEvidence(MetadataPatch(removals: ["latitude", "longitude"])).verify(fields))
+        for other in [legacyPoint(elevated), legacyPoint(flat, extra: legacyPoint(elevated)),
+                      legacyPoint(""), box("loci", Data([0, 1, 2]))] {
+            let udta = box("udta", other)
+            for record in [udta, box("trak", udta), box("trak", box("mdia", udta))] {
+                XCTAssertThrowsError(try removal.verify(fields + record))
+            }
+        }
+    }
+
+    func testMapPinCannotDiscardAnUnrequestedMovieAltitude() async throws {
+        let flat = "+12.125-034.5/"
+        let elevated = "+12.125-034.5+41.5/"
+        let pin = MetadataPatch(values: ["latitude": .number(8), "longitude": .number(20)])
+        let conflicting = indexedPoint(flat) + legacyPoint(elevated)
+        let samples = [
+            structuralMovie(userData: conflicting),
+            structuralMovie(userData: legacyPoint(flat) + legacyPoint(elevated)),
+            structuralMovie(userData: legacyPoint(flat, extra: legacyPoint(elevated))),
+            structuralMovie(userData: legacyPoint("opaque")),
+            structuralMovie(userData: indexedPoint("opaque")),
+            structuralMovie(userData: indexedPoint(elevated, dataType: 21)),
+            structuralMovie(userData: indexedPoint(flat), mediaUserData: indexedPoint(elevated)),
+        ]
+        for bytes in samples {
+            let original = directory.appendingPathComponent(UUID().uuidString + ".mov")
+            let output = directory.appendingPathComponent(UUID().uuidString + ".mov")
+            try bytes.write(to: original)
+            do {
+                _ = try await VideoMetadataWriter.write(source: original, output: output, patch: pin)
+                XCTFail("A partial change must not overwrite an uncertain altitude")
+            } catch ProbeError.unsupported { }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+            XCTAssertTrue(try Data(contentsOf: original) == bytes)
+        }
+    }
+
+    func testMovieLocationUpdatesKeepUneditedPrecision() async throws {
+        let origin = "+12.12345678-034.51111111+41.51234567/"
+        let seeded = directory.appendingPathComponent("fine.mov")
+        let moved = directory.appendingPathComponent("moved.mov")
+        let flattened = directory.appendingPathComponent("flat.mov")
+        try structuralMovie(userData: indexedPoint(origin) + legacyPoint(origin)).write(to: seeded)
+        let before = try WholeFileDigest.sha256(seeded)
+        let old = try VideoMetadataWriter.inspect(seeded)
+        let remove = MetadataPatch(removals: ["altitude"])
+        _ = try await VideoMetadataWriter.write(source: seeded, output: flattened, patch: remove)
+        try VideoMetadataWriter.verifyRemovals(flattened, patch: remove)
+        let flat = try VideoMetadataWriter.inspect(flattened)
+        XCTAssertTrue(flat["latitude"] == old["latitude"] && flat["longitude"] == old["longitude"])
+        XCTAssertNil(flat["altitude"])
+        let pin = MetadataPatch(values: ["latitude": .number(8), "longitude": .number(20)])
+        _ = try await VideoMetadataWriter.write(source: seeded, output: moved, patch: pin)
+        let changed = try VideoMetadataWriter.inspect(moved)
+        XCTAssertTrue(changed["altitude"] == old["altitude"])
+        XCTAssertTrue(changed["latitude"] == "8" && changed["longitude"] == "20")
+        XCTAssertEqual(try WholeFileDigest.sha256(seeded), before)
+    }
+
+    func testMovieCoordinateChangeRetiresStaleFieldsAtMediaScope() async throws {
+        let source = directory.appendingPathComponent("nested.mov")
+        let output = directory.appendingPathComponent("nested-updated.mov")
+        let old = "+12.125-034.5+41.5/"
+        let other = try layoutFixtureMetadata()
+        let media = indexedPoint(old)
+        let bytes = structuralMovie(userData: other, mediaUserData: media)
+        try bytes.write(to: source)
+        let pin = MetadataPatch(values: ["latitude": .number(8), "longitude": .number(20), "altitude": .number(15)])
+        _ = try await VideoMetadataWriter.write(source: source, output: output, patch: pin)
+        let result = try Data(contentsOf: output)
+        XCTAssertTrue(result.range(of: Data(old.utf8)) == nil)
+        XCTAssertNotNil(result.range(of: Data("Old Model".utf8)))
+        XCTAssertTrue(try VideoMetadataWriter.inspect(output)["altitude"] == "15")
+        XCTAssertTrue(try Data(contentsOf: source) == bytes)
+    }
+
+    func testAltitudeOnlyRemovalOnPlayableMoviesPreservesBothStreams() async throws {
+        for kind in [MediaKind.mov, .mp4] {
+            let original = directory.appendingPathComponent("origin.\(kind.rawValue)")
+            let seeded = directory.appendingPathComponent("seeded.\(kind.rawValue)")
+            let output = directory.appendingPathComponent("level.\(kind.rawValue)")
+            try await makeNativeMOV(original, includeMetadata: false, kind: kind, includeAudio: true)
+            let seed = MetadataPatch(values: ["latitude": .number(-8.1), "longitude": .number(1.2),
+                                              "altitude": .number(-12), "title": .string("Keep this")])
+            _ = try await MetadataEngine.processMetadataPatch(source: original, output: seeded, patch: seed,
+                                                             integrityPolicy: .allowAdditionalMetadataChanges)
+            let before = try WholeFileDigest.sha256(seeded)
+            let erase = MetadataPatch(removals: ["altitude"])
+            XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(seeded, patch: erase))
+            let result = try await MetadataEngine.processMetadataPatch(source: seeded, output: output, patch: erase)
+            try VideoMetadataWriter.verifyRemovals(output, patch: erase)
+            let metadata = result.outputInspection.metadata
+            XCTAssertNil(metadata["altitude"])
+            XCTAssertTrue(metadata["latitude"] == "-8.1" && metadata["longitude"] == "1.2")
+            XCTAssertEqual(metadata["title"], "Keep this")
+            let encoded = result.integrity.checks.filter { $0.name.contains("compressed data") }
+            XCTAssertEqual(encoded.count, 2)
+            XCTAssertTrue(encoded.allSatisfy { $0.status == .passed })
+            XCTAssertTrue(result.integrity.checks.contains { $0.name == "requested removal across movie stores" && $0.status == .passed })
+            XCTAssertEqual(try WholeFileDigest.sha256(seeded), before)
+        }
+    }
+
     func testRemovingCoordinatesMustExplicitlyRemoveExistingAltitude() async throws {
         let source = directory.appendingPathComponent("gps-tuple-source.mov")
         let seeded = directory.appendingPathComponent("gps-tuple-seeded.mov")
