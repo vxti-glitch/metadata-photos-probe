@@ -611,7 +611,7 @@ def photos_card(markers, host):
     return (
         {
             "info-" + k
-            for k in "device brand lens aperture codec pixels fps info".split()
+            for k in "device brand lens equivalent aperture codec pixels fps info".split()
         }
         <= matches
         and matches.isdisjoint({"info-missing", "info-technical"})

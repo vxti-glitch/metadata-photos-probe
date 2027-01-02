@@ -78,6 +78,18 @@ DISPLAYS = {
 
 
 def matrix(mode):
+    if mode == "Reopen":
+        return {
+            "include": [
+                matrix("Keychain")["include"][0],
+                matrix("Presentation")["include"][0],
+                next(
+                    j
+                    for j in matrix("Modern")["include"]
+                    if j["lane"] == "interruption"
+                ),
+            ]
+        }
     if mode == "RecoveryReplay":
         return {
             "include": [

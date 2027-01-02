@@ -1197,17 +1197,33 @@ class Isolation(Scratch):
         )
         self.assertFalse(any(j["mode"] in ("Release", "Documents") for j in jobs))
 
+    def test_reopen_is_limited_to_admission_photos_and_termination(self):
+        jobs = matrix("Reopen")["include"]
+        self.assertEqual(
+            [(j["host"], j["lane"], j["mode"]) for j in jobs],
+            [
+                ("macos-15", "simulator", "Keychain"),
+                ("macos-26", "presentation", "Presentation"),
+                ("macos-26", "interruption", "Driven"),
+            ],
+        )
+        for job in jobs:
+            self.assertTrue(
+                any(job in matrix(m)["include"] for m in ("All", "Keychain"))
+            )
+
     def test_photos_camera_card_requires_the_right_format_and_no_fallback(self):
         good = [
             ["CHECK", "info-" + k]
-            for k in "device brand lens aperture codec pixels fps info".split()
+            for k in "device brand lens equivalent aperture codec pixels fps info".split()
         ]
         for host, marks in (
             ("macos-26", good),
             ("macos-15", [*good, ["CHECK", "info-hevc"]]),
         ):
             self.assertTrue(receipts.photos_card(marks, host))
-            self.assertFalse(receipts.photos_card(marks[1:], host))
+            for i in range(len(marks)):
+                self.assertFalse(receipts.photos_card(marks[:i] + marks[i + 1 :], host))
             for fallback in ("info-technical", "info-missing"):
                 self.assertFalse(
                     receipts.photos_card(marks + [["CHECK", fallback]], host)

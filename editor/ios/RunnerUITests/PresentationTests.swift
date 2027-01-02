@@ -61,13 +61,15 @@ final class PresentationTests: JourneyBase {
                 .firstMatch.waitForExistence(timeout: 5)
         }
         func button(_ names: [String]) -> XCUIElement? {
-            photos.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray))
-                .allElementsBoundByIndex.first { $0.isHittable && $0.isEnabled }
+            let candidate = photos.buttons.matching(NSPredicate(format: "label IN[c] %@", names as NSArray)).firstMatch
+            guard candidate.exists, candidate.isEnabled, candidate.isHittable else { return nil }
+            return candidate
         }
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        func dismissNotificationRequest() {
+        func dismissNotificationRequest(wait: TimeInterval = 0) {
             // On first use the grid can appear several seconds before this
             // optional system prompt. No other permission is handled here.
+            if wait > 0 { _ = springboard.alerts.firstMatch.waitForExistence(timeout: wait) }
             for host in [springboard, photos] {
                 let alert = host.alerts.firstMatch
                 guard alert.exists, let snapshot = try? alert.snapshot() else { continue }
@@ -88,42 +90,61 @@ final class PresentationTests: JourneyBase {
                 return
             }
         }
-        func dismissIntroduction() {
+        func dismissIntroduction(timeout: TimeInterval = 10) {
             // Photos presents its first-run sheet after showing the grid. During
             // that transition the library tab still exists behind the sheet.
             let next = photos.buttons.matching(
                 NSPredicate(format: "label IN[c] %@", ["Continue", "Get Started"] as NSArray)
             ).firstMatch
-            if next.waitForExistence(timeout: 10), next.isHittable, next.isEnabled {
+            if next.waitForExistence(timeout: timeout), next.isHittable, next.isEnabled {
                 moment("intro")
                 next.tap()
                 print("QA_TAP welcome")
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
             }
         }
-        dismissIntroduction()
-        if let library = button(["Library"]) {
-            library.tap()
-            print("QA_TAP library")
-        }
-        let videos = all.matching(NSPredicate(format: "label BEGINSWITH[c] 'Video,' OR label CONTAINS[c] '6 seconds'"))
-        _ = videos.firstMatch.waitForExistence(timeout: 15)
-        dismissNotificationRequest()
-        moment("library")
-        var sample = sampleOnScreen()
-        if sample == nil {
+        // A notification alert can appear as the welcome sheet closes.
+        // Wait for it before querying the covered Library button. A painted
+        // marker, rather than an accessibility frame, proves grid readiness.
+        func locateVideo() -> CGPoint? {
             dismissIntroduction()
-            for attempt in 0..<8 {
-                if attempt == 0 || attempt == 4 { dismissNotificationRequest() }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.75))
-                sample = sampleOnScreen()
-                if sample != nil { break }
+            dismissNotificationRequest(wait: 6)
+            if sampleOnScreen() == nil, let library = button(["Library"]) {
+                library.tap()
+                print("QA_TAP library")
             }
+            moment("library")
+            let until = ProcessInfo.processInfo.systemUptime + 36
+            var nextSheetCheck = 0.0
+            while ProcessInfo.processInfo.systemUptime < until {
+                dismissNotificationRequest()
+                if sampleOnScreen() != nil {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.75))
+                    dismissNotificationRequest()
+                    if let point = sampleOnScreen() { return point }
+                } else if ProcessInfo.processInfo.systemUptime >= nextSheetCheck {
+                    dismissIntroduction(timeout: 2)
+                    nextSheetCheck = ProcessInfo.processInfo.systemUptime + 6
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.75))
+            }
+            return nil
         }
-        // Re-read after the last system UI check so the tap belongs to the
-        // current grid. A changed or absent marker remains a hard failure.
-        dismissNotificationRequest()
-        guard let point = sampleOnScreen() else {
+        var sample = locateVideo()
+        if sample == nil {
+            // PhotoKit can have the new asset while Library still shows
+            // only the simulator defaults. Refresh the viewer once without
+            // adding a second copy or changing the asset.
+            moment("stale-grid")
+            photos.terminate()
+            photos.activate()
+            guard photos.wait(for: .runningForeground, timeout: 35) else {
+                return XCTFail("Could not reopen the Photos grid")
+            }
+            print("QA_ACT refresh-grid")
+            sample = locateVideo()
+        }
+        guard let point = sample else {
             moment("missing-sample")
             return XCTFail("Synthetic marker not visible")
         }
@@ -180,7 +201,7 @@ final class PresentationTests: JourneyBase {
             matches.insert(key)
             print("QA_CHECK info-" + key)
         }
-        let required: Set<String> = ["device", "brand", "lens", "aperture", "codec", "pixels", "fps", "info"]
+        let required: Set<String> = ["device", "brand", "lens", "equivalent", "aperture", "codec", "pixels", "fps", "info"]
         XCTAssertTrue(matches.isSuperset(of: required) && matches.isDisjoint(with: ["missing", "technical"]),
                       "Camera, lens and real stream details must be visible in Photos")
         #if EDITOR_QA_PORTRAIT
