@@ -95,16 +95,22 @@ class _LensPickerState extends State<LensPicker> {
         .where((c) => c.id == 'main')
         .firstOrNull
         ?.fields['focalLength35mm'];
+    final fallback = camera.id == 'ultra' ? 'Wide' : 'Tele';
     if (f is num && base is num && base > 0) {
-      final ratio = f / base;
-      return '${ratio.toStringAsFixed(ratio == ratio.roundToDouble() ? 0 : 1)}×';
+      final ratio = (f / base)
+          .toStringAsFixed(1)
+          .replaceFirst(RegExp(r'\.0$'), '');
+      return ratio == '0' ? fallback : '$ratio×';
     }
-    final marked = RegExp(r'(\d+)x').firstMatch(camera.name)?.group(1);
-    return marked == null
-        ? camera.id == 'ultra'
-              ? 'Wide'
-              : 'Tele'
-        : '$marked×';
+    // With no measurements, accept only a single, complete zoom label.
+    // A suffix of 0.5x or the dimensions 4x6 must never become 5× or 4×.
+    final labels = RegExp(
+      r'(?:^|[\s(])(\d{1,3}(?:[.,]\d{1,2})?|[.,]\d{1,2})\s*[xX×](?=$|[\s)])',
+    ).allMatches(camera.name);
+    if (labels.length != 1) return fallback;
+    final zoom = num.parse(labels.single[1]!.replaceAll(',', '.'));
+    if (zoom <= 0 || zoom > 999) return fallback;
+    return '${zoom == zoom.toInt() ? zoom.toInt() : zoom}×';
   }
 
   Future<void> guide() => Navigator.push<void>(
