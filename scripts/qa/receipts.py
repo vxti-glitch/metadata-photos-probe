@@ -331,7 +331,7 @@ def required(job):
                 "read-address read-thread inspect-address inspect-thread undefined-probe"
             ).split()
         )
-        counts.update(address=218, thread=218)
+        counts.update(address=219, thread=219)
     elif lane == "corpus":
         stages.update("controls inputs readback requests".split())
         counts.update(directories=5, mirrors=2, simultaneous=2, transactions=4)
@@ -391,7 +391,7 @@ def required(job):
             counts["native-tests"] = 169
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
-        counts["engine"] = 218
+        counts["engine"] = 219
         if mode not in ("Quick", "Native"):
             stages.add("independent")
     return stages | set(counts), counts
@@ -500,6 +500,7 @@ def verify(directory, job, summary, sha=None):
     if "engine" in counts:
         expect(
             {
+                "testMoviePinWithExplicitAltitudeRemovalReplacesOpaqueISOLocation",
                 "testAltitudeRemovalProofIncludesLegacyAndAlternateTuples",
                 "testMapPinCannotDiscardAnUnrequestedMovieAltitude",
                 "testMovieLocationUpdatesKeepUneditedPrecision",

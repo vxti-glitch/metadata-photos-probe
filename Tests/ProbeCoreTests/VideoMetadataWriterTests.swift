@@ -1423,6 +1423,36 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertTrue(try Data(contentsOf: original) == bytes)
     }
 
+    func testMoviePinWithExplicitAltitudeRemovalReplacesOpaqueISOLocation() async throws {
+        // Replace the entire legacy tuple. There is no third component to retain.
+        let patch = MetadataPatch(values: ["latitude": .number(-8.1), "longitude": .number(1.2)],
+                                  removals: ["altitude"])
+        let retained = box("free", Data("keep this chapter".utf8))
+        let old = box("loci", Data("opaque legacy tuple".utf8))
+        for kind in [MediaKind.mov, .mp4] {
+            let source = directory.appendingPathComponent("opaque-pin.\(kind.rawValue)")
+            let output = directory.appendingPathComponent("pin-only.\(kind.rawValue)")
+            try await makeNativeMOV(source, includeMetadata: false, kind: kind, includeAudio: true)
+            try rewriteFixtureMovie(source, metadata: old, nested: true, sibling: retained)
+            let before = try WholeFileDigest.sha256(source)
+            let result = try await MetadataEngine.processMetadataPatch(
+                source: source, output: output, patch: patch, integrityPolicy: .allowAdditionalMetadataChanges)
+            let data = try Data(contentsOf: output)
+            let userData = try movieUserData(data)
+            XCTAssertTrue(userData.contains(retained))
+            XCTAssertFalse(userData.contains(old))
+            try VideoMetadataWriter.verifyRemovals(output, patch: patch)
+            let fields = result.outputInspection.metadata
+            XCTAssertTrue(fields["latitude"] == "-8.1" && fields["longitude"] == "1.2")
+            XCTAssertNil(fields["altitude"])
+            let streams = result.integrity.checks.filter { $0.name.contains("compressed data") }
+            XCTAssertEqual(streams.count, 2)
+            XCTAssertTrue(streams.allSatisfy { $0.status == .passed })
+            XCTAssertTrue(result.integrity.checks.contains { $0.name == "requested removal across movie stores" && $0.status == .passed })
+            XCTAssertEqual(try WholeFileDigest.sha256(source), before)
+        }
+    }
+
     func testAltitudeOnlyRemovalOnPlayableMoviesPreservesBothStreams() async throws {
         for kind in [MediaKind.mov, .mp4] {
             let original = directory.appendingPathComponent("origin.\(kind.rawValue)")
