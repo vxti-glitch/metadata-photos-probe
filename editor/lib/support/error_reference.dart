@@ -441,13 +441,8 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
   Widget _catalogControls(int count) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Container(
+      ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
-        decoration: BoxDecoration(
-          color: AppTheme.of(context).surface,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppTheme.of(context).border),
-        ),
         child: TextField(
           key: const Key('errorSearchInput'),
           controller: _searchController,
@@ -483,7 +478,13 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
                   )
                 : null,
             isDense: true,
-            border: InputBorder.none,
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(
+                color: AppTheme.of(context).accent,
+                width: 2,
+              ),
+            ),
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 8,
               vertical: 14,

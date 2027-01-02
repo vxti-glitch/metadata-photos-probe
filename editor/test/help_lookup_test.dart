@@ -296,6 +296,50 @@ void main() {
       expect(writes, [preview]);
     });
   }
+  for (final dark in [false, true]) {
+    testWidgets(
+      'Search has one outline and a visible focus state in dark=$dark',
+      (t) async {
+        await mount(t, dark: dark);
+        final field = key('errorSearchInput');
+        await reveal(t, field);
+        await capture(t, 'outline-$dark');
+        final box = t.getSize(field);
+        await t.tap(field);
+        await t.pumpAndSettle();
+        await capture(t, 'focused-$dark');
+        final input = t.widget<TextField>(field);
+        final decoration = input.decoration!.applyDefaults(
+          Theme.of(t.element(field)).inputDecorationTheme,
+        );
+        final focus = decoration.focusedBorder;
+        expect(box.height, greaterThanOrEqualTo(48));
+        expect(t.getSize(field), box);
+        expect(focus, isA<OutlineInputBorder>());
+        expect(
+          focus!.borderSide.width,
+          greaterThan(decoration.enabledBorder!.borderSide.width),
+        );
+        expect(
+          focus.borderSide.color,
+          isNot(decoration.enabledBorder!.borderSide.color),
+        );
+        expect(
+          find.ancestor(
+            of: field,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Container &&
+                  widget.decoration is BoxDecoration &&
+                  (widget.decoration! as BoxDecoration).border != null,
+            ),
+          ),
+          findsNothing,
+        );
+      },
+    );
+  }
+
   for (final factor in [2.0, 3.0]) {
     testWidgets('Help instructions stay readable at ${factor}x', (t) async {
       await mount(t, scale: factor, dark: factor > 2);
