@@ -175,23 +175,15 @@ def compile_results(folder):
             highlights[key] = stage["metrics"]
     if "coverage" in local:
         coverage["Dart · Flutter"] = local["coverage"]
-    for f in sorted(w.glob("*/*.png")):
-        if f.parent.name not in {
-            "fixtures",
-            "inputs",
-            "generated",
-            "controls",
-            "corpus",
-            "tmp",
-        }:
-            screens.append(
-                dict(
-                    name=f.stem,
-                    suite=f.parent.name,
-                    where="Windows",
-                    path=relative(folder, f),
-                )
+    for f in receipts.windows_screens(w):
+        screens.append(
+            dict(
+                name=f.stem,
+                suite=f.parent.name,
+                where="Windows",
+                path=relative(folder, f),
             )
+        )
     for d in sorted(runroot.glob("qa-*")):
         if not d.is_dir():
             continue

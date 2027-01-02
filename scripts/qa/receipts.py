@@ -45,6 +45,24 @@ RELEASE_CHECKS = frozenset(
 
 # This digest detects missing, added or changed local evidence. It is not a
 # signature. Downloads are separately matched against GitHub's artifact digest.
+def windows_screens(folder):
+    # A contact sheet and its source capture must never count twice.
+    excluded = {
+        "fixtures",
+        "inputs",
+        "generated",
+        "controls",
+        "corpus",
+        "tmp",
+        "review",
+    }
+    return sorted(
+        p
+        for p in folder.glob("*/*.png")
+        if p.parent.name not in excluded and p.is_file()
+    )
+
+
 def seal(folder, campaign):
     entries = []
 
@@ -65,17 +83,8 @@ def seal(folder, campaign):
                 ".json",
             }:
                 add(child)
-        for image in w.glob("*/*.png"):
-            if image.parent.name not in {
-                "fixtures",
-                "inputs",
-                "generated",
-                "controls",
-                "corpus",
-                "tmp",
-                "review",
-            }:
-                add(image)
+        for image in windows_screens(w):
+            add(image)
     if campaign.get("run"):
         name = campaign["run"]
         expect(re.fullmatch(r"[0-9]+-[0-9]+", name), "run directory")

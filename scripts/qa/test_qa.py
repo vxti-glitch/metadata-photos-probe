@@ -1523,6 +1523,29 @@ class Events(Scratch):
         ok = {"Read": "QA-SUMMARY.md"}
         self.assertEqual(report.verified_links(self.d, dict(links=ok)), ok)
 
+    def test_contact_sheets_never_count_as_app_screens(self):
+        import report
+
+        local.save(
+            self.d / "campaign.json",
+            dict(
+                source=dict(
+                    sha=SHA, version="2.0.0+28", branch=remote.BRANCH, dirty=False
+                ),
+                start="2026",
+                complete=False,
+                passed=False,
+                target="local",
+                mode="Visual",
+            ),
+        )
+        for folder in ["review", "fixtures", "states"]:
+            p = self.d / "windows" / folder
+            p.mkdir(parents=True)
+            (p / "picture.png").write_bytes(b"presence")
+        result = report.compile_results(self.d)
+        self.assertEqual([s["suite"] for s in result["screens"]], ["states"])
+
     def test_report_does_not_inherit_stale_success(self):
         import report
 
