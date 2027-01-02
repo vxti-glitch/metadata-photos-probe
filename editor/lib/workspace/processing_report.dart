@@ -329,174 +329,113 @@ extension _ProcessingReport on _MetadataFormState {
     MediaSession source,
     Processing output,
   ) {
-    final original = source.inspection.metadata;
-    final processed = output.inspection.metadata;
-    final removals = output.metadataPatch?.removals ?? <String>[];
+    final colors = AppTheme.of(context);
+    final rows = reportedChanges(source, output);
+    final updates = rows.where(
+      (e) => e.kind == ChangeKind.changed || e.kind == ChangeKind.added,
+    );
+    final removed = rows.where((e) => e.kind == ChangeKind.removed);
+    final retained = rows.where((e) => e.kind == ChangeKind.retained);
+    final attention = rows.where((e) => e.needsReview);
+    final summary =
+        '${updates.length} changed · ${removed.length} removed · ${retained.length} unchanged';
 
-    final changed = <String, (String, String)>{};
-    for (final entry in processed.entries) {
-      final origVal = original[entry.key];
-      if (origVal != null && origVal != entry.value) {
-        changed[entry.key] = (origVal, entry.value);
-      } else if (origVal == null &&
-          (output.metadataPatch?.values.containsKey(entry.key) ?? false)) {
-        changed[entry.key] = ('(none)', entry.value);
-      }
-    }
-
-    final preserved = <String>[];
-    for (final entry in processed.entries) {
-      if (!changed.containsKey(entry.key) &&
-          original[entry.key] == entry.value) {
-        preserved.add(entry.key);
-      }
-    }
+    Widget item(FieldDelta change) => Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            change.label,
+            style: TextStyle(
+              color: colors.text,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            change.description,
+            style: TextStyle(
+              color: change.needsReview ? colors.warning : colors.muted,
+              fontSize: 14,
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Container(
       margin: const EdgeInsets.only(top: 12),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.of(context).border),
+        border: Border.all(color: colors.border),
       ),
       child: Material(
-        color: AppTheme.of(context).raised,
+        color: colors.raised,
         child: Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
             key: const Key('metadataDiffTile'),
             tilePadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 2,
+              horizontal: 14,
+              vertical: 4,
             ),
-            title: Row(
+            title: Text(
+              'Metadata changes',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: colors.text,
+              ),
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.compare_arrows_rounded,
-                  color: AppTheme.of(context).accent,
-                  size: 18,
+                Text(
+                  summary,
+                  style: TextStyle(fontSize: 13, color: colors.muted),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Metadata changes',
+                if (attention.isNotEmpty)
+                  Text(
+                    '${attention.length} to review',
                     style: TextStyle(
                       fontSize: 13,
+                      color: colors.warning,
                       fontWeight: FontWeight.w600,
-                      color: AppTheme.of(context).text,
                     ),
                   ),
-                ),
               ],
             ),
-            subtitle: Text(
-              '${changed.length} changed · ${removals.length} removed · ${preserved.length} preserved',
-              style: TextStyle(fontSize: 11, color: AppTheme.of(context).muted),
-            ),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Divider(color: AppTheme.of(context).border, height: 1),
-                    const SizedBox(height: 8),
-                    if (changed.isNotEmpty) ...[
-                      Text(
-                        'CHANGED / ADDED',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
-                          color: AppTheme.of(context).accent,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      for (final entry in changed.entries)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${entry.key}: ',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.of(context).muted,
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  '${entry.value.$1}  ➔  ${entry.value.$2}',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontFamily: 'monospace',
-                                    color: AppTheme.of(context).success,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const SizedBox(height: 8),
-                    ],
-                    if (removals.isNotEmpty) ...[
-                      Text(
-                        'REMOVED',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
-                          color: AppTheme.of(context).error,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      for (final key in removals)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.remove_circle_outline,
-                                size: 12,
-                                color: AppTheme.of(context).error,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                key,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.of(context).error,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const SizedBox(height: 8),
-                    ],
-                    if (preserved.isNotEmpty) ...[
-                      Text(
-                        'PRESERVED (${preserved.length} tags unchanged)',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
-                          color: AppTheme.of(context).muted,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        preserved.join(', '),
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.of(context).muted,
-                        ),
-                      ),
-                    ],
-                  ],
+              Divider(height: 1, color: colors.border),
+              for (final row in attention) item(row),
+              for (final row in updates) item(row),
+              for (final row in removed) item(row),
+              if (retained.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Unchanged',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
+                Text(
+                  retained.map((e) => e.label).join(', '),
+                  style: TextStyle(color: colors.muted, fontSize: 14),
+                ),
+              ],
+              if (rows.isEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'No fields available to compare.',
+                  style: TextStyle(color: colors.muted, fontSize: 14),
+                ),
+              ],
             ],
           ),
         ),

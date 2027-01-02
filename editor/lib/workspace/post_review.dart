@@ -8,7 +8,6 @@ import '../app_theme.dart';
 import '../components/controls.dart';
 import '../media_models.dart';
 import '../media_preview.dart';
-import '../metadata_patch.dart';
 import 'inspection.dart';
 import 'review.dart';
 import 'storage.dart';
@@ -96,12 +95,7 @@ class _CompareCopyState extends State<CompareCopy> {
   Widget build(BuildContext context) {
     final colors = AppTheme.of(context);
     final original = widget.source, output = widget.output;
-    final fields = changesFor(
-      original,
-      output.metadataPatch ?? MetadataPatch(),
-      Inspection.fieldIndex.keys.toSet(),
-      result: output.inspection,
-    );
+    final fields = reportedChanges(original, output);
     final checks = output.integrity;
     final tags = actual?.tags ?? [];
     final query = filter.text.trim().toLowerCase();

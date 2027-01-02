@@ -177,19 +177,25 @@ class Inspection {
   static final fieldIndex = {
     for (final field in metadataFields) field.key: field,
   };
-  late final Map<String, String> canonicalValues = _canonicalValues();
+  late final Map<String, String> canonicalValues = reportedValues(
+    source.metadata,
+    source.location,
+    details: source.details,
+  );
 
-  Map<String, String> _canonicalValues() {
-    final data = source;
+  static Map<String, String> reportedValues(
+    Map<String, String> metadata,
+    Map<String, Object?>? gps, {
+    Map<String, String> details = const {},
+  }) {
     final result = <String, String>{};
-    for (final raw in {...source.details, ...data.metadata}.entries) {
+    for (final raw in {...details, ...metadata}.entries) {
       final key = canonical(raw.key);
       if (fieldIndex.containsKey(key)) result.putIfAbsent(key, () => raw.value);
     }
-    for (final pair in data.metadata.entries) {
+    for (final pair in metadata.entries) {
       if (fieldIndex.containsKey(pair.key)) result[pair.key] = pair.value;
     }
-    final gps = data.location;
     if (gps?['state'] == 'present') {
       for (final k in ['latitude', 'longitude']) {
         final value = gps?[k];

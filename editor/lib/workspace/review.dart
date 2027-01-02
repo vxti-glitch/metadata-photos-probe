@@ -9,6 +9,10 @@ enum ChangeKind {
   removed('Removed'),
   clearIfPresent('Remove if present'),
   retained('Unchanged'),
+  removalUnconfirmed('Removal not confirmed'),
+  stillPresent('Still present'),
+  unreported('Not reported in copy'),
+  writeUnconfirmed('Change not confirmed'),
   unavailable('Unsupported');
 
   const ChangeKind(this.label);
@@ -22,13 +26,26 @@ class FieldDelta {
     this.before,
     this.after, {
     this.requested = true,
+    this.confirmedCopy = false,
   });
   final String key;
   final ChangeKind kind;
   final String? before, after;
-  final bool requested;
+  final bool requested, confirmedCopy;
   String get label => Inspection.fieldIndex[key]?.label ?? key;
+  bool get needsReview => switch (kind) {
+    ChangeKind.removalUnconfirmed ||
+    ChangeKind.stillPresent ||
+    ChangeKind.unreported ||
+    ChangeKind.writeUnconfirmed => true,
+    _ => false,
+  };
   String get description => switch (kind) {
+    ChangeKind.removalUnconfirmed ||
+    ChangeKind.stillPresent ||
+    ChangeKind.unreported ||
+    ChangeKind.writeUnconfirmed => kind.label,
+    ChangeKind.removed when confirmedCopy => kind.label,
     ChangeKind.unavailable => 'Unavailable for this file format',
     ChangeKind.clearIfPresent => 'Not reported  →  Remove if present',
     ChangeKind.retained =>
@@ -43,29 +60,37 @@ String displayField(Object v) {
   return v.toString();
 }
 
+List<FieldDelta> reportedChanges(MediaSession original, Processing output) =>
+    changesFor(
+      original,
+      output.metadataPatch ?? MetadataPatch(),
+      Inspection.fieldIndex.keys.toSet(),
+      result: output.inspection,
+      confirmRemovals:
+          !output.integrity.hasMismatch &&
+          !output.integrity.needsAcknowledgment,
+    );
+
 List<FieldDelta> changesFor(
   MediaSession session,
   MetadataPatch patch,
   Set<String> allowed, {
   Set<String> requested = const {},
   MediaInspection? result,
+  bool confirmRemovals = true,
 }) {
-  final before = Inspection(session, allowed).canonicalValues;
+  // Only compare like-for-like scans. Import-only details can include values
+  // that the output reader never returns, even when they are still present.
+  final before = result == null
+      ? Inspection(session, allowed).canonicalValues
+      : Inspection.reportedValues(
+          session.inspection.metadata,
+          session.inspection.location,
+        );
   final targeted = {...patch.values.keys, ...patch.removals};
   final observed = result == null
       ? null
-      : Inspection(
-          MediaSession(
-            id: session.id,
-            createdAt: session.createdAt,
-            displayName: session.displayName,
-            origin: session.origin,
-            inspection: result,
-            notes: const [],
-            details: const {},
-          ),
-          allowed,
-        ).canonicalValues;
+      : Inspection.reportedValues(result.metadata, result.location);
   final changes = <FieldDelta>[];
   for (final f in metadataFields) {
     final key = f.key;
@@ -85,7 +110,44 @@ List<FieldDelta> changesFor(
         : patch.removals.contains(key)
         ? null
         : source;
-    if (source == null && after == null && !changed) continue;
+    if (observed != null) {
+      final remove = patch.removals.contains(key);
+      final gps = const {
+        'latitude',
+        'longitude',
+        'altitude',
+        'imageDirection',
+      }.contains(key);
+      final locationUnknown =
+          gps &&
+          result?.location?['state'] != 'notFound' &&
+          (result?.location?['state'] != 'present' ||
+              key == 'latitude' ||
+              key == 'longitude');
+      ChangeKind? warning;
+      if (remove && after != null) {
+        warning = ChangeKind.stillPresent;
+      } else if (remove && (!confirmRemovals || locationUnknown)) {
+        if (source != null || locationUnknown) {
+          warning = ChangeKind.removalUnconfirmed;
+        }
+      } else if (after == null && !remove) {
+        if (changed) {
+          warning = ChangeKind.writeUnconfirmed;
+        } else if (source != null) {
+          warning = ChangeKind.unreported;
+        }
+      }
+      if (warning != null) {
+        changes.add(
+          FieldDelta(key, warning, source, after, requested: changed),
+        );
+        continue;
+      }
+      if (source == null && after == null) continue;
+    } else if (source == null && after == null && !changed) {
+      continue;
+    }
     final equivalent =
         source == after ||
         (f.numeric &&
@@ -106,7 +168,16 @@ List<FieldDelta> changesFor(
         : after == null
         ? ChangeKind.removed
         : ChangeKind.changed;
-    changes.add(FieldDelta(key, kind, source, after, requested: changed));
+    changes.add(
+      FieldDelta(
+        key,
+        kind,
+        source,
+        after,
+        requested: changed,
+        confirmedCopy: observed != null,
+      ),
+    );
   }
   return changes;
 }
