@@ -47,6 +47,83 @@ CHECK = dict(
 
 
 class HostedRetry(unittest.TestCase):
+    def test_slow_container_lookup_retries_same_read_once(self):
+        device = "A1B2C3D4-0000-1111-2222-123456789ABC"
+        bundle = "io.local.fixture.PickerControl"
+        timeout = subprocess.TimeoutExpired("simctl", 30)
+        with TemporaryDirectory() as folder:
+            root = Path(folder) / "CoreSimulator" / "Devices" / device
+            location = root / "data/Containers/Data/Application/one"
+            location.mkdir(parents=True)
+            with patch.object(
+                inventory.subprocess,
+                "check_output",
+                side_effect=[timeout, str(location) + "\n"],
+            ) as read:
+                self.assertEqual(
+                    inventory.data_container(device, bundle), location.resolve()
+                )
+                self.assertEqual(
+                    [call.kwargs["timeout"] for call in read.call_args_list], [30, 120]
+                )
+                for call in read.call_args_list:
+                    self.assertEqual(
+                        call.args,
+                        (
+                            [
+                                "xcrun",
+                                "simctl",
+                                "get_app_container",
+                                device,
+                                bundle,
+                                "data",
+                            ],
+                        ),
+                    )
+        with patch.object(
+            inventory.subprocess, "check_output", side_effect=timeout
+        ) as read:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                inventory.data_container(device, bundle)
+            self.assertEqual(read.call_count, 2)
+
+    def test_invalid_container_results_never_retry(self):
+        with patch.object(
+            inventory.subprocess,
+            "check_output",
+            side_effect=subprocess.CalledProcessError(1, "simctl"),
+        ) as read:
+            with self.assertRaises(subprocess.CalledProcessError):
+                inventory.data_container("expected", "app")
+            read.assert_called_once()
+        with TemporaryDirectory() as folder:
+            root = Path(folder) / "CoreSimulator/Devices"
+            suffix = Path("data/Containers/Data/Application/one")
+            other = root / "other" / suffix
+            child = root / "expected" / suffix / "Documents"
+            other.mkdir(parents=True)
+            child.mkdir(parents=True)
+            leaf = child.parent.with_name("file")
+            leaf.touch()
+            for path in [
+                "",
+                "relative",
+                other,
+                child,
+                leaf,
+                child.parent.with_name("missing"),
+                f"{child.parent}\n{other}",
+            ]:
+                with (
+                    self.subTest(path=path),
+                    patch.object(
+                        inventory.subprocess, "check_output", return_value=str(path)
+                    ) as read,
+                ):
+                    with self.assertRaises((ValueError, FileNotFoundError)):
+                        inventory.data_container("expected", "app")
+                    read.assert_called_once()
+
     def test_cold_simulator_service_retries_only_once(self):
         timeout = subprocess.TimeoutExpired("simctl", 120)
         valid = '{"runtimes":[], "devices":{}}'

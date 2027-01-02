@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
 import sys
 from collections import Counter
 from contextlib import closing
@@ -14,6 +13,7 @@ from uuid import UUID
 
 import numpy as np
 import verify as v
+from inventory import data_container
 
 m = v.m
 require = m.require
@@ -531,41 +531,12 @@ if __name__ == "__main__":
         ),
         "disposable only",
     )
-    root = Path(
-        subprocess.check_output(
-            ["xcrun", "simctl", "get_app_container", device, app, "data"],
-            text=True,
-            timeout=30,
-        ).strip()
-    ).resolve(strict=True)
-    require(
-        f"/CoreSimulator/Devices/{device}/data/Containers/Data/Application/"
-        in str(root),
-        "sandbox required",
-    )
+    root = data_container(device, app)
     private = Path(os.environ["QA_PRIVATE"])
     summary = private / "checks.json"
     info = json.loads(summary.read_bytes()) if summary.exists() else {}
-    other = Path(
-        subprocess.check_output(
-            [
-                "xcrun",
-                "simctl",
-                "get_app_container",
-                device,
-                "io.local.fixture.PickerControl",
-                "data",
-            ],
-            text=True,
-            timeout=30,
-        ).strip()
-    ).resolve(strict=True)
-    require(
-        other != root
-        and f"/CoreSimulator/Devices/{device}/data/Containers/Data/Application/"
-        in str(other),
-        "separate fixture container required",
-    )
+    other = data_container(device, "io.local.fixture.PickerControl")
+    require(other != root, "separate fixture container required")
     if phase == "disconnect":
         disconnect(root, private)
     elif phase == "reconnect":

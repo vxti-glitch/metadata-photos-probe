@@ -31,6 +31,33 @@ def simulator_listing():
     return json.loads(listing)
 
 
+def data_container(device, app):
+    # A read may stall behind other CoreSimulator work. Never replay a write,
+    # test action, command failure or invalid response.
+    command = ["xcrun", "simctl", "get_app_container", device, app, "data"]
+    try:
+        listing = subprocess.check_output(command, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        print("QA_LIMIT container-read-timeout", flush=True)
+        listing = subprocess.check_output(command, text=True, timeout=120)
+    lines = listing.strip().splitlines()
+    if len(lines) != 1 or not Path(lines[0]).is_absolute():
+        raise ValueError("Expected one absolute simulator container path")
+    root = Path(lines[0]).resolve(strict=True)
+    expected = (
+        "CoreSimulator",
+        "Devices",
+        device,
+        "data",
+        "Containers",
+        "Data",
+        "Application",
+    )
+    if not root.is_dir() or root.parent.parts[-len(expected) :] != expected:
+        raise ValueError("Unexpected simulator application container")
+    return root
+
+
 def inventory():
     base = {
         name: os.environ[name]

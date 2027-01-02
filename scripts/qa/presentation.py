@@ -2,11 +2,11 @@
 
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 import verify as v
+from inventory import data_container
 
 m = v.m
 
@@ -56,18 +56,7 @@ if __name__ == "__main__":
         and os.environ["QA_MODE"] == "Presentation",
         "disposable only",
     )
-    data = Path(
-        subprocess.check_output(
-            ["xcrun", "simctl", "get_app_container", device, app, "data"],
-            text=True,
-            timeout=30,
-        ).strip()
-    ).resolve(strict=True)
-    m.require(
-        f"/CoreSimulator/Devices/{device}/data/Containers/Data/Application/"
-        in str(data),
-        "Sandbox required",
-    )
+    data = data_container(device, app)
     folder = Path(os.environ["QA_PRIVATE"])
     result = check(data / "Documents", folder)
     (folder / "checks.json").write_text(json.dumps(result))

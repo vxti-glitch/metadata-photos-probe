@@ -20,6 +20,7 @@ from zipfile import ZipFile
 import resources
 import verify as v
 from capture_clock import wait_for_capture
+from inventory import data_container
 from plan import series_checks
 
 m = v.m
@@ -988,14 +989,7 @@ if __name__ == "__main__":
     )
     sim = ["xcrun", "simctl"]
     private = Path(os.environ["QA_PRIVATE"])
-    data = Path(run(*sim, "get_app_container", device, app, "data")).resolve(
-        strict=True
-    )
-    require(
-        f"/CoreSimulator/Devices/{device}/data/Containers/Data/Application/"
-        in str(data),
-        "unexpected application container",
-    )
+    data = data_container(device, app)
     base = data / "Library/Application Support"
     root = base / "UserInterfaceLab"
     if step == "seed":
