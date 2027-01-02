@@ -788,12 +788,45 @@ Map<String, String> _knownIntegrityCheckLabels() {
   return known;
 }
 
+const _pinVideo =
+    "This video's location cannot be changed safely with only a map pin. In Manual editing, set Altitude along with the map location, or select Remove for latitude, longitude, and altitude together.";
+const _eraseVideo =
+    'This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together.';
+const _timedVideo =
+    'This video has a timed metadata track, so its location cannot be changed safely. Leave Location unchanged or choose another video.';
+
+// Exact, public native messages only. Never reflect free-form text from
+// the queue or the restored journal into the error guide.
+({String summary, String step})? movieLocationHelp(String? message) =>
+    switch (message) {
+      _pinVideo => (
+        summary: 'Check altitude.',
+        step: 'Open Manual editing and set Altitude with the map pin. To remove the location, remove latitude, longitude and altitude together.',
+      ),
+      _eraseVideo => (
+        summary: 'Check location.',
+        step: 'Open Manual editing and remove latitude, longitude and altitude together. You can also keep the original location.',
+      ),
+      _timedVideo => (
+        summary: 'Location is fixed.',
+        step: 'This video includes timed data. Leave Location unchanged or choose another video.',
+      ),
+      _ => null,
+    };
+
 /// Simplifies raw engine or validation errors into plain-English, actionable
 /// guidance that tells users what went wrong and how to fix it immediately.
 String simplifyUserError(String message) {
   final trimmed = message.trim();
   if (trimmed.isEmpty) {
     return 'An unexpected issue occurred. Please check your inputs and try again.';
+  }
+
+  final guidance = movieLocationHelp(trimmed);
+  if (guidance != null) return guidance.summary;
+  if (trimmed == 'Latitude and Longitude must both be provided together.' ||
+      trimmed == 'Latitude and Longitude must both be removed together.') {
+    return trimmed;
   }
 
   // Location / coordinates

@@ -387,13 +387,17 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  code,
-                  key: const Key('recentErrorCodeBadge'),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.error,
-                    fontFamily: 'monospace',
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    code,
+                    key: const Key('recentErrorCodeBadge'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: theme.error,
+                      fontFamily: 'monospace',
+                    ),
                   ),
                 ),
                 TextButton(

@@ -285,7 +285,21 @@ extension _BatchExecution on EditorController {
             }
           }
           if (item.stage == WorkStage.failed) {
-            _noteFailure(failureCode ?? 'ERR_PROCESSING');
+            // The next checkpoint owns this write. A separate recordError
+            // call here would defer history past the durable job checkpoint.
+            final code = failureCode ?? 'ERR_PROCESSING';
+            _noteFailure(code);
+            lastErrorCode = code;
+            lastErrorTime = DateTime.now();
+            final checks = code == 'ERR_MEDIA_INTEGRITY'
+                ? safeIntegrityCheckLabels(item.message)
+                : const <String>[];
+            lastErrorMessage = checks.isNotEmpty
+                ? 'Verification failed. Checks: ${checks.join(', ')}.'
+                : code == 'ERR_UNSUPPORTED_MEDIA' &&
+                      movieLocationHelp(item.message) != null
+                ? item.message
+                : null;
             if (item.attemptsExhausted) item.requireReview();
             if (preferences.pauseOnError &&
                 ids.length > 1 &&

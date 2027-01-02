@@ -495,6 +495,7 @@ class EditorController extends ChangeNotifier {
         text.contains('err_date_fmt')) {
       return 'ERR_DATE_FMT';
     }
+    if (movieLocationHelp(message) != null) return 'ERR_UNSUPPORTED_MEDIA';
     if (text.contains('latitude') ||
         text.contains('longitude') ||
         text.contains('altitude') ||

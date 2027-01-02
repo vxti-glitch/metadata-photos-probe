@@ -255,6 +255,9 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
         .firstOrNull;
     final needsStartup = controller != null && !controller.ready;
     final hasIssue = code != null || needsStartup;
+    final location = code == 'ERR_UNSUPPORTED_MEDIA'
+        ? movieLocationHelp(controller?.lastErrorMessage)
+        : null;
     final failedChecks = code == 'ERR_MEDIA_INTEGRITY'
         ? safeIntegrityCheckLabels(controller?.lastErrorMessage)
         : const <String>[];
@@ -303,7 +306,9 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
                           ? needsStartup
                                 ? 'Startup required'
                                 : 'Nothing to troubleshoot yet'
-                          : item?.title ?? 'An operation could not finish',
+                          : location?.summary ??
+                                item?.title ??
+                                'An operation could not finish',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -320,7 +325,7 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
                 ? 'If an operation fails, its code and next steps will appear here.'
                 : needsStartup
                 ? 'The editor needs to refresh local history before you can continue.'
-                : 'Your original is unchanged. Review the steps, then return to your edits.',
+                : location?.step ?? 'Your original is unchanged. Review the steps, then return to your edits.',
             style: TextStyle(
               fontSize: 13,
               height: 1.45,
@@ -329,7 +334,7 @@ class _ErrorGuideSheetState extends State<ErrorGuideSheet> {
           ),
           if (code != null) ...[
             const SizedBox(height: 8),
-            Text(
+            WordTitle(
               item == null ? 'Code: $code' : '${shortCode(code)} · $code',
               style: TextStyle(
                 fontSize: 11,
