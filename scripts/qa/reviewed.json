@@ -1,6 +1,6 @@
 {
   "flutter": "5fc346839b5d0eef006ed8404392afb4dfae428d",
-  "revision": "344ca585832fbeda0f5f96705fdf12adeae200aa",
+  "revision": "5ecd17c47cbf6174735364b0b8516794154c8c88",
   "rgba": {
     "activation-dark": "eb1cdf4d6c8353f5364f0f49a6813eb42cfd9898110ee18056a2acbdfd771b20",
     "activation-light": "2a3af50a17408eae42d022b6d493ca50a4142d1fb7e38758df503f940b718b68",
@@ -10,8 +10,8 @@
     "defaults-light": "d089579a4fcbd2c70b1188ef13a6e9d719af6fdaa73e6db3e02a09490b03e5ba",
     "description-dark": "6b11fda6f176d7c457c5212ae0cbb8ac1464c3f08f54cee3b1830191adef31d0",
     "description-light": "d0272a7188cafe3a95468661f27a263ed01db08c77555c7f6a0ac770b0ce7a99",
-    "errors-dark": "e4f2076903cf2850165876ce0684b4d10b6774cfde56783453b44f1a9c10c49d",
-    "errors-light": "452d6e4d0af894523c0bf19e63c03ca83468d643c50bc1585cd058be019d7bd5",
+    "errors-dark": "3f5d12920f526ec081e958f3b4d4f73e8d6ebfbf03bcbd15e65ef9373a9290cd",
+    "errors-light": "4d04248f09d286046b4cdc30c8b2e1fc93b492257d9c75fd50a09f860066c847",
     "exposure-dark": "eae6d7b03f2dc6eaeeba049674ede617615eadcf45f8df7c7dcd23d118f280c8",
     "exposure-light": "bfa6cb2eef2857633777a4b71b73e1f97ce591a1fe6ba710a42191b477dfb8a2",
     "guide-dark": "556cb42b407f365d1439c45e8467236c59962aa3b62bfb6ac9e76cc9b57aaf3b",
