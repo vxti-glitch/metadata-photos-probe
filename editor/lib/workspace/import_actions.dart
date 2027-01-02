@@ -66,6 +66,7 @@ extension ImportActions on EditorController {
             })
           : await bridge.importBatch(photos: source != ImportSource.files);
       if (_disposed) return;
+      validateImportedSessions(result.sessions, existing: sourceIds);
       final incoming = result.sessions.map((s) => s.id).toSet();
       final ids = {...earlier, ...incoming};
       // Each picker reply can be valid individually but exceed the limit
@@ -87,14 +88,7 @@ extension ImportActions on EditorController {
         return;
       }
       if (result.canceled && result.sessions.isEmpty) return;
-      if (incoming.length != result.sessions.length ||
-          result.sessions.any((s) => s.processing != null)) {
-        throw const FormatException('Check the imported files and try again.');
-      }
-      _sessions = [
-        ...result.sessions,
-        ..._sessions.where((s) => !incoming.contains(s.id)),
-      ];
+      _sessions = [...result.sessions, ..._sessions];
       if (exceedsLimit || result.canceled || result.errors.isNotEmpty) {
         pendingImport = review();
         return;

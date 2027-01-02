@@ -1176,7 +1176,20 @@ void main() {
       expect(controller.isBatchMode, isFalse);
       expect(find.byKey(const Key('selectMedia')), findsOneWidget);
       expect(controller.sessions.length, 2);
+      // NativeSessionStore creates a new project per pick, even for
+      // identical original names and content.
+      bridge.batchImportResult = [
+        fixture(id: 's-3', kind: MediaKind.jpeg),
+        fixture(id: 's-4', kind: MediaKind.png),
+      ];
       await tap(tester, 'importPhotos');
+      expect(controller.sessions.map((s) => s.id).toSet(), {
+        's-1',
+        's-2',
+        's-3',
+        's-4',
+      });
+      expect(controller.batchSelection, {'s-3', 's-4'});
       expect(controller.isBatchMode, isTrue);
       expect(find.text('2 selected'), findsOneWidget);
       expect(tester.takeException(), isNull);

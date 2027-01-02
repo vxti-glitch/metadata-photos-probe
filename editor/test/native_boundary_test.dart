@@ -545,6 +545,183 @@ void main() {
     answer({'opened': 'yes'});
     await expectLater(bridge.openUpdate(), throwsFormatException);
   });
+  const alpha = 'a0b1c2d3-e4f5-4000-8000-000000000000';
+  final original = {...result, 'processing': null, 'id': alpha};
+  for (final photos in [true, false]) {
+    test(
+      'single and multi picker routes retain independent results (photos $photos)',
+      () async {
+        answer(null, envelope: false);
+        expect(await bridge.importMedia(photos: photos), isNull);
+        expect(received!.method, photos ? 'importPhotos' : 'importFiles');
+        answer({
+          ...original,
+          'inspection': {
+            ...inspection,
+            'location': {'present': true},
+          },
+          'details': {'Field': 'Title'},
+        }, envelope: false);
+        final file = await bridge.importMedia(photos: photos);
+        expect(file!.details, {'Field': 'Title'});
+        expect(file.inspection.location, {'present': true});
+        answer({
+          'sessions': [original],
+          'canceled': false,
+          'errors': [
+            {'name': 'Item 2', 'message': 'Select again'},
+          ],
+        });
+        final imported = await bridge.importBatch(photos: photos);
+        expect(received!.method, 'workspace.acquire');
+        expect(received!.arguments['source'], photos ? 'original' : 'files');
+        expect(imported.sessions.single.id, alpha);
+        expect(imported.errors.single, 'Item 2 · Select again');
+        expect(imported.canceled, isFalse);
+        answer({...original, 'previewPath': false}, envelope: false);
+        await expectLater(
+          bridge.importMedia(photos: photos),
+          throwsFormatException,
+        );
+      },
+    );
+  }
+  for (final shape in ['old version', 'existing output']) {
+    test(
+      'standalone picker refuses $shape in a newly imported session',
+      () async {
+        answer(
+          shape == 'existing output'
+              ? result
+              : {
+                  ...original,
+                  'previous': [
+                    {'id': outputId, 'date': result['createdAt']},
+                  ],
+                },
+          envelope: false,
+        );
+        await expectLater(
+          bridge.importMedia(photos: true),
+          throwsFormatException,
+        );
+      },
+    );
+  }
+  test(
+    'legacy camera edits preserve make, model, lens and handle a malformed tag',
+    () async {
+      const camera = CameraPatch(make: 'QA', model: 'Preview', lens: 'Wide');
+      answer({
+        ...result,
+        'processing': {...copy, 'patch': camera.toMap()},
+      }, envelope: false);
+      final output = await bridge.process(sourceId, camera);
+      expect(received!.method, 'process');
+      expect(received!.arguments, {
+        'sessionId': sourceId,
+        'patch': camera.toMap(),
+      });
+      expect(output.processing!.patch.toMap(), camera.toMap());
+      answer({
+        ...result,
+        'processing': {
+          ...copy,
+          'patch': {...camera.toMap(), 'lens': 1},
+        },
+      }, envelope: false);
+      await expectLater(
+        bridge.process(sourceId, camera),
+        throwsFormatException,
+      );
+    },
+  );
+  test('preset import returns only objects and website handoff sends the configured URL', () async {
+    answer({'name': 'Studio'}, envelope: false);
+    expect((await bridge.importPreset())?['name'], 'Studio');
+    answer(['preset'], envelope: false);
+    await expectLater(bridge.importPreset(), throwsFormatException);
+    answer(null, envelope: false);
+    await bridge.openUrl(AppBrand.websiteUrl);
+    expect(received!.method, 'openUrl');
+    expect(received!.arguments, {'url': AppBrand.websiteUrl});
+    expect(
+      simplifyUserError('Rating needs a whole number.'),
+      contains('without symbols or units'),
+    );
+  });
+  for (final shape in [
+    'mixed case alias',
+    'old version',
+    'existing output',
+    'silent empty',
+  ]) {
+    test('picker reply rejects a non-fresh selection · $shape', () async {
+      answer({
+        'sessions': switch (shape) {
+          'mixed case alias' => [
+            original,
+            {...original, 'id': alpha.toUpperCase()},
+          ],
+          'old version' => [
+            {
+              ...original,
+              'previous': [
+                {'id': outputId, 'date': result['createdAt']},
+              ],
+            },
+          ],
+          'existing output' => [result],
+          _ => [],
+        },
+        'errors': [],
+        'canceled': false,
+      });
+      await expectLater(
+        bridge.importBatch(photos: true),
+        throwsFormatException,
+      );
+    });
+  }
+  test(
+    'reconnection requires a different native UUID, even at a different case',
+    () async {
+      answer({...original, 'id': alpha.toUpperCase()});
+      await expectLater(
+        bridge.reconnectOriginal(
+          sessionId: alpha,
+          sourceDigest: fingerprint,
+          photos: false,
+          expectedName: 'IMG_8242.JPG',
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+  for (final named in [true, false]) {
+    test(
+      'one native project cannot reserve two names with case variants (named $named)',
+      () async {
+        final ids = [alpha, alpha.toUpperCase()];
+        final names = {
+          alpha: 'IMG_0001.JPG',
+          alpha.toUpperCase(): 'IMG_0002.JPG',
+        };
+        answer(named ? {'names': names} : names, envelope: named);
+        received = null;
+        await expectLater(
+          named
+              ? bridge.reserveFilenames({
+                  alpha: 'IMG_0001',
+                  alpha.toUpperCase(): 'IMG_0002',
+                })
+              : bridge.reserveOutputNames(ids),
+          throwsFormatException,
+        );
+        expect(received, isNull);
+      },
+    );
+  }
   test('Compatibility entry points propagate token fields and reject a malformed preset completion', () async {
     answer(result, envelope: false);
     expect(

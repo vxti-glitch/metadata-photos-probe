@@ -13,6 +13,16 @@ import 'package:metadata_editor/workspace/acquisition.dart';
 import 'fake_media_bridge.dart';
 import 'support_test.dart' show tap;
 
+class _Repeat extends ImportLab {
+  _Repeat(this.ids);
+  final List<String> ids;
+  @override
+  Future<BatchImport> acquire(
+    ImportSource source,
+    void Function(ImportProgress) progress,
+  ) async => BatchImport([for (final id in ids) fixture(id: id)], [], false);
+}
+
 class ImportLab extends FakeMediaBridge implements MediaAcquisition {
   final sources = <ImportSource>[];
   final replies = <BatchImport>[];
@@ -217,6 +227,28 @@ void main() {
     },
   );
 
+  for (final item in ['exact', 'upper', 'two']) {
+    test(
+      'a picker cannot reuse the identifier of an existing project · $item',
+      () async {
+        const old = 'ae018019-cccb-49be-80ac-129938117a03';
+        final b = _Repeat(
+          item == 'two'
+              ? [old, old.toUpperCase()]
+              : [item == 'exact' ? old : old.toUpperCase()],
+        );
+        if (item != 'two') b.sessions = [fixture(id: old)];
+        final c = EditorController(b);
+        addTearDown(c.dispose);
+        await c.initialize();
+        await c.importSelection(ImportSource.original);
+        expect(c.selected, isNull);
+        expect(c.error, isNotEmpty);
+        expect(c.batchSelection, isEmpty);
+        expect(c.sessions, hasLength(item == 'two' ? 0 : 1));
+      },
+    );
+  }
   test('abandoning retry leaves the original prepared set and pending work unchanged', () async {
     final b = ImportLab()
       ..replies.addAll([

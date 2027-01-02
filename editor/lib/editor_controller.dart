@@ -1134,6 +1134,9 @@ class EditorController extends ChangeNotifier {
         final session = await bridge.importMedia(photos: photos);
         if (!_current(generation)) return;
         if (session != null) {
+          validateImportedSessions([
+            session,
+          ], existing: _sessions.map((s) => s.id));
           _upsert(session);
           acknowledgedProcessingId = null;
         }
@@ -1333,7 +1336,9 @@ class EditorController extends ChangeNotifier {
       if (!_current(generation) || matched == null) return;
       if (matched.sourceDigest != digest ||
           !validReservation(missing.reservedName!, matched.inspection.kind) ||
-          queue.any((q) => q.sessionId == matched.id) ||
+          queue.any(
+            (q) => q.sessionId.toLowerCase() == matched.id.toLowerCase(),
+          ) ||
           matched.processing != null ||
           matched.previous.isNotEmpty) {
         throw const FormatException(

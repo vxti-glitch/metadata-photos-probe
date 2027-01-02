@@ -66,6 +66,22 @@ class ImportProgress {
 
 const maxImportCount = 100;
 
+// UUID spelling may differ across native transports. An import creates
+// fresh projects, even when the same original was selected twice.
+void validateImportedSessions(
+  Iterable<MediaSession> sessions, {
+  Iterable<String> existing = const [],
+}) {
+  final seen = {for (final id in existing) id.toLowerCase()};
+  for (final s in sessions) {
+    if (!seen.add(s.id.toLowerCase()) ||
+        s.processing != null ||
+        s.previous.isNotEmpty) {
+      throw const FormatException('Check the imported files and try again.');
+    }
+  }
+}
+
 class BatchImport {
   const BatchImport(this.sessions, this.errors, this.canceled);
   final List<MediaSession> sessions;
@@ -78,13 +94,12 @@ class BatchImport {
         errors is! List ||
         items.length + errors.length > maxImportCount ||
         map['canceled'] is! bool ||
+        (items.isEmpty && errors.isEmpty && map['canceled'] != true) ||
         map.length != 3) {
       throw const FormatException('Invalid batch import.');
     }
     final sessions = items.map(MediaSession.decode).toList(growable: false);
-    if (sessions.map((s) => s.id).toSet().length != sessions.length) {
-      throw const FormatException('Invalid batch selection.');
-    }
+    validateImportedSessions(sessions);
     final issues = errors
         .map((error) {
           final value = objectMap(error);

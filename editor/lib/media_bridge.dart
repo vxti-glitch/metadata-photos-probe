@@ -311,7 +311,7 @@ class NativeMediaBridge
     );
     if (reply.length == 1 && reply['canceled'] == true) return null;
     final result = MediaSession.decode(reply);
-    if (result.id == sessionId ||
+    if (result.id.toLowerCase() == sessionId.toLowerCase() ||
         result.sourceDigest != sourceDigest ||
         result.processing != null ||
         result.previous.isNotEmpty) {
@@ -326,7 +326,8 @@ class NativeMediaBridge
   ) async {
     if (sessionIds.isEmpty ||
         sessionIds.length > 100 ||
-        sessionIds.toSet().length != sessionIds.length) {
+        sessionIds.map((id) => id.toLowerCase()).toSet().length !=
+            sessionIds.length) {
       throw const FormatException('Invalid output name selection.');
     }
     final raw = objectMap(
@@ -343,6 +344,8 @@ class NativeMediaBridge
   ) async {
     if (stems.isEmpty ||
         stems.length > 100 ||
+        stems.keys.map((id) => id.toLowerCase()).toSet().length !=
+            stems.length ||
         stems.values.any(
           (v) => !validStem(v, maxBytes: reservationStemBytes),
         )) {
@@ -417,7 +420,10 @@ class NativeMediaBridge
     final result = await _channel.invokeMethod<Object?>(
       photos ? 'importPhotos' : 'importFiles',
     );
-    return result == null ? null : MediaSession.decode(result);
+    if (result == null) return null;
+    final imported = MediaSession.decode(result);
+    validateImportedSessions([imported]);
+    return imported;
   }
 
   @override
