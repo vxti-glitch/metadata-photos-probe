@@ -154,9 +154,15 @@ final class JourneyTests: JourneyBase {
         run.tap()
         see("Check results", "checks-done")
         reveal("NET-01", "limited-service")
-        reveal("JPEG write and readback", "engine-check")
-        let passed = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Passed"))
-        XCTAssertEqual(passed.count, 3)
+        // Each result must be readable as a separate accessibility stop.
+        for (name, marker) in [("Temporary storage", "storage-check"),
+                               ("Workspace database", "ledger-check"),
+                               ("JPEG write and readback", "engine-check")] {
+            let row = reveal(name, marker)
+            let lines = row.label.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+            moment(marker)
+            XCTAssertEqual(lines, name + " Passed")
+        }
         moment("checks-done")
         goBack("Back to Settings", name: "close-checks", destination: "Diagnostics")
         print("QA_JOURNEY service-and-device-checks")

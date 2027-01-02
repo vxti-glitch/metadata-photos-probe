@@ -246,6 +246,31 @@ void main() {
     );
     expect(advice('ERR_MEDIA_INTEGRITY'), contains('Review checks'));
   });
+  for (final size in [1.0, 2.0]) {
+    testWidgets(
+      'Each diagnostic announces its own name and value at ${size}x',
+      (t) async {
+        await mount(t, diagnostic: true, scale: size, dark: size == 1);
+        await tap(t, 'runDiagnostics');
+        for (final title in [
+          'Temporary storage',
+          'Workspace database',
+          'JPEG write and readback',
+        ]) {
+          final label = find.text(title);
+          await reveal(t, label);
+          if (title.startsWith('Temporary')) {
+            await capture(t, 'status-${size}x');
+          }
+          expect(
+            t.getSemantics(label).getSemanticsData().label,
+            '$title\nPassed',
+          );
+        }
+      },
+    );
+  }
+
   for (final action in ['exportDiagnostic', 'shareDiagnostic']) {
     testWidgets('A failed $action leaves the reviewed text available', (
       t,

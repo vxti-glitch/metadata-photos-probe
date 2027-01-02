@@ -723,6 +723,10 @@ def verify(directory, job, summary, sha=None):
             "location and Photos handoff",
         )
     if mode in ("Keychain", "Simulator"):
+        for name in ("error-reference", "service-and-device-checks"):
+            expect(
+                ["JOURNEY", name] in tests["admission"]["markers"], "missing " + name
+            )
         expect(
             ["JOURNEY", "explicit-restore"] in tests["renewal"]["markers"],
             "missing explicit restore",

@@ -17,8 +17,9 @@ class _NameService extends PreferredLab {
   bool rejectReservation = false;
   @override
   Future<Map<String, String>> reserveFilenames(Map<String, String> stems) {
-    if (rejectReservation)
+    if (rejectReservation) {
       throw const FormatException('Reservation unavailable.');
+    }
     return super.reserveFilenames(stems);
   }
 }

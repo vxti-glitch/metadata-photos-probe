@@ -129,28 +129,31 @@ class _CheckPanelState extends State<CheckPanel> {
                     ? 'Unknown'
                     : readableSize(available!),
               }.entries)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 11,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        entry.key,
-                        style: TextStyle(color: c.muted, fontSize: 13),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        entry.value,
-                        style: TextStyle(
-                          color: c.text,
-                          fontWeight: FontWeight.w500,
-                          fontSize: 16,
+                Semantics(
+                  container: true,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          entry.key,
+                          style: TextStyle(color: c.muted, fontSize: 13),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 3),
+                        Text(
+                          entry.value,
+                          style: TextStyle(
+                            color: c.text,
+                            fontWeight: FontWeight.w500,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
             ],
