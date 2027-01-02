@@ -12,6 +12,7 @@ import 'package:metadata_editor/workspace/batch_screen.dart';
 import 'package:metadata_editor/workspace/history.dart';
 import 'package:metadata_editor/workspace/recovery.dart' show newPlanId;
 
+import 'qa/filename_layout.dart' show checkExtension;
 import 'qa/matrix.dart' show configure, displays, frame;
 import 'qa/precision_recovery.dart' show JsonJournal;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
@@ -203,6 +204,7 @@ void main() {
         expect(c.queue.single.automaticSave, isFalse);
         expect(c.queue.single.patch.equivalent(lab.patch), isTrue);
         await l.shot('completed');
+        checkExtension(t, 'IMG_1212.PNG');
         await l.tap(find.byTooltip('Back'));
         expect(find.text('Open'), findsOneWidget);
       },
@@ -279,6 +281,7 @@ void main() {
         );
         await t.pumpAndSettle();
         await v.shot('fields');
+        checkExtension(t, c.queue[1].reservedName!);
         for (var i = 0; i < 2; i++) {
           await v.tap(find.text(c.queue.first.reservedName!).last);
           expect(find.text('Remove'), findsNothing);

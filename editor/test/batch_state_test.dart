@@ -8,6 +8,7 @@ import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/media_models.dart';
 
+import 'qa/filename_layout.dart' show checkExtension;
 import 'qa/matrix.dart' show configure, displays, frame, press;
 import 'qa/precision_recovery.dart';
 import 'qa/visual_windows.dart' show prepareEditorAssets;
@@ -98,6 +99,12 @@ void main() {
         _ => size - 1,
       });
       await shot('first');
+      if (mode == 'complete') {
+        checkExtension(t, '1 · controlled.png');
+        final copy = c.queue.first.reservedName!;
+        final result = t.widget<Text>(find.textContaining('$copy\n'));
+        checkExtension(t, result.data ?? result.textSpan!.toPlainText());
+      }
       final retry = find.byKey(const Key('retryUnfinishedBatch'));
       final hadRetry = retry.evaluate().isNotEmpty;
       // Check all paused cards, including lazily built entries.

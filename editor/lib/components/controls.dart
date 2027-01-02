@@ -248,11 +248,16 @@ class FileLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dot = name.lastIndexOf('.');
-    if (dot <= 0 || dot == name.length - 1) return Text(name, style: style);
-    return Text(
-      '${name.substring(0, dot)}\u200b${name.substring(dot)}',
-      semanticsLabel: name,
+    // Some receipt labels include a status on the next line.
+    final newline = name.indexOf('\n');
+    final end = newline < 0 ? name.length : newline;
+    final dot = name.lastIndexOf('.', end);
+    if (dot <= 0 || dot == end - 1) return Text(name, style: style);
+    return Text.rich(
+      TextSpan(
+        text: '${name.substring(0, dot)}\u200b${name.substring(dot)}',
+        semanticsLabel: name,
+      ),
       style: style,
     );
   }

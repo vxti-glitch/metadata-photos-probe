@@ -129,7 +129,7 @@ class _SelectionEditorState extends State<SelectionEditor> {
                       width: 48,
                       borderRadius: BorderRadius.circular(9),
                     ),
-                    title: Text(labels[s.id] ?? s.displayName),
+                    title: FileLabel(labels[s.id] ?? s.displayName),
                     subtitle: Text(
                       '${s.inspection.kind.label} · ${s.inspection.sizeLabel}',
                     ),

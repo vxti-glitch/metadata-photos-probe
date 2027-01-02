@@ -13,6 +13,7 @@ import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/save_screen.dart';
 
 import 'delivery_test.dart' show DeliveryLab;
+import 'qa/filename_layout.dart' show checkExtension;
 import 'qa/matrix.dart' show configure, displays, frame;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
@@ -473,6 +474,26 @@ void main() {
       expect(find.textContaining('· Saved'), findsNothing);
     },
   );
+  testWidgets('Recovery keeps the extension with a multiline receipt', (
+    t,
+  ) async {
+    await open(
+      t,
+      index: 0,
+      earlier: [
+        SaveReceipt(video, Destination.share, SaveOutcome.handedOff, when),
+      ],
+    );
+    await reveal(t);
+    final title = find.textContaining('Lab_0042.MP4');
+    expect(title, findsOneWidget);
+    final text = t.widget<Text>(title);
+    final receipt = text.data ?? text.textSpan!.toPlainText();
+    expect(receipt, startsWith('Lab_0042.MP4\nShare · Handed off'));
+    checkExtension(t, receipt);
+    expect(t.getSemantics(title).getSemanticsData().label, contains(receipt));
+    await shot(t, 'wrapped-handoff');
+  });
   testWidgets(
     'Latest receipt wins across destinations and output names remain visible',
     (t) async {

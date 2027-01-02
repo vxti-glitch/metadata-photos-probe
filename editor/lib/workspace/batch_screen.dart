@@ -599,7 +599,7 @@ Future<void> _readPlan(
           return ExpansionTile(
             key: PageStorageKey(item.sessionId),
             initiallyExpanded: rows.length == 1,
-            title: Text(item.reservedName ?? 'File ${index + 1}'),
+            title: FileLabel(item.reservedName ?? 'File ${index + 1}'),
             subtitle: Text(
               item.automaticSave
                   ? 'Auto-save verified copies'
@@ -821,14 +821,15 @@ class BatchFileRow extends StatelessWidget {
         ? CupertinoIcons.minus_circle
         : CupertinoIcons.clock;
     final available = !controller.busy && controller.ready;
-    final name = Text(
+    final name = FileLabel(
       displayLabel ?? s?.displayName ?? item.reservedName ?? 'Missing original',
       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
     );
-    final detail = Text(
-      handoff ?? _summary(item),
-      style: TextStyle(color: c.muted, fontSize: 13, height: 1.3),
-    );
+    final summary = handoff ?? _summary(item);
+    final detailStyle = TextStyle(color: c.muted, fontSize: 13, height: 1.3);
+    final detail = ready && (handoff != null || summary == item.reservedName)
+        ? FileLabel(summary, style: detailStyle)
+        : Text(summary, style: detailStyle);
     final badge = item.stage == WorkStage.running
         ? const CupertinoActivityIndicator()
         : Icon(

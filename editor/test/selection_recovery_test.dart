@@ -10,6 +10,7 @@ import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/metadata_form.dart';
 
 import 'fake_media_bridge.dart';
+import 'qa/filename_layout.dart' show checkExtension;
 import 'qa/matrix.dart' show frame;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 
@@ -199,6 +200,7 @@ void main() {
         await launch(t, w, batch: true, large: w == 320);
         await tap(t, 'changeSources');
         await snap(t, '$w-all');
+        checkExtension(t, 'controlled.heic');
         await tap(t, 'include-$nextOutputId');
         await tap(t, 'applySelection');
         await snap(t, '$w-reduced');

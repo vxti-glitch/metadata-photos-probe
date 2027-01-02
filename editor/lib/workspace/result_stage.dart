@@ -387,8 +387,12 @@ extension _ResultStage on _MetadataFormState {
         child: Column(
           children: [
             ListTile(
-              title: Text(label),
-              subtitle: Text(status),
+              title: FileLabel(label),
+              subtitle:
+                  row?.stage == WorkStage.completed &&
+                      output?.outputDisplayName != null
+                  ? FileLabel(status)
+                  : Text(status),
               trailing: Icon(icon, color: tint),
             ),
             if (output != null && !output.needsRecheck) ...[

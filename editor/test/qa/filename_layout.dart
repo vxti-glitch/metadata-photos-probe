@@ -5,15 +5,19 @@ import 'package:flutter_test/flutter_test.dart';
 
 void checkExtension(WidgetTester tester, String value) {
   final finder = find.byWidgetPredicate(
-    (item) => item is Text && (item.semanticsLabel ?? item.data) == value,
+    (item) =>
+        item is Text &&
+        (item.semanticsLabel ?? item.data ?? item.textSpan?.toPlainText()) ==
+            value,
   );
   expect(finder, findsOneWidget);
   final glyphs = find.descendant(of: finder, matching: find.byType(RichText));
   final p = tester.renderObject<RenderParagraph>(glyphs);
   final printed = p.text.toPlainText(includeSemanticsLabels: false);
-  final dot = value.lastIndexOf('.');
+  final firstLine = value.split('\n').first;
+  final dot = firstLine.lastIndexOf('.');
   expect(p.didExceedMaxLines, isFalse);
-  if (dot <= 0 || dot == value.length - 1) {
+  if (dot <= 0 || dot == firstLine.length - 1) {
     expect(printed, value);
     return;
   }
@@ -21,10 +25,11 @@ void checkExtension(WidgetTester tester, String value) {
     printed,
     anyOf(value, '${value.substring(0, dot)}\u200b${value.substring(dot)}'),
   );
+  final filename = printed.split('\n').first;
   final parts = p.getBoxesForSelection(
     TextSelection(
-      baseOffset: printed.lastIndexOf('.'),
-      extentOffset: printed.length,
+      baseOffset: filename.lastIndexOf('.'),
+      extentOffset: filename.length,
     ),
   );
   expect(
