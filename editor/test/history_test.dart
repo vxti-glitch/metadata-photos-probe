@@ -96,6 +96,38 @@ void main() {
     expect(saved.fields, contains('latitude'));
     expect(reusableSettings(MetadataPatch(values: {'title': 'alone'})), isNull);
   });
+  test('a saved run cannot reuse fields that are absent from its summary', () {
+    final run = ProcessingRun.capture([
+      QueueItem(idFor(1), MetadataPatch(values: {'make': 'Lab', 'iso': 160})),
+    ]);
+    final original = run.toMap();
+    final bad = [
+      {
+        ...original,
+        'fields': ['make'],
+      },
+      {
+        ...original,
+        'fields': ['iso', 'make', 'iso'],
+      },
+      {
+        ...original,
+        'reuse': MetadataPatch(removals: {'artist'}).toMap(),
+      },
+    ];
+    for (final row in bad) {
+      expect(() => ProcessingRun.read(row), throwsFormatException);
+      final recovered = ActivityLog.restore({
+        'activity': [row, original],
+      });
+      expect(recovered.damaged, 1);
+      expect(recovered.entries.single.reusable!.values, {
+        'make': 'Lab',
+        'iso': 160,
+      });
+    }
+  });
+
   test(
     'one damaged summary cannot block a good summary, preset, or project',
     () async {

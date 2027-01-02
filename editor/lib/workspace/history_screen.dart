@@ -13,6 +13,7 @@ import 'delivery.dart';
 import 'history.dart';
 import 'import_feedback.dart';
 import 'post_review.dart';
+import 'review.dart';
 import 'save_screen.dart';
 import 'storage.dart';
 
@@ -290,7 +291,6 @@ class RunDetails extends StatelessWidget {
         final copies = c.currentResults(entry);
         final ready = c.ready && !c.busy;
         final live = entry.id == c.activity.active;
-        final names = {for (final f in metadataFields) f.key: f.label};
         final restorable = entry.reusable;
         final involved = entry.files.map((f) => f.session).toSet();
         final items = {
@@ -348,18 +348,7 @@ class RunDetails extends StatelessWidget {
           const SectionLabel('Configuration'),
           InsetGroup(
             children: [
-              ActionRow(
-                icon: CupertinoIcons.slider_horizontal_3,
-                title: entry.fields.map((k) => names[k]).join(' · '),
-                detail: restorable == null
-                    ? 'No reusable settings.'
-                    : [
-                        for (final e in restorable.values.entries)
-                          '${names[e.key]}  ${e.value}',
-                        if (restorable.removals.isNotEmpty)
-                          'Remove ${restorable.removals.map((k) => names[k]).join(', ')}',
-                      ].join('\n'),
-              ),
+              _ActivityFields(entry),
               if (restorable != null &&
                   !c.hasWorkToResume &&
                   c.selected?.processing == null)
@@ -389,6 +378,116 @@ class RunDetails extends StatelessWidget {
             ),
         ];
       },
+    );
+  }
+}
+
+class _ActivityFields extends StatelessWidget {
+  const _ActivityFields(this.entry);
+  final ProcessingRun entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = entry.reusable;
+    final theme = AppTheme.of(context);
+    final available = (plan?.values.length ?? 0) + (plan?.removals.length ?? 0);
+    final count = entry.fields.length;
+    final keys = entry.fields.toSet();
+    return ExpansionTile(
+      key: const Key('activityFields'),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      title: Text(
+        count == 1 ? '1 field' : '$count fields',
+        style: TextStyle(
+          color: theme.text,
+          fontSize: 16.5,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      subtitle: Text(
+        available == 0
+            ? 'No reusable settings.'
+            : available == count
+            ? 'All reusable'
+            : '$available reusable',
+        style: TextStyle(color: theme.muted, fontSize: 14),
+      ),
+      children: [
+        for (final field in metadataFields)
+          if (keys.contains(field.key)) _field(context, field, plan),
+        if (available < count)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Footnote(
+              'History omits location and description values. Only changes shared by all files can be reused.',
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _field(
+    BuildContext context,
+    MetadataField field,
+    MetadataPatch? plan,
+  ) {
+    final theme = AppTheme.of(context);
+    final raw = plan?.values[field.key];
+    final remove = plan?.removals.contains(field.key) == true;
+    final value = raw != null
+        ? friendlyValue(field.key, raw)
+        : remove
+        ? 'Remove'
+        : entry.mixed &&
+              !const {'Location', 'Description'}.contains(field.group)
+        ? 'Varies by file'
+        : 'Not saved';
+    return MergeSemantics(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: Theme.of(context).dividerColor, width: .5),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final key = Text(
+                field.label,
+                style: TextStyle(
+                  fontWeight: FontWeight.w500,
+                  color: theme.text,
+                  fontSize: 15,
+                ),
+              );
+              final detail = Text(
+                value,
+                style: TextStyle(color: theme.muted, fontSize: 15),
+              );
+              if (MediaQuery.textScalerOf(context).scale(15) > 19 ||
+                  box.maxWidth < 284 ||
+                  value.length > 18 ||
+                  field.label.length > 20) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [key, const SizedBox(height: 3), detail],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: key),
+                  const SizedBox(width: 12),
+                  Flexible(child: detail),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 }

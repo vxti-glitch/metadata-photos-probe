@@ -164,11 +164,18 @@ class ProcessingRun {
         fields.isEmpty ||
         fields.length > keys.length ||
         !fields.every(keys.contains) ||
+        fields.toSet().length != fields.length ||
         mixed is! bool ||
         auto is! bool) {
       throw const FormatException('Invalid activity.');
     }
     final rows = raw.map(RunFile.read).toList();
+    final plan = m['reuse'] == null ? null : MetadataPatch.decode(m['reuse']);
+    // A saved history card must never stage a value or removal it didn't list.
+    if (plan != null &&
+        !fields.toSet().containsAll({...plan.values.keys, ...plan.removals})) {
+      throw const FormatException('Settings do not match this activity.');
+    }
     if (rows.map((e) => e.session.toLowerCase()).toSet().length !=
         rows.length) {
       throw const FormatException('Duplicate activity.');
@@ -181,9 +188,7 @@ class ProcessingRun {
       mixed: mixed,
       automatic: auto,
       preset: m['preset'] == null ? null : identifier(m, 'preset'),
-      reusable: m['reuse'] == null
-          ? null
-          : reusableSettings(MetadataPatch.decode(m['reuse'])),
+      reusable: plan == null ? null : reusableSettings(plan),
     );
   }
   factory ProcessingRun.capture(

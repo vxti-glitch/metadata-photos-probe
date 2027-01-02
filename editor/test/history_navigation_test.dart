@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/media_models.dart';
+import 'package:metadata_editor/metadata_patch.dart';
+import 'package:metadata_editor/workspace/history.dart';
 import 'package:metadata_editor/workspace/acquisition.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/documents.dart';
@@ -184,6 +186,122 @@ void main() {
   Future<void> back(WidgetTester t) async {
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
+  }
+
+  for (final (width, dark, scale) in [
+    (0, true, 1.7),
+    (3, false, 1.0),
+    (10, true, 1.0),
+  ]) {
+    testWidgets('history fields are expandable, readable and private $width', (
+      t,
+    ) async {
+      await history(t, display: width, dark: dark, scale: scale);
+      final first = c.activity.entries.single;
+      final run = ProcessingRun.capture([
+        QueueItem(
+          first.files.first.session,
+          MetadataPatch(
+            values: {
+              'make': 'Apple',
+              'model': 'Studio',
+              'exposureTime': 1 / 120,
+              'iso': 640.0,
+              'flash': 16,
+              'meteringMode': 5,
+              'description': 'Private phrase',
+              'latitude': 34.504,
+              'longitude': 117.532,
+            },
+            removals: {'artist'},
+          ),
+        ),
+      ]);
+      c.activity = ActivityLog(entries: [run]);
+      await back(t);
+      await t.tap(find.text('Open'));
+      await t.pumpAndSettle();
+      await press(t, 'run_${run.id}');
+      final panel = find.byKey(const Key('activityFields'));
+      final head = find.text('Configuration');
+      final list = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      Future<void> show(Finder target) async {
+        if (target.evaluate().isEmpty) {
+          await t.scrollUntilVisible(target, 160, scrollable: list);
+        }
+        await Scrollable.ensureVisible(t.element(target), alignment: .13);
+        await t.pumpAndSettle();
+      }
+
+      await show(head);
+      await snap(t, 'fields-$width');
+      expect(panel, findsOneWidget);
+      await hit(t, find.text('10 fields'));
+      await show(head);
+      await snap(t, 'expanded-$width');
+      expect(find.text('1/120'), findsOneWidget);
+      expect(find.text('640'), findsOneWidget);
+      expect(find.text('Off (16)'), findsOneWidget);
+      expect(find.text('Pattern (5)'), findsOneWidget);
+      expect(find.textContaining('0.008333'), findsNothing);
+      expect(find.textContaining('Private phrase'), findsNothing);
+      expect(find.textContaining('117.532'), findsNothing);
+      expect(find.text('Not saved'), findsNWidgets(3));
+      expect(find.text('Remove'), findsOneWidget);
+      expect(run.reusable!.values['exposureTime'], 1 / 120);
+      expect(run.reusable!.values, hasLength(6));
+      expect(run.reusable!.removals, {'artist'});
+      await show(find.text('Shutter speed (s)'));
+      await snap(t, 'exposure-$width');
+      await hit(t, find.text('10 fields'));
+      expect(find.text('1/120'), findsNothing);
+      await press(t, 'reuseRun');
+      expect(find.byKey(const Key('reusePhotos')), findsOneWidget);
+      await back(t);
+      expect(c.selected, isNull);
+    });
+  }
+  for (final mixed in [true, false]) {
+    testWidgets(
+      'history reports mixed and private-only runs without reuse mixed=$mixed',
+      (t) async {
+        await history(t, dark: mixed);
+        final run = ProcessingRun.capture([
+          QueueItem(
+            idFor(1),
+            MetadataPatch(
+              values: {'title': 'private title', if (mixed) 'iso': 50},
+            ),
+          ),
+          if (mixed)
+            QueueItem(
+              idFor(2),
+              MetadataPatch(values: {'title': 'private title', 'iso': 500}),
+            ),
+        ]);
+        c.activity = ActivityLog(entries: [run]);
+        await back(t);
+        await t.tap(find.text('Open'));
+        await t.pumpAndSettle();
+        await press(t, 'run_${run.id}');
+        expect(find.text('No reusable settings.'), findsOneWidget);
+        await press(t, 'activityFields');
+        await snap(t, 'no-reuse-$mixed');
+        expect(find.textContaining('private title'), findsNothing);
+        expect(find.text('Not saved'), findsOneWidget);
+        expect(
+          find.text('Varies by file'),
+          mixed ? findsOneWidget : findsNothing,
+        );
+        expect(find.byKey(const Key('reuseRun')), findsNothing);
+        expect(run.reusable, isNull);
+      },
+    );
   }
 
   testWidgets('unrelated partial import is never assigned to a history entry', (
