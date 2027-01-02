@@ -167,6 +167,18 @@ class RunnerTests: XCTestCase {
     XCTAssertThrowsError(try NativeMediaBridge.locationAppearance(nil))
   }
 
+  func testMovieAltitudeErrorsOfferSpecificOptionsWithoutRawContext() {
+    let remove = NativeMediaBridge.flutterError(ProbeError.unsupported(
+      "Removing a movie location also removes its altitude; explicitly remove altitude too"))
+    XCTAssertEqual(remove.code, "unsupported")
+    XCTAssertEqual(remove.message,
+      "This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together.")
+    let missing = NativeMediaBridge.flutterError(ProbeError.unsupported(
+      "Altitude requires a movie location. Private detail."))
+    XCTAssertEqual(missing.code, "unsupported")
+    XCTAssertEqual(missing.message, "To set altitude on this video, set a map pin or enter both latitude and longitude.")
+  }
+
   func testOpaqueVideoLocationFailureExplainsAltitudeChoiceWithoutLeakingDetail() {
     let opaque = NativeMediaBridge.flutterError(ProbeError.unsupported(
       "ISO location is opaque; explicitly set or remove latitude, longitude, and altitude together"))

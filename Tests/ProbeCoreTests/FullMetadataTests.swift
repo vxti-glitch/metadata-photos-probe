@@ -108,6 +108,40 @@ final class FullMetadataTests: XCTestCase {
             XCTAssertThrowsError(try p.validate())
         }
     }
+    func testDateAndOffsetConsumeTheWholeField() throws {
+        let fields = [
+            "offsetTime": "+14:00", "offsetTimeDigitized": "-03:30",
+            "offsetTimeOriginal": "+00:00", "movieModifyDate": "2024-02-29T00:00:00.100Z",
+            "dateTimeOriginal": "2024:02:29 00:01:02",
+            "createDate": "2024-02-29T00:00:00-04:00"
+        ]
+        for (field, text) in fields {
+            XCTAssertNoThrow(try MetadataPatch(values: [field: .string(text)]).validate())
+            for tail in ["\r", "\n", "\r\n", "\u{2028}", "\u{2029}", " ", "\t", "Z"] {
+                XCTAssertThrowsError(try MetadataPatch(values: [field: .string(text + tail)]).validate(),
+                                     "Unexpected suffix accepted on \(field)")
+            }
+        }
+        XCTAssertNoThrow(try MetadataPatch(values: ["description": .string("First\nSecond\n")]).validate())
+    }
+
+    func testAltitudeNeedsAnExistingOrEditedVideoLocation() throws {
+        let change = MetadataPatch(values: ["altitude": .number(15)])
+        XCTAssertThrowsError(try VideoMetadataFields.values(change, existing: [:], track: false)) { error in
+            guard case ProbeError.unsupported(let detail) = error else {
+                return XCTFail("Altitude without a point needs a correctable location error")
+            }
+            XCTAssertTrue(detail.contains("Altitude requires a movie location"))
+        }
+        let point = ["latitude": "1.25", "longitude": "1.5"]
+        let result = try VideoMetadataFields.values(change, existing: point, track: false)
+        let tuple = try XCTUnwrap(result[VideoMetadataFields.locationKey] ?? nil)
+        let decoded = VideoMetadataFields.decodeLocation(tuple)
+        XCTAssertEqual(decoded["altitude"].flatMap(Double.init), 15)
+        XCTAssertEqual(decoded["latitude"].flatMap(Double.init), 1.25)
+        XCTAssertEqual(decoded["longitude"].flatMap(Double.init), 1.5)
+    }
+
     func testFractionalISODatesAndMaximumOffsets() throws {
         XCTAssertNoThrow(try MetadataPatch(values: ["movieCreateDate": .string("2026-01-02T03:04:05.123Z"), "offsetTime": .string("+14:00")]).validate())
         XCTAssertThrowsError(try MetadataPatch(values: ["offsetTime": .string("+14:59")]).validate())
