@@ -660,7 +660,19 @@ class _Drive {
     await tap('manualEditing');
     await driver.pump(const Duration(milliseconds: 470));
     await tap('privacyScrubFromManual');
-    await revealPreference(key('checkOriginalTags'));
+    // This is the first row. A scroll here can target the outgoing editor
+    // before Privacy has even built its list on a busy Simulator.
+    await waitFor(() {
+      final row = key('checkOriginalTags')
+          .hitTestable()
+          .evaluate()
+          .singleOrNull;
+      if (row == null) return false;
+      final page = ModalRoute.of(row);
+      return page != null &&
+          page.isCurrent &&
+          page.animation?.isCompleted == true;
+    });
     await tap('checkOriginalTags');
     await waitFor(() => find.text('File information').evaluate().isNotEmpty);
     final inspection = driver.widget<InspectorScreen>(
