@@ -250,7 +250,7 @@ class MetadataPatch {
     if (removals.contains('latitude') != removals.contains('longitude')) {
       return 'Latitude and Longitude must both be removed together.';
     }
-    final bounds = <String, (double, double)>{
+    const bounds = <String, (num, num)>{
       'latitude': (-90, 90),
       'longitude': (-180, 180),
       'imageDirection': (0, 359.999999),

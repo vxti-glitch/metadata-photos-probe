@@ -8,6 +8,7 @@ import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/metadata_form.dart';
 import 'package:metadata_editor/metadata_patch.dart';
+import 'package:metadata_editor/preferences.dart';
 import 'package:metadata_editor/preferences_screen.dart';
 
 import 'qa/matrix.dart' show configure, displays, frame;
@@ -45,6 +46,10 @@ void main() {
     bool preferences = false,
     bool fails = false,
     bool batch = false,
+    bool saved = false,
+    bool processed = false,
+    bool dates = true,
+    bool full = false,
     double scale = 1,
   }) async {
     configure(
@@ -59,6 +64,19 @@ void main() {
     b = _Host()..fails = fails;
     c = await lab.open(b);
     c.select(c.sessions.first);
+    c.preferences = EditorPreferences(randomDates: dates);
+    if (saved) {
+      c
+        ..selectedBrand = 'Apple'
+        ..selectedProfileId = 'apple-iphone-15-pro-max'
+        ..selectedCameraId = 'ultra';
+    }
+    if (processed) {
+      await c.processMetadata(
+        MetadataPatch(values: {'iso': 640}, removals: {'artist'}),
+      );
+      expect(c.canExport, true);
+    }
     if (batch) c.batchSelection.addAll(c.sessions.map((s) => s.id));
     root = GlobalKey();
     await t.pumpWidget(
@@ -71,16 +89,25 @@ void main() {
               ? EditorDefaults(controller: c)
               : Scaffold(
                   body: SafeArea(
-                    child: SingleChildScrollView(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: MetadataForm(
-                          controller: c,
-                          session: c.selected!,
-                          batch: batch,
-                        ),
-                      ),
-                    ),
+                    child: full
+                        ? MetadataForm(
+                            controller: c,
+                            session: c.selected!,
+                            batch: batch,
+                            fillAvailableSpace: true,
+                          )
+                        : SingleChildScrollView(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              child: MetadataForm(
+                                controller: c,
+                                session: c.selected!,
+                                batch: batch,
+                              ),
+                            ),
+                          ),
                   ),
                 ),
         ),
@@ -100,6 +127,83 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  for (final full in [false, true]) {
+    testWidgets(
+      'a review cannot submit a different selection after the button is built (full $full)',
+      (t) async {
+        await open(t, saved: true, full: full);
+        if (full) await press(t, key('primaryeditAction'));
+        final callback = t
+            .widget<FilledButton>(key(full ? 'primaryreviewAction' : 'process'))
+            .onPressed!;
+        c.select(c.sessions.last);
+        callback();
+        await t.pumpAndSettle();
+        expect(b.calls, isEmpty);
+        expect(c.selected?.id, lab.idFor(2));
+        expect(c.sessions.every((s) => s.processing == null), true);
+      },
+    );
+  }
+  testWidgets(
+    'late verification in Details must not act on a different project',
+    (t) async {
+      await open(t, processed: true);
+      await press(t, find.text('Details'));
+      final callback = t
+          .widget<TextButton>(
+            find.widgetWithText(
+              TextButton,
+              'Verify downloaded iCloud original',
+            ),
+          )
+          .onPressed!;
+      c.select(c.sessions.last);
+      await c.processMetadata(lab.patch);
+      expect(c.canExport, true);
+      expect(c.notice, EditorController.copyReadyNotice);
+      callback();
+      await t.pumpAndSettle();
+      expect(c.notice, EditorController.copyReadyNotice);
+      expect(c.error, isNull);
+    },
+  );
+  for (final action in ['exportFiles', 'shareFiles']) {
+    testWidgets(
+      'a saved embedded action never transfers to a replacement item ($action)',
+      (t) async {
+        await open(t, processed: true);
+        final f = key(action);
+        final callback = action == 'exportFiles'
+            ? t.widget<FilledButton>(f).onPressed!
+            : t.widget<OutlinedButton>(f).onPressed!;
+        c.select(c.sessions.last);
+        await c.processMetadata(lab.patch);
+        expect(c.canExport, true);
+        callback();
+        await t.pumpAndSettle();
+        expect(b.exports + b.shares, 0);
+        expect(key('exportFiles'), findsNothing);
+      },
+    );
+  }
+  testWidgets(
+    'successful standalone processing presents the new copy without a host rebuild',
+    (t) async {
+      await open(t, saved: true);
+      await press(t, key('process'));
+      expect(b.calls, [lab.idFor(1)]);
+      expect(c.canExport, true);
+      expect(key('exportFiles'), findsOneWidget);
+      await press(t, find.text('Details'));
+      expect(find.text('Requested · lensModel'), findsOneWidget);
+      expect(find.text('Requested · focalLength35mm'), findsOneWidget);
+      expect(
+        c.selected!.processing!.metadataPatch!.values['focalLength35mm'],
+        13,
+      );
+    },
+  );
   testWidgets('a device lookup failure cannot hide manual camera preferences', (
     t,
   ) async {
@@ -203,6 +307,75 @@ void main() {
           await press(t, find.text('Delete preset'));
           expect(c.presets, isEmpty);
         }
+      },
+    );
+  }
+  testWidgets(
+    'manual picker opens the search for a saved lens when the host is offline',
+    (t) async {
+      await open(t, saved: true, fails: true);
+      await press(t, find.text('Edit'));
+      expect(find.text('iPhone 15 Pro Max · Ultra Wide'), findsOneWidget);
+      await press(t, key('configureProfileFromEdit'));
+      await t.enterText(find.byType(TextField).last, 'iPhone 15 Pro');
+      await t.pumpAndSettle();
+      await press(t, find.text('iPhone 15 Pro').last);
+      expect(c.selectedProfileId, 'apple-iphone-15-pro');
+    },
+  );
+  for (final scale in [1.0, 2.0]) {
+    testWidgets(
+      'standalone form explains failed ISO input and supports dismissal at $scale',
+      (t) async {
+        await open(t, saved: true, scale: scale);
+        await press(t, find.text('Edit'));
+        await press(t, find.text('Exposure').first);
+        await t.enterText(key('iso'), '65536');
+        await t.pumpAndSettle();
+        await press(t, key('process'));
+        expect(b.calls, isEmpty);
+        final dismiss = find.byTooltip('Dismiss');
+        expect(dismiss, findsOneWidget);
+        await Scrollable.ensureVisible(t.element(dismiss), alignment: .28);
+        await t.pumpAndSettle();
+        await shot(t, 'error-$scale');
+        expect(find.text('ISO must be between 1 and 65535.'), findsOneWidget);
+        expect(t.getSize(dismiss).shortestSide, greaterThanOrEqualTo(44));
+        await press(t, dismiss);
+        expect(find.text('Attention Needed'), findsNothing);
+        await t.enterText(key('iso'), '640');
+        await t.pumpAndSettle();
+        await press(t, key('process'));
+        expect(b.calls, hasLength(1));
+        expect(c.selected?.processing?.metadataPatch?.values['iso'], 640);
+      },
+    );
+    testWidgets(
+      'standalone report retains the actual selected edits and offers both delivery choices at $scale',
+      (t) async {
+        await open(t, saved: true, processed: true, scale: scale, dates: false);
+        expect(t.takeException(), isNull);
+        await press(t, find.text('Details'));
+        expect(find.text('Requested · iso'), findsOneWidget);
+        expect(find.text('Removed · artist'), findsOneWidget);
+        expect(find.text('Requested · model'), findsNothing);
+        await Scrollable.ensureVisible(
+          t.element(key('exportFiles')),
+          alignment: .44,
+        );
+        await t.pumpAndSettle();
+        await shot(t, 'delivery-$scale');
+        expect(
+          t.getRect(key('shareFiles')).top,
+          greaterThan(t.getRect(key('exportFiles')).bottom),
+        );
+        await press(t, key('exportFiles'));
+        expect(b.exports, 1);
+        await press(t, key('shareFiles'));
+        expect(b.shares, 1);
+        await press(t, find.text('Edit'));
+        await press(t, find.text('Exposure').first);
+        expect(t.widget<TextField>(key('iso')).controller!.text, '640');
       },
     );
   }

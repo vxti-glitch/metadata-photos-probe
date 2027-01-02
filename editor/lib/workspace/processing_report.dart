@@ -2,6 +2,14 @@
 part of '../metadata_form.dart';
 
 extension _ProcessingReport on _MetadataFormState {
+  bool _activeReport(Processing report) =>
+      mounted &&
+      _selectionMatchesSource &&
+      (widget.batch || !widget.controller.isBatchMode) &&
+      !widget.controller.busy &&
+      widget.controller.ready &&
+      widget.controller.selected?.processing?.id == report.id;
+
   Widget _buildProcessingResults(BuildContext context, Processing output) {
     final controller = widget.controller;
     if (output.needsRecheck && !output.integrity.hasMismatch) {
@@ -174,7 +182,11 @@ extension _ProcessingReport on _MetadataFormState {
                 value: controller.acknowledged,
                 onChanged: controller.busy
                     ? null
-                    : (v) => controller.acknowledge(v ?? false),
+                    : (v) {
+                        if (_activeReport(output)) {
+                          controller.acknowledge(v ?? false);
+                        }
+                      },
                 title: const Text(
                   'I accept these limitations',
                   style: TextStyle(fontSize: 13),
@@ -183,33 +195,29 @@ extension _ProcessingReport on _MetadataFormState {
             ),
           ],
           const SizedBox(height: 16),
-          Row(
-            children: [
-              if (!widget.fillAvailableSpace) ...[
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const Key('exportFiles'),
-                    onPressed: controller.canExport
-                        ? controller.exportFiles
-                        : null,
-                    icon: const Icon(Icons.folder_shared_outlined, size: 18),
-                    label: const Text('Export to Files'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const Key('shareFiles'),
-                    onPressed: controller.canExport
-                        ? controller.shareFiles
-                        : null,
-                    icon: const Icon(Icons.ios_share_rounded, size: 18),
-                    label: const Text('Share copy'),
-                  ),
-                ),
-              ],
-            ],
-          ),
+          if (!widget.fillAvailableSpace) ...[
+            FilledButton.icon(
+              key: const Key('exportFiles'),
+              onPressed: controller.canExport
+                  ? () {
+                      if (_activeReport(output)) controller.exportFiles();
+                    }
+                  : null,
+              icon: const Icon(Icons.folder_shared_outlined, size: 18),
+              label: const Text('Export to Files', textAlign: TextAlign.center),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('shareFiles'),
+              onPressed: controller.canExport
+                  ? () {
+                      if (_activeReport(output)) controller.shareFiles();
+                    }
+                  : null,
+              icon: const Icon(Icons.ios_share_rounded, size: 18),
+              label: const Text('Share copy', textAlign: TextAlign.center),
+            ),
+          ],
           const SizedBox(height: 10),
           OutlinedButton.icon(
             key: const Key('openICloud'),

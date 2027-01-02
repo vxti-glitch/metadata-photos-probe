@@ -10,7 +10,9 @@ extension _FieldPanels on _MetadataFormState {
     if (widget.fillAvailableSpace) return _minimalEditContent(context);
     final controller = widget.controller;
     final source = widget.session;
-    final output = source.processing;
+    final output = _selectionMatchesSource
+        ? controller.selected?.processing
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -178,8 +180,8 @@ extension _FieldPanels on _MetadataFormState {
                   ),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(
-                    minWidth: 24,
-                    minHeight: 24,
+                    minWidth: 44,
+                    minHeight: 44,
                   ),
                   tooltip: 'Dismiss',
                   onPressed: () => _updateDraft(() => formError = null),
@@ -227,7 +229,9 @@ extension _FieldPanels on _MetadataFormState {
   Widget _metadataDetails(BuildContext context) {
     final controller = widget.controller;
     final source = widget.session;
-    final output = source.processing;
+    final output = _selectionMatchesSource
+        ? controller.selected?.processing
+        : null;
     return ExpansionTile(
       title: const Text('Details'),
       children: [
@@ -285,7 +289,11 @@ extension _FieldPanels on _MetadataFormState {
           for (final limitation in output.integrity.limitations)
             Padding(padding: const EdgeInsets.all(8), child: Text(limitation)),
           TextButton(
-            onPressed: controller.busy ? null : controller.verifyOriginal,
+            onPressed: controller.busy
+                ? null
+                : () {
+                    if (_activeReport(output)) controller.verifyOriginal();
+                  },
             child: const Text('Verify downloaded iCloud original'),
           ),
         ],

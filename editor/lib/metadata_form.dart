@@ -319,8 +319,8 @@ class _MetadataFormState extends State<MetadataForm>
     }
   }
 
-  String _batchOutputSignature() =>
-      (_newBatchOutputs()
+  String _batchOutputSignature([List<MediaSession>? ready]) =>
+      ((ready ?? _newBatchOutputs())
               .map((session) => '${session.id}:${session.processing!.id}')
               .toList()
             ..sort())

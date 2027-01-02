@@ -208,6 +208,7 @@ extension _ResultStage on _MetadataFormState {
           ),
       ],
     ];
+    final reviewedOutputs = _batchOutputSignature(withOutput);
     final acknowledgments = <Widget>[
       if (withOutput.any(
         (session) => session.processing!.integrity.needsAcknowledgment,
@@ -219,12 +220,21 @@ extension _ResultStage on _MetadataFormState {
             value: _acknowledgeBatchExport,
             onChanged: controller.busy
                 ? null
-                : (value) => _updateDraft(() {
-                    _acknowledgeBatchExport = value ?? false;
-                    _acknowledgedBatchOutputs = _acknowledgeBatchExport
-                        ? _batchOutputSignature()
-                        : null;
-                  }),
+                : (value) {
+                    if (!mounted ||
+                        controller.busy ||
+                        !controller.ready ||
+                        _stage != _FormStage.result ||
+                        reviewedOutputs != _batchOutputSignature()) {
+                      return;
+                    }
+                    _updateDraft(() {
+                      _acknowledgeBatchExport = value ?? false;
+                      _acknowledgedBatchOutputs = _acknowledgeBatchExport
+                          ? reviewedOutputs
+                          : null;
+                    });
+                  },
             title: const Text('Accept the listed limitations for ready copies'),
           ),
         ),

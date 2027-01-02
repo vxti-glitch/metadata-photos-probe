@@ -538,6 +538,52 @@ void main() {
     },
   );
 
+  for (final batch in [true, false]) {
+    testWidgets(
+      'an old limit checkbox cannot approve new output (batch $batch)',
+      (tester) async {
+        final bridge = _PartialFailureBridge()
+          ..sessions = [fixture(), if (batch) fixture(id: nextOutputId)];
+        final c = await mount(tester, bridge, batch: batch);
+        await tap(tester, 'primaryeditAction');
+        await tap(tester, 'primaryreviewAction');
+        final check = find.byKey(
+          Key(batch ? 'acknowledgeBatchExport' : 'acknowledge'),
+        );
+        final initial = tester.widget<CheckboxListTile>(check).onChanged!;
+        final first = c.sessions
+            .firstWhere((s) => s.id == sourceId)
+            .processing!
+            .id;
+        if (batch) {
+          bridge.failSecond = false;
+          await c.retryBatch();
+          expect(c.queue.every((q) => q.status == 'completed'), true);
+        } else {
+          bridge.nextProcessingId = nextOutputId;
+          await c.processMetadata(MetadataPatch(values: {'iso': 625}));
+          expect(c.selected!.processing!.id, isNot(first));
+        }
+        await tester.pumpAndSettle();
+        expect(tester.widget<CheckboxListTile>(check).value, isFalse);
+        initial(true);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CheckboxListTile>(check).value, isFalse);
+        await tap(tester, batch ? 'acknowledgeBatchExport' : 'acknowledge');
+        expect(tester.widget<CheckboxListTile>(check).value, isTrue);
+        if (batch) {
+          bridge.nextProcessingId = 'new-copy';
+          await c.processBatch({
+            for (final s in c.sessions)
+              s.id: MetadataPatch(values: {'iso': 625}),
+          });
+          await tester.pumpAndSettle();
+          expect(tester.widget<CheckboxListTile>(check).value, isFalse);
+        }
+      },
+    );
+  }
+
   testWidgets('retry requires fresh acknowledgment for new incomplete copies', (
     tester,
   ) async {

@@ -2,6 +2,31 @@
 part of '../metadata_form.dart';
 
 extension _CommitDraft on _MetadataFormState {
+  // A picker, retry or navigation event can change selection before a
+  // queued tap runs, even while this widget is still mounted.
+  bool get _selectionMatchesSource {
+    final selected = widget.controller.selected;
+    return selected != null &&
+        selected.id == widget.session.id &&
+        selected.inspection.kind == widget.session.inspection.kind &&
+        selected.sourceDigest == widget.session.sourceDigest;
+  }
+
+  bool _canSubmitSelection() {
+    if (!mounted || widget.controller.busy || !widget.controller.ready) {
+      return false;
+    }
+    if (widget.batch ||
+        (_selectionMatchesSource && !widget.controller.isBatchMode)) {
+      return true;
+    }
+    const message =
+        'The selection changed. Review the current file before processing.';
+    widget.controller.error = message;
+    widget.controller.recordError(message);
+    return false;
+  }
+
   String _draftSignature() => jsonEncode({
     'modes': {for (final key in (modes.keys.toList()..sort())) key: modes[key]},
     'inputs': {
@@ -174,7 +199,8 @@ extension _CommitDraft on _MetadataFormState {
   }
 
   Future<void> _quickProcess() async {
-    if (_stage != _FormStage.edit ||
+    if (!mounted ||
+        _stage != _FormStage.edit ||
         _startingCopy ||
         _updatingReview ||
         widget.controller.busy ||
@@ -273,8 +299,8 @@ extension _CommitDraft on _MetadataFormState {
   Future<void> _reviewChanges() async {
     if (_updatingReview ||
         _stage != _FormStage.edit ||
-        widget.controller.busy ||
-        _preparingDraft) {
+        _preparingDraft ||
+        !_canSubmitSelection()) {
       return;
     }
     _updateDraft(() => _updatingReview = true);
@@ -337,7 +363,7 @@ extension _CommitDraft on _MetadataFormState {
     if (_stage != _FormStage.review ||
         _updatingReview ||
         patches == null ||
-        widget.controller.busy) {
+        !_canSubmitSelection()) {
       return;
     }
     if (_reviewedNames.isEmpty || _reviewUpdateFailed) return;
@@ -386,8 +412,16 @@ extension _CommitDraft on _MetadataFormState {
   }
 
   Future<void> _process() async {
+    if (!_canSubmitSelection()) return;
     try {
+      final signature = _draftSignature();
       final patches = await _resolvePatches();
+      if (!_canSubmitSelection()) return;
+      if (signature != _draftSignature()) {
+        throw const FormatException(
+          'Your edits changed. Review the updated copy.',
+        );
+      }
       if (widget.batch) {
         await widget.controller.processBatch(patches, presetId: _presetId);
       } else {
