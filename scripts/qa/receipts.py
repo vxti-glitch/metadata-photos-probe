@@ -494,6 +494,36 @@ def recovery_steps(markers, screens, lane, sequence):
     )
 
 
+def saved_license_feedback(markers, screens):
+    # The remainder of this XCUITest deliberately terminates and relaunches.
+    # The Settings round trip must finish before the second launch.
+    events = []
+    for item in markers:
+        if item == ["ACT", "launch"] and events:
+            break
+        if item == ["ACT", "launch"] or events:
+            events.append(item)
+    return recovery_steps(
+        events,
+        screens,
+        "admission",
+        [
+            ("CHECK", "live-status"),
+            ("SCREEN", "license-verified"),
+            ("TAP", "restore-saved"),
+            ("CHECK", "cached-status"),
+            ("SCREEN", "license-cached"),
+            ("CHECK", "link-origin"),
+            ("SCREEN", "linked-diagnostics"),
+            ("CHECK", "link-unwound"),
+            ("CHECK", "cached-return"),
+            ("CHECK", "after-close-license"),
+            ("SCREEN", "license-return"),
+            ("JOURNEY", "cached-restore-and-back"),
+        ],
+    )
+
+
 def startup_recovery(markers, screens):
     return recovery_steps(
         markers,
@@ -957,6 +987,12 @@ def verify(directory, job, summary, sha=None):
             "location and Photos handoff",
         )
     if mode in ("Keychain", "Simulator"):
+        expect(
+            saved_license_feedback(
+                tests["admission"]["markers"], read("visual")["admission"]["screens"]
+            ),
+            "missing verified to saved transition and return to Settings",
+        )
         expect(
             startup_recovery(
                 tests["admission"]["markers"], read("visual")["admission"]["screens"]

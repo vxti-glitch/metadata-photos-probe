@@ -170,13 +170,14 @@ enum SimulatorProvider {
                 try pair.save(signer.rawRepresentation)
             }
             var delayFirstAnswer = arguments.contains("--qa-late-answer")
+            var offline = arguments.contains("--qa-offline")
             return ZlarpLicenseService(storage: store, publicKey: signer.publicKey.rawRepresentation) { request in
                 guard request.url == ZlarpLicenseConfiguration.endpoint, request.httpMethod == "POST",
                       let body = request.httpBody,
                       let sent = try JSONSerialization.jsonObject(with: body) as? [String: String],
                       sent["app"] == "metadata-editor", let device = sent["device"],
                       let nonce = sent["nonce"] else { throw LicenseFailure.invalidResponse }
-                if arguments.contains("--qa-offline") { throw URLError(.notConnectedToInternet) }
+                if offline { throw URLError(.notConnectedToInternet) }
                 if delayFirstAnswer {
                     delayFirstAnswer = false
                     try await Task.sleep(nanoseconds: 32_000_000_000)
@@ -206,6 +207,7 @@ enum SimulatorProvider {
                 let payload = part(try JSONSerialization.data(withJSONObject: claims))
                 let input = header + "." + payload
                 let token = input + "." + part(try signer.signature(for: Data(input.utf8)))
+                if arguments.contains("--qa-offline-on-restore") { offline = true }
                 return (try JSONSerialization.data(withJSONObject: [
                     "ok": true, "token": token, "expires_at": expires
                 ]), response)

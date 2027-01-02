@@ -135,6 +135,7 @@ def main():
         "EDITOR_CLEANUP_OK",
         "--qa-reset",
         "--qa-offline",
+        "--qa-offline-on-restore",
         "--qa-clock",
         "--qa-locked-projects",
         "--qa-late-answer",

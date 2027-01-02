@@ -992,6 +992,37 @@ class Isolation(Scratch):
         self.assertIn("ref: " + upgrade.PRIOR, workflow)
         self.assertIn("if: matrix.lane == 'upgrade'", workflow)
 
+    def test_saved_status_requires_the_two_states_and_back_to_the_same_settings(self):
+        marks = [
+            ["ACT", "launch"],
+            ["CHECK", "live-status"],
+            ["SCREEN", "license-verified"],
+            ["TAP", "restore-saved"],
+            ["CHECK", "cached-status"],
+            ["SCREEN", "license-cached"],
+            ["CHECK", "link-origin"],
+            ["SCREEN", "linked-diagnostics"],
+            ["CHECK", "link-unwound"],
+            ["CHECK", "cached-return"],
+            ["CHECK", "after-close-license"],
+            ["SCREEN", "license-return"],
+            ["JOURNEY", "cached-restore-and-back"],
+            ["ACT", "launch"],
+        ]
+        paths = {"admission-" + k for tag, k in marks if tag == "SCREEN"}
+        self.assertTrue(receipts.saved_license_feedback(marks, paths))
+        for i in range(1, len(marks) - 1):
+            self.assertFalse(
+                receipts.saved_license_feedback(marks[:i] + marks[i + 1 :], paths)
+            )
+        for cut in paths:
+            self.assertFalse(receipts.saved_license_feedback(marks, paths - {cut}))
+        for extra in (marks[0], marks[3]):
+            self.assertFalse(
+                receipts.saved_license_feedback(marks[:3] + [extra] + marks[3:], paths)
+            )
+        self.assertFalse(receipts.saved_license_feedback(marks[::-1], paths))
+
     def test_locked_workspace_needs_failure_same_process_retry_and_screens(self):
         marks = [
             ["ACT", "launch"],
@@ -1054,10 +1085,10 @@ class Isolation(Scratch):
             tasks,
             [
                 matrix(mode)["include"][0]
-                for mode in ("Keychain", "Reconnect", "Presentation")
+                for mode in ("Keychain", "Reconnect", "Presentation", "Documents")
             ],
         )
-        self.assertEqual(len(set((j["host"], j["lane"]) for j in tasks)), 3)
+        self.assertEqual(len(set((j["host"], j["lane"]) for j in tasks)), 4)
 
     def test_photos_camera_card_requires_the_right_format_and_no_fallback(self):
         good = [

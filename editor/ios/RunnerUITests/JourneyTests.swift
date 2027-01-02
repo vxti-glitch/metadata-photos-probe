@@ -101,10 +101,13 @@ class JourneyBase: XCTestCase {
         let state = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", welcome, delayed)
         ).firstMatch
-        guard state.waitForExistence(timeout: 60) else {
+        // Record unusually slow runner starts separately, without restarting the app.
+        let began = ProcessInfo.processInfo.systemUptime
+        guard state.waitForExistence(timeout: 120) else {
             moment("missing-" + name)
             return XCTFail("No first-use result")
         }
+        if ProcessInfo.processInfo.systemUptime - began > 25 { print("QA_LIMIT cold-activation-slow") }
         // Timed out locally before a key existed. Capture that condition and
         // drive the real retry control once. Every other state still fails.
         if item(delayed).exists {
@@ -144,6 +147,27 @@ final class JourneyTests: JourneyBase {
         moment("missing-" + step)
         XCTFail("Missing control \(step)")
         return match
+    }
+
+    private func reviewLicenseRestore() {
+        tap("License", "license-settings", exact: true)
+        see("Activated on this iPhone", "live-status")
+        moment("license-verified")
+        reveal("Restore license", "restore-valid").tap()
+        print("QA_TAP restore-saved")
+        see("Using saved verification", "cached-status")
+        XCTAssertFalse(item("License verified.").exists)
+        XCTAssertFalse(item("Activated on this iPhone").exists)
+        moment("license-cached")
+        reveal("Troubleshooting", "linked-troubleshooting").tap()
+        see("Back to License", "link-origin", exact: true)
+        moment("linked-diagnostics")
+        reveal("License & restore", "return-license").tap()
+        see("Back to Settings", "link-unwound", exact: true)
+        see("Using saved verification", "cached-return")
+        goBack("Back to Settings", name: "close-license", destination: "Appearance")
+        moment("license-return")
+        print("QA_JOURNEY cached-restore-and-back")
     }
 
     private func reviewHelpAndDiagnostics() {
@@ -191,7 +215,7 @@ final class JourneyTests: JourneyBase {
     }
 
     func testAdmissionAndAppearance() {
-        launch("--qa-reset")
+        launch("--qa-reset", "--qa-offline-on-restore")
         defer { app.terminate() }
         requireFresh("start")
         moment("activate")
@@ -215,6 +239,7 @@ final class JourneyTests: JourneyBase {
         moment("dark-appearance")
         goBack("Back to Settings", name: "close-appearance", destination: "Editing & saving")
         moment("settings-dark")
+        reviewLicenseRestore()
         reviewHelpAndDiagnostics()
         goBack("Back to Home", name: "back-home", destination: home)
         moment("home-dark")

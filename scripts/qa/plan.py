@@ -51,7 +51,7 @@ def matrix(mode):
         return {
             "include": [
                 matrix(task)["include"][0]
-                for task in ("Keychain", "Reconnect", "Presentation")
+                for task in ("Keychain", "Reconnect", "Presentation", "Documents")
             ]
         }
     if mode == "Relaunch":
