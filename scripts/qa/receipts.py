@@ -350,7 +350,7 @@ def required(job):
                 "map-panels",
                 "flutter-retry",
                 "retry-panels",
-            }, {"workspace": 56}
+            }, {"workspace": 57}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -388,7 +388,7 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 168
+            counts["native-tests"] = 169
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
         counts["engine"] = 218
@@ -562,6 +562,7 @@ def verify(directory, job, summary, sha=None):
                 "testLegacyDeliveryNeedsExplicitNullAndCannotConfirmAnotherAttempt",
                 "testPriorCheckDecisionCannotResolveANewerSaveOfTheSameCopy",
                 "testRetentionIgnoresMalformedLimitsBeforeAnEditorRewrite",
+                "testAutomaticSaveOnlyCleansItsOwnStagingFile",
                 "testOnlyTheUnresolvedAutomaticCopyHasASaveWarning",
                 "testMismatchedProofBlocksBothReplayAndExportUntilRestored",
                 "testInvalidSaveHistoryCannotEraseAnEarlierHandoff",

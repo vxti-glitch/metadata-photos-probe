@@ -178,7 +178,7 @@ final class WorkspaceTests: XCTestCase {
         } catch NativeMediaError.unsupported { }
     }
 
-    private func automaticFixture() async throws -> (NativeSessionStore, NativeSession, CameraPatch) {
+    private func automaticFixture(beforeCopy: @escaping @Sendable (URL) throws -> Void = { _ in }) async throws -> (NativeSessionStore, NativeSession, CameraPatch) {
         // Seed an actual JPEG with the requested camera, then run the independent
         // exact-byte comparison. This isolates auto-save and cleanup from rewriting.
         let camera = CameraPatch(make: "Apple", model: "Fixture")
@@ -186,6 +186,7 @@ final class WorkspaceTests: XCTestCase {
         _ = try await MetadataEngine.process(source: image, output: input, patch: camera)
         let store = NativeSessionStore(authorize: {}, root: root, previousRoot: old,
             autoExportRoot: published, processOperation: { source, target, requested in
+                try beforeCopy(target)
                 try FileManager.default.copyItem(at: source, to: target)
                 let before = try await MetadataEngine.inspect(source)
                 let after = try await MetadataEngine.inspect(target)
@@ -209,7 +210,33 @@ final class WorkspaceTests: XCTestCase {
             try db.transaction { try db.set(.settings, "editor", bytes) }
             XCTAssertEqual(try db.versionLimit(), expected, token)
         }
-        try await store.saveEditorState(["schemaVersion": 1, "versionLimit": 1.0])
+        // Cleanup and detachment also rewrite settings independently of Flutter.
+        // Shortening an invalid 1.0 or 0.0 to a JSON integer must never opt the
+        // editor into pruning prior versions or switching off activity.
+        let row = Data(#"{"schemaVersion":1,"versionLimit":1.0,"historyLimit":0.0,"appearance":"dark"}"#.utf8)
+        let job = try WorkspaceLedger.encode(["sessionId": source.id.uuidString, "status": "completed"])
+        for step in 0..<2 {
+            try db.transaction {
+                try db.set(.settings, "editor", row)
+                try db.set(.jobs, "0", job)
+                if step == 0 { try db.detachFinishedRun(containing: source.id) }
+                else { try db.retire([], all: true) }
+            }
+            let restored = try db.loadEditor()
+            XCTAssertEqual(try db.versionLimit(), 10)
+            XCTAssertEqual(restored["versionLimit"] as? Int, 10)
+            XCTAssertEqual(restored["historyLimit"] as? Int, 30)
+            XCTAssertEqual(restored["appearance"] as? String, "dark")
+        }
+        for count in [0, 10, 30, 50] {
+            try await store.saveEditorState(["schemaVersion": 1, "versionLimit": 3, "historyLimit": count])
+            let saved = try db.loadEditor()
+            XCTAssertEqual(try db.versionLimit(), 3)
+            XCTAssertEqual(saved["historyLimit"] as? Int, count)
+        }
+        try await store.saveEditorState(["schemaVersion": 1, "versionLimit": 1.0, "historyLimit": 0.0])
+        let normalized = try db.loadEditor()
+        XCTAssertEqual(normalized["historyLimit"] as? Int, 30)
         XCTAssertEqual(try db.versionLimit(), 10)
         try await store.saveEditorState(["schemaVersion": 1, "versionLimit": true])
         var all = [UUID]()
@@ -222,6 +249,28 @@ final class WorkspaceTests: XCTestCase {
         let restarted = try await workspace().list()
         XCTAssertEqual(restarted.first?.history.map(\.id), Array(all.dropLast()))
         XCTAssertEqual(restarted.first?.processing?.id, all.last)
+    }
+
+    func testAutomaticSaveOnlyCleansItsOwnStagingFile() async throws {
+        let destination: URL = published
+        let marker = Data("distinct original".utf8)
+        let (store, original, camera) = try await automaticFixture { output in
+            let stem = output.deletingPathExtension().lastPathComponent
+            let token = try XCTUnwrap(UUID(uuidString: String(stem.dropFirst("output-".count))))
+            let collision = destination.appendingPathComponent(".\(token.uuidString).partial")
+            try FileManager.default.createDirectory(at: collision, withIntermediateDirectories: true)
+            try marker.write(to: collision.appendingPathComponent("unrelated"), options: .withoutOverwriting)
+        }
+        let session = try await store.process(sessionID: original.id, patch: camera)
+        let result = try XCTUnwrap(session.processing)
+        let collision = destination.appendingPathComponent(".\(result.id.uuidString).partial")
+        XCTAssertEqual(try Data(contentsOf: collision.appendingPathComponent("unrelated")), marker)
+        XCTAssertNil(result.autoExportFolder)
+        let retained = try await store.exportURL(sessionID: original.id,
+            processingID: result.id, acknowledgeIncomplete: false)
+        XCTAssertEqual(try WholeFileDigest.sha256(retained), result.outputSHA256)
+        let visible = destination.appendingPathComponent(try XCTUnwrap(result.outputDisplayName))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: visible.path))
     }
 
     func testOnlyTheUnresolvedAutomaticCopyHasASaveWarning() async throws {
