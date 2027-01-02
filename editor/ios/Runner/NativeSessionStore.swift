@@ -32,6 +32,7 @@ struct NativeSession: Codable, Sendable {
     let sourceSHA256: String
     let inspection: MediaInspection
     let details: [String: String]
+    static let automaticWarning = "Automatic Files saving could not finish. Check Processed Media before saving another copy."
     var notes: [String]
     var previewName: String? = nil
     var reservedOutputDisplayName: String? = nil
@@ -146,6 +147,18 @@ actor NativeSessionStore {
         self.mediaSizeLimit = max(1, min(mediaSizeLimit, Self.maximumMediaBytes))
     }
 
+    // The delivery row is the durable decision. Do not create a second
+    // transaction just to retire the warning originally stored on the input.
+    func reconcileAutomaticWarning(at index: Int) {
+        guard sessions[index].notes.contains(NativeSession.automaticWarning) else { return }
+        if let output = sessions[index].processing, output.autoExportFolder == nil {
+            guard let row = try? previousDelivery(output.id, kind: .automatic),
+                  let state = row["state"], ["missing", "seen", "saved"].contains(state)
+            else { return }
+        }
+        sessions[index].notes.removeAll { $0 == NativeSession.automaticWarning }
+    }
+
     func list() throws -> [NativeSession] {
         try load()
         return sessions.sorted { $0.createdAt > $1.createdAt }
@@ -165,7 +178,15 @@ actor NativeSessionStore {
         let needsRecheck = session.processing.map {
             qualifiedComparisons[QualificationKey(session: session.id, processing: $0.id)] == nil
         } ?? false
-        return try session.bridgeMap(previewPath: previewPath, needsRecheck: needsRecheck)
+        var displayed = session
+        // Flutter shows an actionable destination check for an outstanding
+        // receipt. Do not copy that transient message into original metadata.
+        if let id = session.processing?.id,
+           session.notes.contains(NativeSession.automaticWarning),
+           let row = try? previousDelivery(id, kind: .automatic), row["state"] == "pending" {
+            displayed.notes.removeAll { $0 == NativeSession.automaticWarning }
+        }
+        return try displayed.bridgeMap(previewPath: previewPath, needsRecheck: needsRecheck)
     }
 
     func importFile(_ providerURL: URL, progress: ImportFeedback? = nil,
@@ -395,6 +416,7 @@ actor NativeSessionStore {
         var pending = original
         if let prior = pending.processing { pending.history.append(prior) }
         pending.processing = nil
+        pending.notes.removeAll { $0 == NativeSession.automaticWarning }
         let discardedHistory = pending.history.dropLast(versionLimit).map {
             WorkspaceCleanup(session: sessionID, outputName: $0.outputName, link: $0.outputDisplayName)
         }
@@ -469,7 +491,7 @@ actor NativeSessionStore {
             } catch {
                 // The qualified private result is still usable for explicit
                 // export. Never claim a Files copy exists after failed saving.
-                let note = "Automatic Files saving could not finish. Check Processed Media before saving another copy."
+                let note = NativeSession.automaticWarning
                 if !finishedSession.notes.contains(note) { finishedSession.notes.append(note) }
                 try? persistSession(finishedSession, at: finalIndex)
             }
@@ -584,6 +606,7 @@ actor NativeSessionStore {
         next.history.removeAll { $0.id == outputID }
         if let current = item.processing { next.history.append(current) }
         next.processing = verified
+        next.notes.removeAll { $0 == NativeSession.automaticWarning }
         next.reservedOutputDisplayName = nil
         // Commit only the verified switch. Keep the current edit as a recoverable version.
         try persistSession(next, at: index, switchingVersion: true)
@@ -781,7 +804,7 @@ actor NativeSessionStore {
     }
 
     private func publishVerifiedCopy(_ source: URL, processing: NativeProcessing) throws -> URL {
-        guard let folder = autoExportRoot, let name = processing.outputDisplayName,
+        guard var folder = autoExportRoot, let name = processing.outputDisplayName,
               Self.isFullyVerified(processing.integrity),
               NativeFileSystem.samePath(folder.resolvingSymlinksInPath(), folder),
               !NativeFileSystem.samePath(folder, root), !NativeFileSystem.isDescendant(folder, of: root) else {
@@ -792,6 +815,8 @@ actor NativeSessionStore {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         }
+        // Files can change the destination while the app remains open.
+        folder.removeAllCachedResourceValues()
         let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true else { throw NativeMediaError.storage }
         let target = folder.appendingPathComponent(name)
@@ -901,6 +926,7 @@ actor NativeSessionStore {
             let restored = try migration.open()
             ledger = proposed
             sessions = restored
+            for index in sessions.indices { reconcileAutomaticWarning(at: index) }
             loaded = true
             // One inaccessible staging item must not block opening intact work.
             try? reclaimPending()

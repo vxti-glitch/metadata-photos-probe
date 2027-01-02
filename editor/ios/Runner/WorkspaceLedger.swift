@@ -267,13 +267,21 @@ final class WorkspaceLedger {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
     }
 
+    // Match ActivityLog.restore before JSONSerialization can shorten a double
+    // or bridge a Boolean to 1. A damaged preference must not prune history.
+    private static func retainedVersions(_ raw: Any?) -> Int {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              ["i","s","l","q","I","S","L","Q"].contains(String(cString: number.objCType)),
+              let count = number as? Int, [1,3,5,10].contains(count) else { return 10 }
+        return count
+    }
+
     func versionLimit() throws -> Int {
         guard let data = try read(.settings, "editor") else { return 10 }
         guard let settings = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NativeMediaError.storage
         }
-        guard let count = settings["versionLimit"] as? Int, [1,3,5,10].contains(count) else { return 10 }
-        return count
+        return Self.retainedVersions(settings["versionLimit"])
     }
 
     // The manifest switch and job detachment share one transaction. Flutter
@@ -307,6 +315,9 @@ final class WorkspaceLedger {
         guard NativeSessionStore.isVersionOne(state["schemaVersion"]),
               try Self.encode(state).count <= Self.maxRow else { throw NativeMediaError.invalidArgument }
         var settings = state
+        if let raw = settings["versionLimit"] {
+            settings["versionLimit"] = Self.retainedVersions(raw)
+        }
         for (name,bucket) in [("presets",Bucket.presets),("queue",Bucket.jobs),("activity",Bucket.history)] {
             let raw = settings.removeValue(forKey: name)
             let records: [Any]

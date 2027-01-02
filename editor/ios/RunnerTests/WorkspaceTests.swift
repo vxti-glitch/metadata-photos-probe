@@ -209,6 +209,8 @@ final class WorkspaceTests: XCTestCase {
             try db.transaction { try db.set(.settings, "editor", bytes) }
             XCTAssertEqual(try db.versionLimit(), expected, token)
         }
+        try await store.saveEditorState(["schemaVersion": 1, "versionLimit": 1.0])
+        XCTAssertEqual(try db.versionLimit(), 10)
         try await store.saveEditorState(["schemaVersion": 1, "versionLimit": true])
         var all = [UUID]()
         for model in ["First", "Second", "Third"] {
@@ -231,6 +233,10 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(failed.autoExportFolder)
         let alert = "Automatic Files saving could not finish"
         XCTAssertTrue(first.notes.contains { $0.hasPrefix(alert) })
+        // The native Save options receipt is the one actionable warning.
+        // Flutter must not also render it among original metadata or tags.
+        let bridged = try await store.bridgeMap(first)
+        XCTAssertEqual(bridged["notes"] as? [String], original.notes)
         XCTAssertEqual(try Data(contentsOf: published), blocked)
         let pending = try await deliveryRows(store)
         XCTAssertEqual(pending.first { $0["kind"] == "automatic" }?["state"], "pending")
@@ -241,6 +247,8 @@ final class WorkspaceTests: XCTestCase {
         let resolve = try WorkspaceWire.ResolveDelivery(["version": 2, "processingId": failed.id.uuidString,
             "kind": "automatic", "decision": "missing", "receipt": NSNull()])
         _ = try await store.resolveDelivery(resolve)
+        let live = try await store.list()
+        XCTAssertEqual(live.first?.notes, original.notes)
         let checked = try await workspace().list()
         XCTAssertEqual(checked.first?.notes, original.notes)
         // Move only the blocker created inside this test's disposable folder.

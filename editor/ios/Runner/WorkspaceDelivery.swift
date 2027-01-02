@@ -114,7 +114,9 @@ extension NativeSessionStore {
     private static func deliveryRecord(_ data: Data, output: UUID, kind: DeliveryDestination) throws -> [String: String] {
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: String],
               value["id"] == output.uuidString, value["kind"] == kind.rawValue,
-              let raw = value["state"], DeliveryOutcome(rawValue: raw) != nil,
+              let raw = value["state"], let outcome = DeliveryOutcome(rawValue: raw),
+              !(kind == .share && outcome == .saved),
+              !(kind != .share && outcome == .handedOff),
               let time = value["time"], ISO8601DateFormatter().date(from: time) != nil
         else { throw NativeMediaError.storage }
         if let raw = value["receipt"], UUID(uuidString: raw)?.uuidString != raw {
@@ -175,6 +177,9 @@ extension NativeSessionStore {
             record["state"] = request.decision
             record["time"] = NativeJSON.timestamp(Date())
             try ledger.set(.deliveries, "\(request.processingId.uuidString)-\(kind.rawValue)", WorkspaceLedger.encode(record))
+        }
+        if kind == .automatic, let index = sessions.firstIndex(where: { $0.processing?.id == request.processingId }) {
+            reconcileAutomaticWarning(at: index)
         }
         return try deliveryHistory()
     }
