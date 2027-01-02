@@ -314,6 +314,83 @@ final class WorkspaceTests: XCTestCase {
         return try XCTUnwrap(history["items"] as? [[String: String]])
     }
 
+    func testVersionSwitchSurvivesLossOfTheFlutterReplyWithoutStaleJobs() async throws {
+        let store = workspace()
+        let source = try await store.importFile(image)
+        let sid = source.id.uuidString
+        let run = UUID().uuidString
+        try await store.saveEditorState(["schemaVersion": 1, "versionLimit": 3])
+        func edit(_ model: String) async throws -> (NativeProcessing, [String: Any]) {
+            let names = try await store.reserveOutputNames(sessionIDs: [source.id])
+            let name = try XCTUnwrap(names[sid])
+            var row = coastRequest(source, name: name)
+            row["automaticSave"] = false
+            row["patch"] = ["values": ["make": "Apple", "model": model], "removals": [String]()] as [String: Any]
+            let result = try await store.execute(WorkspaceWire.ExecutePlan(row))
+            let copy = try XCTUnwrap(result.processing)
+            row.removeValue(forKey: "version")
+            row.removeValue(forKey: "expectedName")
+            row["reservedName"] = name
+            row["processingId"] = copy.id.uuidString
+            row["status"] = "completed"
+            return (copy, row)
+        }
+        let (prior, _) = try await edit("iPhone 14")
+        let (current, row) = try await edit("iPhone 15")
+        let summary = [["id": run, "output": current.id.uuidString]]
+        let selection = [sid]
+        try await store.saveEditorState(["schemaVersion": 1, "versionLimit": 3,
+            "activeRun": run, "queue": [row], "selection": selection, "activity": summary,
+            "appearance": "dark", "heldReceipts": [sid: [current.id.uuidString]]])
+        // Drop the reply at the commit boundary. No subsequent Flutter save.
+        _ = try await store.restoreVersion(source.id, prior.id)
+        let fresh = workspace()
+        let state = try await fresh.loadEditorState()
+        let jobs = try XCTUnwrap(state["queue"] as? [Any])
+        XCTAssertTrue(jobs.isEmpty)
+        XCTAssertNil(state["activeRun"])
+        XCTAssertEqual(state["appearance"] as? String, "dark")
+        XCTAssertEqual(state["selection"] as? [String], selection)
+        XCTAssertEqual(state["activity"] as? [[String: String]], summary)
+        XCTAssertEqual(state["heldReceipts"] as? [String: [String]], [sid: [current.id.uuidString]])
+        let restored = try await fresh.requalify(source.id, prior.id)
+        XCTAssertEqual(restored.processing?.outputSHA256, prior.outputSHA256)
+        XCTAssertEqual(restored.history.map(\.id), [current.id])
+        XCTAssertEqual(try WholeFileDigest.sha256(image), source.sourceSHA256)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: published.path))
+    }
+
+    func testVersionSwitchProtectsUnfinishedPlansAndLeavesUnrelatedQueuesAttached() async throws {
+        let store = workspace()
+        let source = try await store.importFile(image)
+        let other = try await store.importFile(image)
+        let run = UUID().uuidString
+        try await store.saveEditorState(["schemaVersion": 1, "versionLimit": 3])
+        let a = try await store.processMetadata(sessionID: source.id, patch: MetadataPatch(values: ["make": .string("A")], removals: []))
+        let b = try await store.processMetadata(sessionID: source.id, patch: MetadataPatch(values: ["make": .string("B")], removals: []))
+        let prior = try XCTUnwrap(a.processing?.id)
+        let current = try XCTUnwrap(b.processing?.id)
+        let pending = ["sessionId": other.id.uuidString, "status": "interrupted"]
+        let completed = ["sessionId": source.id.uuidString, "status": "completed", "processingId": current.uuidString]
+        let jobs = [completed, pending]
+        try await store.saveEditorState(["schemaVersion": 1, "activeRun": run, "queue": jobs])
+        do {
+            _ = try await store.restoreVersion(source.id, prior)
+            XCTFail("An unfinished batch must stay attached")
+        } catch NativeMediaError.busy {}
+        let sessions = try await store.list()
+        XCTAssertEqual(sessions.first(where: { $0.id == source.id })?.processing?.id, current)
+        let unchanged = try await store.loadEditorState()
+        XCTAssertEqual(unchanged["queue"] as? [[String: String]], jobs)
+        XCTAssertEqual(unchanged["activeRun"] as? String, run)
+        try await store.saveEditorState(["schemaVersion": 1, "activeRun": run, "queue": [pending]])
+        let switched = try await store.restoreVersion(source.id, prior)
+        XCTAssertEqual(switched.processing?.id, prior)
+        let fresh = try await workspace().loadEditorState()
+        XCTAssertEqual(fresh["queue"] as? [[String: String]], [pending])
+        XCTAssertEqual(fresh["activeRun"] as? String, run)
+    }
+
     func testRetentionSwitchChecksRealImageAndRejectsCorruptPriorWithoutDisplacingCurrentEdit() async throws {
         let store = workspace()
         let original = try await store.importFile(image)

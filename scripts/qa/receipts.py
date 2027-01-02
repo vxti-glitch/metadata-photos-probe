@@ -336,7 +336,7 @@ def required(job):
             ).split()
         )
         if mode == "Workspace":
-            return stages | {"workspace", "map-panels"}, {"workspace": 47}
+            return stages | {"workspace", "map-panels"}, {"workspace": 49}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -374,7 +374,7 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 158
+            counts["native-tests"] = 160
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
         counts["engine"] = 197
@@ -642,6 +642,8 @@ def verify(directory, job, summary, sha=None):
         expect(
             {
                 "testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies",
+                "testVersionSwitchSurvivesLossOfTheFlutterReplyWithoutStaleJobs",
+                "testVersionSwitchProtectsUnfinishedPlansAndLeavesUnrelatedQueuesAttached",
                 "testEditingOrClearingAQueryCancelsItsPendingResult",
                 "testLargestTextLeavesRoomForAnInteractiveMap",
                 "testProductionReaderEnforcesBothAnnouncedAndStreamedBounds",

@@ -144,7 +144,7 @@ fi
 if [[ "$QA_MODE" == Workspace ]]; then
   phase workspace "${target[@]}" -only-testing:RunnerTests/WorkspaceTests -only-testing:RunnerTests/MapInteractionTests -only-testing:RunnerTests/TransportTests -resultBundlePath "$QA_PRIVATE/workspace.xcresult" test-without-building || qa_failed=1
   phase map-panels python3 "$qa_path/map_stills.py" || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 47 testPhotoPromptWaitsForActiveWindowAndRespectsCancellationOrReplacedLease testEditingOrClearingAQueryCancelsItsPendingResult testLargestTextLeavesRoomForAnInteractiveMap testProductionReaderEnforcesBothAnnouncedAndStreamedBounds testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/workspace.log" 49 testVersionSwitchSurvivesLossOfTheFlutterReplyWithoutStaleJobs testVersionSwitchProtectsUnfinishedPlansAndLeavesUnrelatedQueuesAttached testPhotoPromptWaitsForActiveWindowAndRespectsCancellationOrReplacedLease testEditingOrClearingAQueryCancelsItsPendingResult testLargestTextLeavesRoomForAnInteractiveMap testProductionReaderEnforcesBothAnnouncedAndStreamedBounds testBooleanLegacyVersionsAreIsolatedWithoutReplacingPriorCopies testBoundedConfigurationReadersRejectTrailingBytesWrongTypesAndCancellation testPortablePresetEnvelopeBoundsRoundTripWithoutFormattingOverflow testVersionedPresetAndCancellationAreCheckedBeforeAcceptingContent || qa_failed=1
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
   exit "$qa_failed"
 fi
@@ -259,7 +259,9 @@ if [[ "$native_suite" == 1 ]]; then
   phase map-panels python3 "$qa_path/map_stills.py" || qa_failed=1
   phase results python3 "$QA_ROOT/scripts/editor-test-results.py" --result "$bundle" --evidence "$QA_LAB" || qa_failed=1
   phase code-coverage xcrun xccov view --report --json "$bundle" || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 158 \
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 160 \
+    testVersionSwitchSurvivesLossOfTheFlutterReplyWithoutStaleJobs \
+    testVersionSwitchProtectsUnfinishedPlansAndLeavesUnrelatedQueuesAttached \
     testEditingOrClearingAQueryCancelsItsPendingResult \
     testLargestTextLeavesRoomForAnInteractiveMap \
     testProductionReaderEnforcesBothAnnouncedAndStreamedBounds \
