@@ -393,7 +393,7 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 173
+            counts["native-tests"] = 174
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
         counts["engine"] = 219
@@ -712,6 +712,7 @@ def verify(directory, job, summary, sha=None):
     if "native-tests" in counts:
         expect(
             {
+                "testChangedWorkingFileBlocksBothSidesOfWriteAndReportsRecovery",
                 "testEditingOrClearingAQueryCancelsItsPendingResult",
                 "testLargestTextLeavesRoomForAnInteractiveMap",
                 "testProductionReaderEnforcesBothAnnouncedAndStreamedBounds",
@@ -726,7 +727,7 @@ def verify(directory, job, summary, sha=None):
                 "testOpaqueVideoLocationFailureExplainsAltitudeChoiceWithoutLeakingDetail",
             }
             <= {c["test"] for c in tests["native-tests"]["tests"]},
-            "missing movie location guidance",
+            "missing required iOS regression case",
         )
     if mode in ("Workspace", "Simulator"):
         from map_stills import EXPECTED

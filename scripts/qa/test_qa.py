@@ -1952,7 +1952,7 @@ class Events(Scratch):
 
     def test_native_targets_match_current_minimum_and_disjoint_corpus(self):
         for mode, expected in [
-            ("Simulator", {"native-tests": 173, "engine": 219}),
+            ("Simulator", {"native-tests": 174, "engine": 219}),
             ("Keychain", {"license": 32}),
             ("Workspace", {"workspace": 60}),
             ("Media", {"transactions": 4}),

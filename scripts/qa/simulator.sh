@@ -277,7 +277,8 @@ if [[ "$native_suite" == 1 ]]; then
   phase map-panels python3 "$qa_path/map_stills.py" || qa_failed=1
   phase results python3 "$QA_ROOT/scripts/editor-test-results.py" --result "$bundle" --evidence "$QA_LAB" || qa_failed=1
   phase code-coverage xcrun xccov view --report --json "$bundle" || qa_failed=1
-  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 173 \
+  python3 "$qa_path/require_tests.py" "$QA_PRIVATE/native-tests.log" 174 \
+    testChangedWorkingFileBlocksBothSidesOfWriteAndReportsRecovery \
     testRetryDuringDelayedActivationReportsProgressWithoutReposting \
     testColdReopenRestoresSavedDecisionAfterDelayedAutomaticReceipt \
     testLostPermissionAfterZIPPreparationRemovesOnlyStagedArchive \
