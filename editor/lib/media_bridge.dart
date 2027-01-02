@@ -782,6 +782,8 @@ Map<String, String> _knownIntegrityCheckLabels() {
     'movie_media_bytes': 'Original recording data',
     'movie_playback_tables': 'Playback settings',
     'requested_movie_dates': 'Video dates',
+    'requested_movie_location': 'Video location',
+    'requested_movie_removal': 'Removed video details',
     'report_status': 'Processing report status',
     'report_consistency': 'Processing report consistency',
   };
@@ -803,6 +805,8 @@ const _eraseVideo =
     'This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together.';
 const _altitudeVideo =
     'To set altitude on this video, set a map pin or enter both latitude and longitude.';
+const _otherVideoLocation =
+    'This video has extra metadata that prevents a location change. Leave Location unchanged or choose another video.';
 const _timedVideo =
     'This video has a timed metadata track, so its location cannot be changed safely. Leave Location unchanged or choose another video.';
 
@@ -821,6 +825,10 @@ const _timedVideo =
       _altitudeVideo => (
         summary: 'Add a location.',
         step: 'Choose a map pin or set both coordinates in Manual editing. You can also leave Altitude unchanged.',
+      ),
+      _otherVideoLocation => (
+        summary: 'Location is fixed.',
+        step: 'This video has extra metadata. Leave Location unchanged or choose another video.',
       ),
       _timedVideo => (
         summary: 'Location is fixed.',

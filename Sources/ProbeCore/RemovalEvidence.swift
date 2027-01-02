@@ -8,11 +8,16 @@ struct RemovalEvidence {
     private let requested: Set<String>
     private let keys: Set<String>
     private let gps: Bool
+    private let points: [String: Double]
+    static func needsProof(_ patch: MetadataPatch) -> Bool {
+        !patch.removals.isEmpty || !VideoMetadataFields.gpsKeys.isDisjoint(with: patch.values.keys)
+    }
 
     private let location: ((String) throws -> Void)?
 
     init(_ patch: MetadataPatch, location: ((String) throws -> Void)? = nil) {
         self.location = location
+        points = patch.values.filter { VideoMetadataFields.gpsKeys.contains($0.key) }.compactMapValues { $0.number }
         let removed = Set(patch.removals)
         requested = removed
         gps = removed.contains("latitude") || removed.contains("longitude")
@@ -42,7 +47,8 @@ struct RemovalEvidence {
         }
         do {
             try reader.verify(movie)
-        } catch ProbeError.unsupported {
+        } catch ProbeError.unsupported(let detail) {
+            if detail == Self.supplemental { throw ProbeError.unsupported(detail) }
             throw opaque
         }
         guard let source, var result = first else { return [:] }
@@ -71,11 +77,33 @@ struct RemovalEvidence {
     ]
 
     private var failed: ProbeError { .readbackFailed("A selected field remains in another movie metadata record") }
+    static let supplemental = "Supplemental movie location records cannot be checked"
+    private var inconsistent: ProbeError { .readbackFailed("Movie location records disagree with the requested edit") }
     private var invalid: ProbeError { .unsupported("Selected removal cannot be verified in this movie layout") }
 
     func verify(_ bytes: Data) throws {
-        guard location != nil || !requested.isEmpty else { return }
+        guard location != nil || !requested.isEmpty || !points.isEmpty else { return }
         guard bytes.count <= 16 * 1024 * 1024 else { throw invalid }
+        // A set and a removal both need independent evidence. Flattened
+        // readback can choose the updated tuple while hiding stale copies.
+        if !points.isEmpty {
+            var found: [String: String]?
+            let reader = RemovalEvidence(MetadataPatch(removals: Array(requested))) { [self] raw in
+                guard let parts = VideoMetadataFields.components(raw) else { throw invalid }
+                if let first = found {
+                    guard parts == first else { throw inconsistent }
+                } else {
+                    for (axis, value) in points {
+                        guard let field = parts[axis], let number = Double(field),
+                              abs(value - number) <= 0.000001 else { throw inconsistent }
+                    }
+                    found = parts
+                }
+            }
+            try reader.scan(bytes, area: bytes.startIndex..<bytes.endIndex, parent: "moov")
+            guard found != nil else { throw inconsistent }
+            return
+        }
         try scan(bytes, area: bytes.startIndex..<bytes.endIndex, parent: "moov")
     }
 
@@ -102,8 +130,14 @@ struct RemovalEvidence {
 
     private func validateLegacy(_ tag: String, _ bytes: Data, _ body: Range<Int>, counted: Bool) throws {
         if let field = Self.legacy[tag], requested.contains(field) { throw failed }
-        if tag == "XMP_" || tag == "ID32" || tag == "ILST" { throw invalid }
+        if tag == "XMP_" || tag == "ID32" || tag == "ILST" {
+            if location != nil || gps || requested.contains("altitude") { throw ProbeError.unsupported(Self.supplemental) }
+            throw invalid
+        }
         guard tag == "©xyz" || tag == "loci" else { return }
+        if !counted, gps || requested.contains("altitude") || location != nil {
+            throw ProbeError.unsupported(Self.supplemental)
+        }
         if gps { throw failed }
         guard requested.contains("altitude") || location != nil else { return }
         // A QuickTime user-data string has a UInt16 length and language.
@@ -208,9 +242,11 @@ struct RemovalEvidence {
                     let key = names[Int(id) - 1]
                     if keys.contains(key) { throw failed }
                     if key == VideoMetadataFields.locationKey {
+                        if handler != "mdta", gps || requested.contains("altitude") || location != nil {
+                            throw ProbeError.unsupported(Self.supplemental)
+                        }
                         if gps { throw failed }
                         if requested.contains("altitude") || location != nil {
-                            guard handler == "mdta" else { throw invalid }
                             try checkLocationItem(bytes, body)
                         }
                     }

@@ -1066,6 +1066,8 @@ final class NativeMediaBridge: NSObject {
             "movie media bytes": "movie_media_bytes",
             "movie playback tables": "movie_playback_tables",
             "requested movie dates": "requested_movie_dates",
+            "requested removal across movie stores": "requested_movie_removal",
+            "requested location across movie stores": "requested_movie_location",
             "Processing report status mismatch": "report_status",
             "Processing returned an inconsistent integrity report": "report_consistency"
         ]
@@ -1112,6 +1114,9 @@ final class NativeMediaBridge: NSObject {
         }
         if detail.contains("Altitude-only removal") || detail.contains("Removing a movie location also removes its altitude") {
             return "This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together."
+        }
+        if detail == "Supplemental movie location records cannot be checked" {
+            return "This video has extra metadata that prevents a location change. Leave Location unchanged or choose another video."
         }
         if detail.contains("timed metadata tracks") {
             return "This video has a timed metadata track, so its location cannot be changed safely. Leave Location unchanged or choose another video."

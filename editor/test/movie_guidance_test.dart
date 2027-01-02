@@ -22,6 +22,8 @@ const erase =
     'This video has ISO location data. To remove its location, select Remove for latitude, longitude, and altitude together.';
 const point =
     'To set altitude on this video, set a map pin or enter both latitude and longitude.';
+const extra =
+    'This video has extra metadata that prevents a location change. Leave Location unchanged or choose another video.';
 const timed =
     'This video has a timed metadata track, so its location cannot be changed safely. Leave Location unchanged or choose another video.';
 final edit = MetadataPatch(values: {'latitude': 15.5, 'longitude': -117.125});
@@ -163,7 +165,12 @@ void main() {
   });
 
   test('Movie location guidance is distinct from invalid coordinates', () {
-    for (final message in [pin, erase, timed, point]) {
+    expect(
+      movieLocationHelp(extra)?.step,
+      contains('Leave Location unchanged'),
+    );
+    expect(movieLocationHelp('$extra private.mov'), isNull);
+    for (final message in [pin, erase, timed, extra, point]) {
       expect(simplifyUserError(message), isNot(contains('range')));
       expect(simplifyUserError(message).length, lessThan(46));
     }

@@ -186,6 +186,11 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(opaque.message,
       "This video's location cannot be changed safely with only a map pin. In Manual editing, set Altitude along with the map location, or select Remove for latitude, longitude, and altitude together.")
 
+    let supplemental = NativeMediaBridge.flutterError(ProbeError.unsupported(
+      "Supplemental movie location records cannot be checked"))
+    XCTAssertEqual(supplemental.message,
+      "This video has extra metadata that prevents a location change. Leave Location unchanged or choose another video.")
+
     let timed = NativeMediaBridge.flutterError(ProbeError.unsupported(
       "Location editing is refused for a movie containing timed metadata tracks"))
     XCTAssertEqual(timed.message,
@@ -1556,6 +1561,8 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(details["stage"] as? String, "integrity")
     XCTAssertEqual(details["failedChecks"] as? [String], ["retained_metadata", "video_samples_track_1", "video_target_iso", "image_target_software"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("requested movie dates"), ["requested_movie_dates"])
+    XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("requested removal across movie stores"), ["requested_movie_removal"])
+    XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("requested location across movie stores"), ["requested_movie_location"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("movie playback tables, movie media bytes"), ["movie_playback_tables", "movie_media_bytes"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("new EXIF bytes"), ["added_image_fields"])
     XCTAssertEqual(NativeMediaBridge.safeIntegrityCheckIDs("Processing report status mismatch"), ["report_status"])

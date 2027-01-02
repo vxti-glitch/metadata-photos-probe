@@ -211,7 +211,7 @@ public enum MediaIntegrity {
                                               insertedEXIFVerified: insertedEXIFVerified)
         } else {
             checks += try await videoTargetReadback(output, patch: patch)
-            if !patch.removals.isEmpty {
+            if RemovalEvidence.needsProof(patch) {
                 let valid: Bool
                 do {
                     try VideoMetadataWriter.verifyRemovals(output, patch: patch)
@@ -221,7 +221,8 @@ public enum MediaIntegrity {
                 } catch {
                     valid = false
                 }
-                checks.append(IntegrityCheck(name: "requested removal across movie stores", status: valid ? .passed : .failed,
+                let check = patch.removals.isEmpty ? "requested location across movie stores" : "requested removal across movie stores"
+                checks.append(IntegrityCheck(name: check, status: valid ? .passed : .failed,
                     detail: "Independent movie, track, media and legacy tag inspection for the requested fields."))
             }
         }

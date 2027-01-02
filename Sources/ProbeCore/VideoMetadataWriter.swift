@@ -158,7 +158,7 @@ public enum VideoMetadataWriter {
                 rebuilt.append(newUdta)
             }
         }
-        if !patch.removals.isEmpty {
+        if RemovalEvidence.needsProof(patch) {
             try RemovalEvidence(patch).verify(rebuilt)
         }
         let newMovie = try VideoBMFF.atom("moov", rebuilt)
@@ -196,13 +196,13 @@ public enum VideoMetadataWriter {
                     "File size grows by a movie header and fast-start layout may change. Independent media/readback and Photos device tests remain required."])
     }
     static func verifyRemovals(_ url: URL, patch: MetadataPatch) throws {
-        guard !patch.removals.isEmpty else { return }
+        guard RemovalEvidence.needsProof(patch) else { return }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let top = try VideoBMFF.fileAtoms(file, length: file.seekToEnd())
         let movies = top.filter { $0.type == VideoBMFF.code("moov") }
         guard movies.count == 1, let movie = movies.first, movie.size <= VideoBMFF.maxMovieBytes else {
-            throw ProbeError.readbackFailed("A unique movie header is required to check selected removals")
+            throw ProbeError.readbackFailed("A unique movie header is required to check selected movie fields")
         }
         let data = try VideoBMFF.read(file, at: movie.offset, count: Int(movie.size))
         let parsed = try VideoBMFF.unique(VideoBMFF.atoms(data), "moov")
@@ -663,7 +663,8 @@ private enum VideoBMFF {
     static func retainUserData(_ item: Atom, patch: MetadataPatch) throws -> Data {
         let changesLocation = !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys)
         if item.type == code("XMP_"), !patch.removals.isEmpty || changesLocation {
-            throw ProbeError.unsupported("Removal or location editing is refused for a movie containing additional XMP metadata")
+            if changesLocation { throw ProbeError.unsupported(RemovalEvidence.supplemental) }
+            throw ProbeError.unsupported("Removal is refused for a movie containing additional XMP metadata")
         }
         if item.type == code("loci") {
             // ISO location is a second representation of the coordinate tuple.

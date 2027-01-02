@@ -45,12 +45,14 @@ void main() {
           'movie_media_bytes',
           'movie_playback_tables',
           'requested_movie_dates',
+          'requested_movie_location',
+          'requested_movie_removal',
         ],
       },
     );
     expect(
       readableError(failure),
-      'Check the copy. Checks: Original recording data, Playback settings, Video dates.',
+      'Check the copy. Checks: Original recording data, Playback settings, Video dates, Video location, Removed video details.',
     );
   });
 
