@@ -327,13 +327,18 @@ class _EditorHomeState extends State<EditorHome> {
             ),
           )
         : null;
+    final retrying =
+        isEditing &&
+        !isBatch &&
+        _draft?.result == true &&
+        controller.operation == EditorOperation.processing;
     final workspace = LayoutBuilder(
       builder: (context, constraints) => Column(
         children: [
           ?header,
           ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: constraints.maxHeight * 0.42,
+              maxHeight: constraints.maxHeight * (retrying ? 1.0 : 0.42),
             ),
             child: SingleChildScrollView(
               child: Padding(

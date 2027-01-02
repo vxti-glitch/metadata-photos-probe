@@ -8,7 +8,8 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 
 import 'components/controls.dart';
 import 'workspace/selection_card.dart';
-import 'workspace/import_feedback.dart' show confirmReplacement;
+import 'workspace/import_feedback.dart'
+    show TransferProgress, confirmReplacement;
 import 'workspace/documents.dart';
 import 'workspace/save_screen.dart';
 import 'workspace/field_input.dart';
@@ -86,7 +87,7 @@ Future<T?> _ownedControllerDialog<T>({
 
 /// Editors keep a separate explicit intent for every field. Empty text never
 /// silently deletes metadata; removal is a deliberate operation.
-typedef DraftStatus = ({int count, bool edited, bool preparing});
+typedef DraftStatus = ({int count, bool edited, bool preparing, bool result});
 
 class MetadataForm extends StatefulWidget {
   const MetadataForm({
@@ -157,6 +158,7 @@ class _MetadataFormState extends State<MetadataForm>
           _stage == _FormStage.review ||
           (_stage == _FormStage.edit && (_history.canUndo || _named)),
       preparing: _updatingReview || _startingCopy,
+      result: _stage == _FormStage.result,
     );
     if (_lastStatus == current) return;
     _lastStatus = current;
@@ -388,6 +390,15 @@ class _MetadataFormState extends State<MetadataForm>
     }
     if (widget.fillAvailableSpace) _consumePreset();
     _publishStatus();
+    if (_stage == _FormStage.result &&
+        !widget.batch &&
+        widget.controller.operation == EditorOperation.processing) {
+      // During a retry the workspace already shows progress and Cancel.
+      // Remove the old failure, retry guidance and result toolbar together.
+      return widget.fillAvailableSpace
+          ? const SizedBox.shrink()
+          : TransferProgress(controller: widget.controller);
+    }
     final content = _stageContent(context);
     if (!widget.fillAvailableSpace) return content;
     return Column(

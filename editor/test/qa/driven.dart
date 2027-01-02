@@ -945,7 +945,28 @@ class _Drive {
       }
       await stash.rename(original.path);
     }
-    await retry();
+    // Hold before the fourth write so even a very fast PNG retry renders
+    // long enough to inspect the transition without changing the engine.
+    final writing = Completer<void>();
+    (c.bridge as _DelayedReply).beforeNext = (_, _) =>
+        writing.future.timeout(const Duration(seconds: 30));
+    try {
+      await retry();
+      await waitFor(() => c.busy && c.queue.single.stage == WorkStage.running);
+      await shot('retry-running');
+      check(
+        c.queue.single.attempt == 4 &&
+            c.operation == EditorOperation.processing &&
+            key('cancel').hitTestable().evaluate().length == 1 &&
+            find.text(c.progressLabel).evaluate().length == 1 &&
+            find.textContaining('You can retry').evaluate().isEmpty &&
+            key('openRecovery').evaluate().isEmpty &&
+            key('exportFiles').evaluate().isEmpty,
+        'retry-running',
+      );
+    } finally {
+      writing.complete();
+    }
   }
 
   Future<void> goHome() async {

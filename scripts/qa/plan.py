@@ -22,6 +22,10 @@ SERIES_REVIEWS = (
     "check-compare-changes-only",
     "view-result-retained",
     "check-compared-receipt-intact",
+    "check-brief-cause",
+    "view-retry-running",
+    "check-retry-running",
+    "check-single-recovered",
 )
 
 

@@ -560,7 +560,8 @@ class DriverEvents(unittest.TestCase):
     def test_require_source_inspection_lens_and_result_in_order_with_real_stills(self):
         events = list(SERIES_REVIEWS)
         screens = ["workflows-" + e[5:] for e in events if e.startswith("view-")]
-        self.assertEqual(len(screens), 6)
+        self.assertEqual(len(screens), 7)
+        self.assertIn("workflows-retry-running", screens)
         self.assertTrue(series_checks(["launch", *events, "complete"], screens))
         for i in range(len(events)):
             self.assertFalse(series_checks(events[:i] + events[i + 1 :], screens))

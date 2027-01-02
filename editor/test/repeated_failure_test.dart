@@ -1,4 +1,5 @@
 // Dart · repeated_failure_test.dart · Flutter on Windows · live editor with isolated platform responses
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,11 +8,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/media_models.dart';
+import 'package:metadata_editor/metadata_patch.dart';
 
-import 'qa/matrix.dart' show configure, displays, frame, press;
+import 'qa/matrix.dart'
+    show configure, displays, exampleInspection, frame, press;
 import 'qa/precision_recovery.dart' show JsonJournal;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
+
+class _RetryJournal extends JsonJournal {
+  _RetryJournal() : super(0, MediaKind.png);
+
+  @override
+  MediaInspection receiptInspection(
+    MediaSession original,
+    MetadataPatch edit,
+  ) => exampleInspection(original, edit);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -19,7 +32,7 @@ void main() {
       Platform.isWindows &&
       Platform.environment.containsKey('EDITOR_QA_OUTPUT');
   setUpAll(prepareEditorAssets);
-  for (final index in [0, 1, 8]) {
+  for (final index in [0, 1, 8, 9]) {
     testWidgets(
       'Retry must show the current cause when a filename stays taken at ${displays[index].$1}',
       (t) async {
@@ -33,7 +46,7 @@ void main() {
           index: index,
         );
         final item = lab.source(1, null, MediaKind.png);
-        final b = JsonJournal(0, MediaKind.png)
+        final b = _RetryJournal()
           ..batchImportResult = [item]
           ..reservedOutputNames[item.id] = 'latitude.PNG'
           ..reject.add(item.id)
@@ -90,7 +103,30 @@ void main() {
         expect(c.canExport, isFalse);
         expect(find.byKey(const Key('viewSolutionButton')), findsOneWidget);
         b.reject.clear();
-        await press(t, 'retrySingleEdit');
+        final lease = b.metadataLease = Completer<void>();
+        final retry = find.byKey(const Key('retrySingleEdit'));
+        await Scrollable.ensureVisible(t.element(retry), alignment: .5);
+        await t.pumpAndSettle();
+        await t.tap(retry.hitTestable());
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 420));
+        expect(c.operation, EditorOperation.processing);
+        expect(c.queue.single.stage, WorkStage.running);
+        expect(c.queue.single.attempt, 4);
+        expect(c.canExport, isFalse);
+        await shot('retrying');
+        expect(find.text(c.progressLabel), findsOneWidget);
+        expect(find.textContaining('You can retry'), findsNothing);
+        expect(find.text('Review unfinished files'), findsNothing);
+        expect(retry, findsNothing);
+        expect(find.byKey(const Key('exportFiles')), findsNothing);
+        expect(find.byKey(const Key('primaryresultAction')), findsNothing);
+        final cancel = find.byKey(const Key('cancel'));
+        expect(cancel.hitTestable(), findsOneWidget);
+        expect(t.widget<TextButton>(cancel).onPressed, isNotNull);
+        expect(t.getRect(cancel).bottom, lessThanOrEqualTo(displays[index].$2));
+        lease.complete();
+        await t.pumpAndSettle();
         await shot('ready');
         final receipt = find.text('Copy created').first;
         expect(Scrollable.of(t.element(receipt)).position.pixels, 0);
@@ -100,6 +136,9 @@ void main() {
         expect(c.queue.single.planId, plan);
         expect(c.queue.single.attempt, 4);
         expect(c.queueCompletedCount, 1);
+        expect(find.byKey(const Key('cancel')), findsNothing);
+        expect(find.byKey(const Key('exportFiles')), findsOneWidget);
+        expect(find.byKey(const Key('primaryresultAction')), findsOneWidget);
         expect(find.byKey(const Key('viewSolutionButton')), findsNothing);
         expect(t.takeException(), isNull);
         await t.pumpWidget(const SizedBox());
