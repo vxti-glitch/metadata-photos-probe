@@ -953,6 +953,11 @@ final class VideoMetadataWriterTests: XCTestCase {
             structuralMovie(userData: indexedPoint("opaque")),
             structuralMovie(userData: indexedPoint(elevated, dataType: 21)),
             structuralMovie(userData: indexedPoint(flat), mediaUserData: indexedPoint(elevated)),
+            structuralMovie(userData: indexedPoint(flat), mediaMeta: indexedPoint(elevated)),
+            structuralMovie(userData: indexedPoint(elevated), trackUserData: legacyPoint(flat)),
+            structuralMovie(userData: legacyPoint(flat + "\n")),
+            structuralMovie(userData: legacyPoint("+91.5-142.0/")),
+            structuralMovie(userData: legacyPoint("+00.0-000.0+100001/")),
         ]
         for bytes in samples {
             let original = directory.appendingPathComponent(UUID().uuidString + ".mov")
@@ -1004,6 +1009,47 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertNotNil(result.range(of: Data("Old Model".utf8)))
         XCTAssertTrue(try VideoMetadataWriter.inspect(output)["altitude"] == "15")
         XCTAssertTrue(try Data(contentsOf: source) == bytes)
+    }
+
+    func testMovieLocationScopeAliasesAndExactDecimals() async throws {
+        let initial = "+09.100-125.1250005-0.0123456700/"
+        let equivalent = "+09.1-125.1250005-0.01234567/"
+        let pin = MetadataPatch(values: ["latitude": .number(10)])
+        let first = indexedPoint(initial)
+        let duplicate = legacyPoint(equivalent)
+        let samples = [
+            structuralMovie(userData: first + duplicate),
+            structuralMovie(trackUserData: duplicate, mediaUserData: first),
+            structuralMovie(userData: first, mediaMeta: indexedPoint(equivalent)),
+            structuralMovie(userData: first, mediaHandler: "soun", trackMeta: indexedPoint(equivalent))
+        ]
+        for bytes in samples {
+            let source = directory.appendingPathComponent(UUID().uuidString + ".mov")
+            let out = directory.appendingPathComponent(UUID().uuidString + ".mov")
+            try bytes.write(to: source)
+            _ = try await VideoMetadataWriter.write(source: source, output: out, patch: pin)
+            let result = try Data(contentsOf: out)
+            for raw in [initial, equivalent] { XCTAssertNil(result.range(of: Data(raw.utf8))) }
+            let fields = try VideoMetadataWriter.inspect(out)
+            let location = try XCTUnwrap(fields[VideoMetadataFields.locationKey])
+            XCTAssertTrue(location == "+10.000000-125.1250005-0.0123456700/" ||
+                          location == "+10.000000-125.1250005-0.01234567/")
+            XCTAssertTrue(try Data(contentsOf: source) == bytes)
+        }
+    }
+
+    func testAbsentAltitudeRemovalDoesNotCreateAPoint() async throws {
+        let original = directory.appendingPathComponent("empty-point.mov")
+        let out = directory.appendingPathComponent("empty-check.mov")
+        let bytes = try structuralMovie(userData: layoutFixtureMetadata())
+        try bytes.write(to: original)
+        let erase = MetadataPatch(removals: ["altitude"])
+        _ = try await VideoMetadataWriter.write(source: original, output: out, patch: erase)
+        try VideoMetadataWriter.verifyRemovals(out, patch: erase)
+        let fields = try VideoMetadataWriter.inspect(out)
+        XCTAssertNil(fields[VideoMetadataFields.locationKey])
+        XCTAssertEqual(fields["model"], "Old Model")
+        XCTAssertTrue(try Data(contentsOf: original) == bytes)
     }
 
     func testAltitudeOnlyRemovalOnPlayableMoviesPreservesBothStreams() async throws {
@@ -1524,7 +1570,7 @@ final class VideoMetadataWriterTests: XCTestCase {
                                  chunkOffset: UInt32 = 32, sampleSize: UInt32 = 4, sampleCount: UInt32 = 1,
                                  userData: Data? = nil, trackUserData: Data? = nil, mediaUserData: Data? = nil,
                                  mediaHandler: String = "vide", sampleTableExtra: Data = Data(), videoTrackCount: Int = 1,
-                                 trackMeta: Data? = nil, ftypPayload: Data? = nil, extendedFtyp: Bool = false) -> Data {
+                                 trackMeta: Data? = nil, mediaMeta: Data? = nil, ftypPayload: Data? = nil, extendedFtyp: Bool = false) -> Data {
         let brands = ftypPayload ?? (Data("qt  ".utf8) + word(0) + Data("qt  ".utf8) + word(0))
         let ftyp = extendedFtyp
             ? word(1) + Data("ftyp".utf8) + qword(UInt64(brands.count + 16)) + brands
@@ -1543,7 +1589,7 @@ final class VideoMetadataWriterTests: XCTestCase {
         let hasMetadata = userData != nil || trackUserData != nil || mediaUserData != nil
         let dates = hasMetadata ? Data(repeating: 0, count: 12) : Data()
         let handler = box("hdlr", word(0) + word(0) + Data(mediaHandler.utf8) + Data(repeating: 0, count: 12))
-        let media = minf + handler + (mediaUserData.map { box("udta", $0) } ?? Data())
+        let media = minf + handler + (mediaMeta ?? Data()) + (mediaUserData.map { box("udta", $0) } ?? Data())
         let track = box("trak", box("tkhd", dates) + box("mdia", media) + (trackUserData.map { box("udta", $0) } ?? Data()) + (trackMeta ?? Data()))
         let tracks = (0..<max(1, videoTrackCount)).reduce(into: Data()) { result, _ in result.append(track) }
         return ftyp + mdat + box("moov", box("mvhd", dates) + tracks + (userData.map { box("udta", $0) } ?? Data()))

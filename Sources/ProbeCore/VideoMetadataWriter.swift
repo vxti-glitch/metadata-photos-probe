@@ -25,20 +25,6 @@ public enum VideoMetadataWriter {
     public static func write(source: URL, output: URL, patch: MetadataPatch) async throws -> VideoMetadataWriteReport {
         try patch.validate()
         guard patch.targetedKeys.isSubset(of: VideoMetadataFields.supported) else { throw ProbeError.unsupported("Requested field has no qualified movie metadata representation") }
-        let existing = patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys) ? [:] : try inspect(source)
-        let movieValues = try VideoMetadataFields.values(patch, existing: existing, track: false)
-        let trackValues = try VideoMetadataFields.values(patch, existing: existing, track: true)
-        let setsMovieValue = movieValues.values.contains { $0 != nil }
-        // Removals apply to every mdta store, even if a recorder placed the
-        // key at the wrong scope. A Set still goes to its defined scope only.
-        var removals = Set(patch.removals.compactMap {
-            VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0]
-        }).union(patch.removals.contains("latitude") ? [VideoMetadataFields.locationKey] : [])
-        // A new aperture supersedes the old editor's alias, including in
-        // non-video scopes. Leave both spellings untouched on unrelated edits.
-        if patch.targetedKeys.contains("fNumber") { removals.insert(VideoMetadataFields.legacyIris) }
-        var movieEdits = movieValues
-        for key in removals { movieEdits[key] = .some(nil) }
         guard source.standardizedFileURL.resolvingSymlinksInPath() != output.standardizedFileURL.resolvingSymlinksInPath() else { throw ProbeError.sameFile }
         guard !FileManager.default.fileExists(atPath: output.path) else { throw ProbeError.outputExists }
         let info = try source.resourceValues(forKeys: [.isRegularFileKey])
@@ -93,6 +79,22 @@ public enum VideoMetadataWriter {
         let children = try VideoBMFF.atoms(movieAtom.payload)
         let validation = try VideoBMFF.validateMovie(children, media: dataAtoms)
         let existingUdta = children.first { $0.type == VideoBMFF.code("udta") }
+        // Derive any retained components from the same bounded moov snapshot
+        // that will be rewritten. Never reopen the path to choose a tuple.
+        let existing = try RemovalEvidence.existingLocation(in: movieAtom.payload, for: patch)
+        let movieValues = try VideoMetadataFields.values(patch, existing: existing, track: false)
+        let trackValues = try VideoMetadataFields.values(patch, existing: existing, track: true)
+        let setsMovieValue = movieValues.values.contains { $0 != nil }
+        // Removals apply to every mdta store, even if a recorder placed the
+        // key at the wrong scope. A Set still goes to its defined scope only.
+        var removals = Set(patch.removals.compactMap {
+            VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0]
+        }).union(patch.removals.contains("latitude") ? [VideoMetadataFields.locationKey] : [])
+        // A new aperture supersedes the old editor's alias, including in
+        // non-video scopes. Leave both spellings untouched on unrelated edits.
+        if patch.targetedKeys.contains("fNumber") { removals.insert(VideoMetadataFields.legacyIris) }
+        var movieEdits = movieValues
+        for key in removals { movieEdits[key] = .some(nil) }
         let directMetadata = children.filter {
             $0.type == VideoBMFF.code("meta") && (try? VideoBMFF.handler($0)) == VideoBMFF.code("mdta")
         }
@@ -678,9 +680,8 @@ private enum VideoBMFF {
             if changesLocation { return Data() }
         }
         if let fields = legacyFields[item.type], !fields.isDisjoint(with: patch.targetedKeys) {
-            if item.type == 0xa978797a, !patch.targetedKeys.isSuperset(of: VideoMetadataFields.gpsKeys) {
-                throw ProbeError.unsupported("Legacy movie location is opaque; explicitly set or remove latitude, longitude, and altitude together")
-            }
+            // For a partial edit the preflight proved that this tuple's
+            // retained components agree with the rebuilt movie-level point.
             return Data()
         }
         return item.raw
@@ -724,6 +725,13 @@ private enum VideoBMFF {
         let video = mediaType == code("vide")
         var scopedValues = video ? values.merging(locationValues, uniquingKeysWith: { _, new in new }) : [:]
         for key in removals { scopedValues[key] = .some(nil) }
+        // Location is published at movie and video-track scope only. Retire
+        // alternate points in media boxes or audio tracks while keeping siblings.
+        var deletes = Dictionary(uniqueKeysWithValues: removals.map { ($0, Optional<String>.none) })
+        if changesLocation {
+            deletes[VideoMetadataFields.locationKey] = .some(nil)
+            if !video { scopedValues[VideoMetadataFields.locationKey] = .some(nil) }
+        }
         var body = Data(), count = 0
         for child in children {
             if child.type == code("tkhd") { body.append(try editDates(child, patch: patch, create: "trackCreateDate", modify: "trackModifyDate")) }
@@ -734,14 +742,15 @@ private enum VideoBMFF {
                     else if entry.type == code("udta") {
                         var userData = Data()
                         for record in try atoms(entry.payload) {
-                            if record.type == code("meta"), !removals.isEmpty, try handler(record) == code("mdta") {
-                                let deletes = Dictionary(uniqueKeysWithValues: removals.map { ($0, Optional<String>.none) })
+                            if record.type == code("meta"), !deletes.isEmpty, try handler(record) == code("mdta") {
                                 userData.append(try editMetadata(record, values: deletes))
                             } else {
                                 userData.append(try retainUserData(record, patch: patch))
                             }
                         }
                         data.append(try atom("udta", userData))
+                    } else if entry.type == code("meta"), !deletes.isEmpty, try handler(entry) == code("mdta") {
+                        data.append(try editMetadata(entry, values: deletes))
                     } else { data.append(entry.raw) }
                 }
                 body.append(try atom("mdia", data))

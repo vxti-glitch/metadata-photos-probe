@@ -1,7 +1,7 @@
 // Swift 5.9 · RemovalEvidence.swift · iOS 17 / macOS 14 · independent selective movie readback
 import Foundation
 
-/// Read only the rebuilt movie payload. Resolve each key index against the
+/// Read a movie payload without modifying it. Resolve each key index against the
 /// table in its own container, including non-UTF8 and repeated data items.
 /// Never search compressed frames, free space or chapter text for tag strings.
 struct RemovalEvidence {
@@ -9,12 +9,56 @@ struct RemovalEvidence {
     private let keys: Set<String>
     private let gps: Bool
 
-    init(_ patch: MetadataPatch) {
+    private let location: ((String) throws -> Void)?
+
+    init(_ patch: MetadataPatch, location: ((String) throws -> Void)? = nil) {
+        self.location = location
         let removed = Set(patch.removals)
         requested = removed
         gps = removed.contains("latitude") || removed.contains("longitude")
         keys = Set(removed.compactMap { VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0] })
             .union(removed.contains("fNumber") ? [VideoMetadataFields.legacyIris] : [])
+    }
+
+    /// The ordinary inspector flattens aliases. Before merging a partial edit,
+    /// visit every tuple and require agreement on each unedited component.
+    static func existingLocation(in movie: Data, for patch: MetadataPatch) throws -> [String: String] {
+        let edits = patch.targetedKeys.intersection(VideoMetadataFields.gpsKeys)
+        let keep = VideoMetadataFields.gpsKeys.subtracting(edits)
+        guard !edits.isEmpty, !keep.isEmpty else { return [:] }
+        var source: String?
+        var first: [String: String]?
+        let reader = RemovalEvidence(MetadataPatch()) { raw in
+            guard let fields = VideoMetadataFields.components(raw) else { throw opaque }
+            if let first {
+                // Compare decimals exactly, without rounding through Double.
+                for key in keep where normalized(first[key]) != normalized(fields[key]) {
+                    throw opaque
+                }
+            } else {
+                source = raw
+                first = fields
+            }
+        }
+        do {
+            try reader.verify(movie)
+        } catch ProbeError.unsupported {
+            throw opaque
+        }
+        guard let source, var result = first else { return [:] }
+        result[VideoMetadataFields.locationKey] = source
+        return result
+    }
+
+    private static var opaque: ProbeError {
+        .unsupported("Legacy movie location is opaque; explicitly set or remove latitude, longitude, and altitude together")
+    }
+
+    private static func normalized(_ text: String?) -> String? {
+        guard var value = text, value.contains(".") else { return text }
+        while value.last == "0" { value.removeLast() }
+        if value.last == "." { value.removeLast() }
+        return value
     }
 
     private static let legacy: [String: String] = [
@@ -30,7 +74,7 @@ struct RemovalEvidence {
     private var invalid: ProbeError { .unsupported("Selected removal cannot be verified in this movie layout") }
 
     func verify(_ bytes: Data) throws {
-        guard !requested.isEmpty else { return }
+        guard location != nil || !requested.isEmpty else { return }
         guard bytes.count <= 16 * 1024 * 1024 else { throw invalid }
         try scan(bytes, area: bytes.startIndex..<bytes.endIndex, parent: "moov")
     }
@@ -44,7 +88,7 @@ struct RemovalEvidence {
             case (_, "meta"):
                 try metadata(bytes, body)
             case ("udta", _):
-                try validateLegacy(tag)
+                try validateLegacy(tag, bytes, body, counted: true)
             case ("moov", "mvhd"):
                 try checkDates(bytes, body, created: ["movieCreateDate", "createDate"], modified: ["movieModifyDate", "modifyDate"])
             case ("trak", "tkhd"):
@@ -56,10 +100,17 @@ struct RemovalEvidence {
         }
     }
 
-    private func validateLegacy(_ tag: String) throws {
+    private func validateLegacy(_ tag: String, _ bytes: Data, _ body: Range<Int>, counted: Bool) throws {
         if let field = Self.legacy[tag], requested.contains(field) { throw failed }
         if tag == "XMP_" || tag == "ID32" || tag == "ILST" { throw invalid }
-        if gps && (tag == "©xyz" || tag == "loci") { throw failed }
+        guard tag == "©xyz" || tag == "loci" else { return }
+        if gps { throw failed }
+        guard requested.contains("altitude") || location != nil else { return }
+        // A QuickTime user-data string has a UInt16 length and language.
+        // An item-list entry or ISO loci record has a different layout.
+        guard counted, tag == "©xyz", body.count > 4, body.count <= 1028,
+              Int(word(bytes, body.lowerBound) >> 16) == body.count - 4 else { throw invalid }
+        try inspectPoint(bytes, body.lowerBound + 4..<body.upperBound)
     }
 
     private func checkDates(_ bytes: Data, _ area: Range<Int>, created: Set<String>, modified: Set<String>) throws {
@@ -111,24 +162,40 @@ struct RemovalEvidence {
                     if keys.contains(key) { throw failed }
                     if key == VideoMetadataFields.locationKey {
                         if gps { throw failed }
-                        if requested.contains("altitude") { try checkAltitude(bytes, body) }
+                        if requested.contains("altitude") || location != nil {
+                            guard handler == "mdta" else { throw invalid }
+                            try checkLocationItem(bytes, body)
+                        }
                     }
                 } else {
                     guard handler != "mdta" else { throw invalid }
-                    try validateLegacy(text(id))
+                    try validateLegacy(text(id), bytes, body, counted: false)
                 }
             }
         }
     }
 
-    private func checkAltitude(_ bytes: Data, _ body: Range<Int>) throws {
+    private func inspectPoint(_ bytes: Data, _ area: Range<Int>) throws {
+        guard let coordinate = String(bytes: bytes[area], encoding: .utf8) else { throw invalid }
+        try location?(coordinate)
+        guard requested.contains("altitude") else { return }
+        // Independent removal proof. Accept only a bounded, complete two-axis
+        // point, even when a reader would stop at a newline or invalid byte.
+        guard coordinate.range(of: #"^[+-][0-9]{2}(\.[0-9]+)?[+-][0-9]{3}(\.[0-9]+)?/\z"#,
+                               options: .regularExpression) != nil else { throw failed }
+        let axes = coordinate.dropLast().split { $0 == "+" || $0 == "-" }
+        guard axes.count == 2, let lat = Double(axes[0]), let lon = Double(axes[1]),
+              lat <= 90, lon <= 180 else { throw invalid }
+    }
+
+    private func checkLocationItem(_ bytes: Data, _ body: Range<Int>) throws {
         var count = 0
         try eachBox(bytes, body) { id, payload in
-            if text(id) != "data" { return }
+            if ["name", "itif"].contains(text(id)) { return }
             count += 1
-            guard payload.count > 8, payload.count <= 1024, word(bytes, payload.lowerBound) == 1 else { throw invalid }
-            let coordinate = String(decoding: bytes[(payload.lowerBound + 8)..<payload.upperBound], as: UTF8.self)
-            guard coordinate.range(of: #"^[+-][0-9]{2}(\.[0-9]+)?[+-][0-9]{3}(\.[0-9]+)?/$"#, options: .regularExpression) != nil else { throw failed }
+            guard text(id) == "data", payload.count > 8, payload.count <= 1032,
+                  word(bytes, payload.lowerBound) == 1 else { throw invalid }
+            try inspectPoint(bytes, payload.lowerBound + 8..<payload.upperBound)
         }
         guard count == 1 else { throw invalid }
     }

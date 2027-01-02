@@ -77,7 +77,10 @@ enum VideoMetadataFields {
             result[atom] = .some(text)
         }
         if !track, !patch.targetedKeys.isDisjoint(with: gpsKeys) {
-            if patch.removals.contains("latitude") || patch.removals.contains("longitude") { result[locationKey] = .some(nil) }
+            if removesLatitude || (patch.removals.contains("altitude") && existing["latitude"] == nil &&
+                                    patch.values["latitude"] == nil && patch.values["longitude"] == nil) {
+                result[locationKey] = .some(nil)
+            }
             else {
                 let lat = patch.values["latitude"]?.number ?? existing["latitude"].flatMap(Double.init)
                 let lon = patch.values["longitude"]?.number ?? existing["longitude"].flatMap(Double.init)
@@ -90,8 +93,17 @@ enum VideoMetadataFields {
                     let degrees = String(repeating: "0", count: max(0, digits - parts[0].count)) + parts[0]
                     return (value.sign == .minus ? "-" : "+") + degrees + "." + parts[1]
                 }
-                let base = coordinate(lat, digits: 2) + coordinate(lon, digits: 3)
-                result[locationKey] = .some(base + (altitude.map { ($0.sign == .minus ? "-" : "+") + String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), abs($0)) } ?? "") + "/")
+                // A map pin edits two parts of one text value. Keep every byte
+                // of the unselected component, including sub-microdegree precision.
+                let original = existing[locationKey].flatMap(components) ?? [:]
+                func encode(_ name: String, _ number: Double, _ width: Int) -> String {
+                    if patch.values[name] == nil, let raw = original[name] { return raw }
+                    return coordinate(number, digits: width)
+                }
+                let base = encode("latitude", lat, 2) + encode("longitude", lon, 3)
+                let tuple = base + (altitude.map { encode("altitude", $0, 1) } ?? "") + "/"
+                guard tuple.utf8.count <= 1024 else { throw ProbeError.unsupported("Edited movie location exceeds the readback budget") }
+                result[locationKey] = .some(tuple)
             }
         }
         return result
@@ -102,13 +114,22 @@ enum VideoMetadataFields {
         guard let value = Double(number), value.isFinite, value > 0 else { return text }
         return number
     }
-    static func decodeLocation(_ text: String) -> [String: String] {
-        let regex = try? NSRegularExpression(pattern: "^([+-][0-9]{2}(?:\\.[0-9]+)?)([+-][0-9]{3}(?:\\.[0-9]+)?)([+-][0-9]+(?:\\.[0-9]+)?)?/$")
-        guard let match = regex?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return [:] }
+    private static let point = try? NSRegularExpression(
+        pattern: #"^([+-][0-9]{2}(?:\.[0-9]+)?)([+-][0-9]{3}(?:\.[0-9]+)?)([+-][0-9]+(?:\.[0-9]+)?)?/\z"#)
+
+    static func components(_ text: String) -> [String: String]? {
+        guard text.utf8.count <= 1024,
+              let match = point?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         var result = [String: String]()
         for (index, key) in [(1, "latitude"), (2, "longitude"), (3, "altitude")] {
-            if let range = Range(match.range(at: index), in: text), let value = Double(text[range]) { result[key] = MetadataValue.number(value).text }
+            guard let range = Range(match.range(at: index), in: text) else { continue }
+            guard let value = Double(text[range]), MetadataPatch.numericRanges[key]?.contains(value) == true else { return nil }
+            result[key] = String(text[range])
         }
         return result
+    }
+
+    static func decodeLocation(_ text: String) -> [String: String] {
+        (components(text) ?? [:]).compactMapValues { Double($0).map { MetadataValue.number($0).text } }
     }
 }
