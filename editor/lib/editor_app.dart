@@ -319,130 +319,109 @@ class _EditorHomeState extends State<EditorHome> {
           )
         : null;
 
+    final header = !isEditing
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+            child: HomeHeader(
+              onSettings: () => setState(() => _selectedTabIndex = 1),
+            ),
+          )
+        : null;
+    final workspace = LayoutBuilder(
+      builder: (context, constraints) => Column(
+        children: [
+          ?header,
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: constraints.maxHeight * 0.42,
+            ),
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (controller.error != null)
+                      _DiagnosticErrorBanner(
+                        rawError: controller.error!,
+                        errorCode: controller.lastErrorCode,
+                        onViewFix: _openErrorCodes,
+                        onDismiss: controller.dismissMessage,
+                      ),
+                    if (controller.pendingImport != null)
+                      ImportFeedback(
+                        controller: controller,
+                        protectDraft: isEditing && _draft?.edited == true,
+                      ),
+                    if (!controller.finalizing &&
+                        controller.notice != null &&
+                        !(isBatch && controller.showingBatchTotals) &&
+                        !(isEditing &&
+                            !isBatch &&
+                            session?.processing != null &&
+                            controller.notice ==
+                                EditorController.copyReadyNotice))
+                      _Message(
+                        text: controller.notice!,
+                        dismiss: controller.dismissMessage,
+                      ),
+                    if (controller.statePersistenceError != null)
+                      const _HistoryWarning(),
+                    if (controller.busy || controller.starting)
+                      _Progress(controller: controller),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: controller.starting
+                ? const SizedBox.shrink()
+                : isBatch
+                ? MetadataForm(
+                    onDraftStatus: _draftChanged,
+                    key: ValueKey(
+                      'batch_editor-${controller.batchEditorRevision}-'
+                      '${(controller.batchSelection.toList()..sort()).join(',')}',
+                    ),
+                    controller: controller,
+                    session: batchSources.firstWhere(
+                      (source) => source.id == session?.id,
+                      orElse: () => batchSources.first,
+                    ),
+                    batch: true,
+                    fillAvailableSpace: true,
+                  )
+                : session == null
+                ? ListView(
+                    key: const ValueKey('projects'),
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+                    children: [ImportHome(controller: controller)],
+                  )
+                : MetadataForm(
+                    onDraftStatus: _draftChanged,
+                    key: ValueKey(session.id),
+                    controller: controller,
+                    session: session,
+                    fillAvailableSpace: true,
+                  ),
+          ),
+        ],
+      ),
+    );
     final editorBody = SafeArea(
       top: !isEditing,
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
-          child: LayoutBuilder(
-            builder: (context, constraints) => Column(
-              children: [
-                if (!isEditing)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
-                    child: HomeHeader(
-                      onSettings: () => setState(() => _selectedTabIndex = 1),
-                    ),
-                  ),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: constraints.maxHeight * 0.42,
-                  ),
-                  child: SingleChildScrollView(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (controller.error != null)
-                            _DiagnosticErrorBanner(
-                              rawError: controller.error!,
-                              errorCode: controller.lastErrorCode,
-                              onViewFix: _openErrorCodes,
-                              onDismiss: controller.dismissMessage,
-                            ),
-                          if (controller.pendingImport != null)
-                            ImportFeedback(
-                              controller: controller,
-                              protectDraft: isEditing && _draft?.edited == true,
-                            ),
-                          if (!controller.finalizing &&
-                              controller.notice != null &&
-                              !(isBatch && controller.showingBatchTotals) &&
-                              !(isEditing &&
-                                  !isBatch &&
-                                  session?.processing != null &&
-                                  controller.notice ==
-                                      EditorController.copyReadyNotice))
-                            _Message(
-                              text: controller.notice!,
-                              dismiss: controller.dismissMessage,
-                            ),
-                          if (controller.statePersistenceError != null)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  'Local history could not be saved. Your latest settings or diagnostics may not survive a restart.',
-                                  style: TextStyle(
-                                    color: AppTheme.of(context).error,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (controller.busy || controller.starting)
-                            _Progress(controller: controller),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: controller.starting
-                      ? const SizedBox.shrink()
-                      : !controller.ready
-                      ? ListView(
-                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-                          children: [
-                            const _Panel(
-                              child: Text(
-                                'The media engine must be ready before editing. Your files have not been changed.',
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: controller.busy
-                                  ? null
-                                  : controller.initialize,
-                              child: const Text('Retry startup'),
-                            ),
-                          ],
-                        )
-                      : isBatch
-                      ? MetadataForm(
-                          onDraftStatus: _draftChanged,
-                          key: ValueKey(
-                            'batch_editor-${controller.batchEditorRevision}-'
-                            '${(controller.batchSelection.toList()..sort()).join(',')}',
-                          ),
-                          controller: controller,
-                          session: batchSources.firstWhere(
-                            (source) => source.id == session?.id,
-                            orElse: () => batchSources.first,
-                          ),
-                          batch: true,
-                          fillAvailableSpace: true,
-                        )
-                      : session == null
-                      ? ListView(
-                          key: const ValueKey('projects'),
-                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-                          children: [ImportHome(controller: controller)],
-                        )
-                      : MetadataForm(
-                          onDraftStatus: _draftChanged,
-                          key: ValueKey(session.id),
-                          controller: controller,
-                          session: session,
-                          fillAvailableSpace: true,
-                        ),
-                ),
-              ],
-            ),
-          ),
+          child: !controller.ready && !controller.starting
+              ? _StartupRecovery(
+                  controller: controller,
+                  header: header,
+                  onDetails: _openErrorCodes,
+                )
+              : workspace,
         ),
       ),
     );
@@ -501,6 +480,126 @@ class _EditorHomeState extends State<EditorHome> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _HistoryWarning extends StatelessWidget {
+  const _HistoryWarning();
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        'Local history could not be saved. Recent settings might reset on restart.',
+        style: TextStyle(color: AppTheme.of(context).error, fontSize: 13),
+      ),
+    ),
+  );
+}
+
+/// The failure, retry and secondary messages have one scroll position. A
+/// blocked editor must never compete with a separately scrolling error banner.
+class _StartupRecovery extends StatelessWidget {
+  const _StartupRecovery({
+    required this.controller,
+    required this.header,
+    required this.onDetails,
+  });
+
+  final EditorController controller;
+  final Widget? header;
+  final VoidCallback onDetails;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppTheme.of(context);
+    final startup = controller.startupIssue;
+    final message = switch (startup) {
+      StartupIssue.open => 'Couldn’t open local projects.',
+      StartupIssue.read => 'Couldn’t read local projects.',
+      StartupIssue.diskFull => 'Free up space on your iPhone.',
+      StartupIssue.timedOut => 'Opening projects took too long.',
+      StartupIssue.busy => 'The editor is still busy.',
+      StartupIssue.unavailable => 'The editor couldn’t start.',
+      null => 'Reopen local projects to continue.',
+    };
+    return SingleChildScrollView(
+      key: const Key('startupRecovery'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ?header,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  liveRegion: true,
+                  header: true,
+                  child: Text(
+                    message,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: colors.text,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: controller.busy ? null : controller.initialize,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  child: const Text(
+                    'Retry startup',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                if (startup == null && controller.error != null) ...[
+                  const SizedBox(height: 12),
+                  _DiagnosticErrorBanner(
+                    rawError: controller.error!,
+                    errorCode: controller.lastErrorCode,
+                    onViewFix: onDetails,
+                    onDismiss: controller.dismissMessage,
+                  ),
+                ] else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      key: const Key('viewSolutionButton'),
+                      onPressed: onDetails,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      child: const Text('Details'),
+                    ),
+                  ),
+                if (controller.busy) _Progress(controller: controller),
+                if (controller.notice != null)
+                  _Message(
+                    text: controller.notice!,
+                    dismiss: controller.dismissMessage,
+                  ),
+                if (controller.statePersistenceError != null)
+                  const _HistoryWarning(),
+                Text(
+                  'Your originals are unchanged.',
+                  style: TextStyle(fontSize: 14, color: colors.muted),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

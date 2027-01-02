@@ -33,6 +33,8 @@ part 'workspace/preferences_actions.dart';
 part 'workspace/import_actions.dart';
 part 'workspace/batch_execution.dart';
 
+enum StartupIssue { open, read, diskFull, timedOut, busy, unavailable }
+
 enum EditorOperation {
   loading,
   importing,
@@ -420,6 +422,10 @@ class EditorController extends ChangeNotifier {
   // action is appropriate before the engine has returned a failure. Keep the
   // existing blocked state when a selected project loses its engine.
   bool _startupAttempted = false;
+  // The guide groups disk and file-access failures together. Only the native
+  // disk_full error establishes a space problem at startup.
+  StartupIssue? _startupIssue;
+  StartupIssue? get startupIssue => _startupIssue;
   bool get starting =>
       !ready &&
       selected == null &&
@@ -829,6 +835,16 @@ class EditorController extends ChangeNotifier {
       if (!_disposed && generation == _generation) {
         error = readableError(failure);
         _lastFailure = next;
+        if (next == EditorOperation.loading && !ready) {
+          _startupIssue = switch (failure) {
+            PlatformException(code: 'workspace_open') => StartupIssue.open,
+            PlatformException(code: 'workspace_read') => StartupIssue.read,
+            PlatformException(code: 'disk_full') => StartupIssue.diskFull,
+            PlatformException(code: 'read_timeout') => StartupIssue.timedOut,
+            PlatformException(code: 'busy') => StartupIssue.busy,
+            _ => StartupIssue.unavailable,
+          };
+        }
         recordError(error!, code: classifyFailureCode(failure, error!));
         if (reconcileOnFailure) {
           acknowledgedProcessingId = null;
@@ -1036,6 +1052,7 @@ class EditorController extends ChangeNotifier {
     // A retry may be reloading an entirely different journal. Do not let a
     // failed recovery write the previous session's values into this one.
     capabilities = null;
+    _startupIssue = null;
     _updateRequest = null;
     release = null;
     _stateRestored = false;

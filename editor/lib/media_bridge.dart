@@ -956,11 +956,19 @@ String simplifyUserError(String message) {
     return 'Edit failed.';
   }
 
-  // Storage / quota
-  if (trimmed.contains('local media copy') ||
-      trimmed.contains('storage') ||
-      trimmed.contains('already exists')) {
-    return 'Storage error: please ensure your device has sufficient free space, then retry.';
+  // A failed handoff, existing output or unreadable project can all
+  // mention storage without the device actually reporting a full disk.
+  if (trimmed.startsWith('Photos could not add the selected copies.')) {
+    return 'Photos couldn’t save. Try Files.';
+  }
+  if (trimmed.contains('already exists')) {
+    return 'Copy already exists. Check your results.';
+  }
+  if (trimmed.contains('local media copy')) {
+    return 'Couldn’t open local files.';
+  }
+  if (trimmed.contains('storage')) {
+    return 'Check storage and file access.';
   }
 
   // Permissions
