@@ -789,6 +789,23 @@ class _Drive {
   Future<void> setDefaultNames(NamingStyle choice) async {
     await tap('openSettings');
     await tap('editingDefaults');
+    await waitFor(() => key('defaultCamera').evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 550));
+    // The Files group is below the initial viewport on compact phones.
+    if (key('defaultNames').evaluate().isEmpty) {
+      await driver.scrollUntilVisible(
+        key('defaultNames'),
+        220,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+        maxScrolls: 16,
+        duration: const Duration(milliseconds: 175),
+      );
+    }
     await tap('defaultNames');
     await chooseNaming(choice.label);
     await waitFor(() => c.preferences.names.style == choice);
