@@ -573,11 +573,15 @@ class EditorController extends ChangeNotifier {
     return classifyErrorCode(message);
   }
 
-  void recordError(String message, {String? code}) {
-    lastErrorCode = code ?? classifyErrorCode(message);
-    _noteFailure(lastErrorCode!);
+  void _rememberIssue(String code, String? message) {
+    lastErrorCode = code;
+    _noteFailure(code);
     lastErrorMessage = message;
     lastErrorTime = DateTime.now();
+  }
+
+  void recordError(String message, {String? code}) {
+    _rememberIssue(code ?? classifyErrorCode(message), message);
     _scheduleErrorHistoryPersistence();
     _emit();
   }
@@ -1234,14 +1238,14 @@ class EditorController extends ChangeNotifier {
     final invalid = patch.validate(image: source.inspection.kind.isImage);
     if (invalid != null) {
       error = invalid;
-      _emit();
+      recordError(error!);
       return;
     }
     final supported = capabilities!.fieldsFor(source.inspection.kind);
     if (patch.values.keys.any((k) => !supported.contains(k)) ||
         patch.removals.any((k) => !supported.contains(k))) {
       error = 'Some selected fields are unsupported for this format. Remove those changes first.';
-      _emit();
+      recordError(error!);
       return;
     }
     acknowledgedProcessingId = null;
@@ -1316,7 +1320,7 @@ class EditorController extends ChangeNotifier {
     final digest = missing.sourceDigest;
     if (!missing.canReconnect || digest == null) {
       error = 'Check existing copies first. Start a new edit with your original file.';
-      _emit();
+      recordError(error!);
       return;
     }
     await _run(EditorOperation.importing, (generation) async {
@@ -1564,7 +1568,7 @@ class EditorController extends ChangeNotifier {
     final invalid = patch.validate(source.inspection.kind);
     if (invalid != null) {
       error = invalid;
-      _emit();
+      recordError(error!);
       return;
     }
     acknowledgedProcessingId = null;

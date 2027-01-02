@@ -29,6 +29,14 @@ class _Rejected extends DurableLab {
     : super(1, kind: MediaKind.mp4);
   String reason;
   final String code;
+  bool failReload = false;
+
+  @override
+  Future<List<MediaSession>> listSessions() {
+    if (failReload) throw const FormatException('Read failed.');
+    return super.listSessions();
+  }
+
   @override
   Future<MediaSession> executePlan({
     required String sessionId,
@@ -63,6 +71,59 @@ void main() {
       expect(simplifyUserError(issue), contains('$value together'));
     });
   }
+
+  for (final batch in [true, false]) {
+    test(
+      'Local validation replaces the previous blocked copy message with batch = $batch',
+      () async {
+        final b = _Rejected(pin);
+        final c = await open(b);
+        c.select(c.sessions.single);
+        c.recordError(
+          'Prior verification failed.',
+          code: 'ERR_MEDIA_INTEGRITY',
+        );
+        final invalid = MetadataPatch(values: {'latitude': 2.5});
+        if (batch) {
+          await c.processBatch({c.sessions.single.id: invalid});
+        } else {
+          await c.processMetadata(invalid);
+        }
+        expect(c.error, contains('provided together'));
+        expect(c.lastErrorCode, 'ERR_GPS_BOUNDS');
+        expect(c.lastErrorMessage, c.error);
+        expect(c.recentFailures, ['ERR_GPS_BOUNDS', 'ERR_MEDIA_INTEGRITY']);
+        expect(b.calls, isEmpty);
+        expect(c.queue, isEmpty);
+        expect(c.canExport, isFalse);
+      },
+    );
+  }
+
+  test(
+    'After a failed job, failure to refresh history takes precedence',
+    () async {
+      final b = _Rejected(pin);
+      final c = await open(b);
+      c.select(c.sessions.single);
+      b.failReload = true;
+      await c.processMetadata(edit);
+      expect(c.ready, isFalse);
+      expect(c.error, contains('history'));
+      expect(c.lastErrorCode, 'ERR_WORKSPACE_READ');
+      expect(c.recentFailures, ['ERR_WORKSPACE_READ', 'ERR_UNSUPPORTED_MEDIA']);
+      expect(c.canExport, isFalse);
+    },
+  );
+
+  test('Heading advice agrees with the fractional compass limit', () {
+    final issue = MetadataPatch(values: {'imageDirection': 360}).validate()!;
+    expect(simplifyUserError(issue), contains('less than 360'));
+    expect(
+      MetadataPatch(values: {'imageDirection': 359.999999}).validate(),
+      isNull,
+    );
+  });
 
   test('Movie location guidance is distinct from invalid coordinates', () {
     for (final message in [pin, erase, timed]) {

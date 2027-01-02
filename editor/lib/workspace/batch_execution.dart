@@ -58,7 +58,7 @@ extension _BatchExecution on EditorController {
     }
     if (ids.length > 100) {
       error = 'Choose up to 100 files at a time.';
-      _emit();
+      recordError(error!);
       return;
     }
     final wasBatchMode = isBatchMode;
@@ -76,7 +76,7 @@ extension _BatchExecution on EditorController {
           !supported.containsAll(entry.value.values.keys) ||
           !supported.containsAll(entry.value.removals)) {
         error = invalid ?? 'A batch field is unsupported.';
-        _emit();
+        recordError(error!);
         return;
       }
     }
@@ -92,13 +92,13 @@ extension _BatchExecution on EditorController {
           ),
         ))) {
       error = 'Choose a waiting or failed file.';
-      _emit();
+      recordError(error!);
       return;
     }
     if (!retry && hasWorkToResume) {
       notice = null;
       error = 'Resume or skip unfinished files before starting another edit.';
-      _emit();
+      recordError(error!);
       return;
     }
     await _run(EditorOperation.processing, (generation) async {
@@ -288,18 +288,19 @@ extension _BatchExecution on EditorController {
             // The next checkpoint owns this write. A separate recordError
             // call here would defer history past the durable job checkpoint.
             final code = failureCode ?? 'ERR_PROCESSING';
-            _noteFailure(code);
-            lastErrorCode = code;
-            lastErrorTime = DateTime.now();
             final checks = code == 'ERR_MEDIA_INTEGRITY'
                 ? safeIntegrityCheckLabels(item.message)
                 : const <String>[];
-            lastErrorMessage = checks.isNotEmpty
+            final message = checks.isNotEmpty
                 ? 'Verification failed. Checks: ${checks.join(', ')}.'
                 : code == 'ERR_UNSUPPORTED_MEDIA' &&
                       movieLocationHelp(item.message) != null
                 ? item.message
                 : null;
+            _rememberIssue(code, message);
+            if (capabilities == null && error != null) {
+              _rememberIssue('ERR_WORKSPACE_READ', error);
+            }
             if (item.attemptsExhausted) item.requireReview();
             if (preferences.pauseOnError &&
                 ids.length > 1 &&

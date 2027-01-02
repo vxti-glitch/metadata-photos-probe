@@ -884,7 +884,7 @@ String simplifyUserError(String message) {
 
   // Direction / compass
   if (trimmed.toLowerCase().contains('direction')) {
-    return 'Compass direction must be a number between 0 and 359.9 degrees.';
+    return 'Enter a compass direction of 0 or more and less than 360 degrees.';
   }
 
   // Shutter / exposure time
