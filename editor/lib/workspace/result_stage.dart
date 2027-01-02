@@ -33,14 +33,16 @@ extension _ResultStage on _MetadataFormState {
     ];
   }
 
+  MediaSession get _singleResultSession =>
+      widget.controller.sessions
+          .where((session) => session.id == widget.session.id)
+          .firstOrNull ??
+      widget.session;
+
   Widget _resultContent(BuildContext context) {
     final controller = widget.controller;
     if (!widget.batch) {
-      final current =
-          controller.sessions
-              .where((session) => session.id == widget.session.id)
-              .firstOrNull ??
-          widget.session;
+      final current = _singleResultSession;
       final output = current.processing;
       final isNew = output != null && _resultIsCurrent(current);
       if (isNew) {
@@ -70,12 +72,20 @@ extension _ResultStage on _MetadataFormState {
         final pending = controller.queue
             .where((row) => row.sessionId == current.id && !row.finished)
             .firstOrNull;
+        final name = pending?.reservedName;
+        final nameTaken =
+            pending?.canRetry == true &&
+            name != null &&
+            validOutputName(name) &&
+            pending?.message == nameConflictMessage(name);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               pending == null
                   ? 'Finish the previous edit before starting a new one.'
+                  : nameTaken
+                  ? 'Check $name in Files → Processed Media. Move or rename it before retrying.'
                   : pending.stage == WorkStage.review
                   ? 'A copy may have been saved. Check it before starting over.'
                   : pending.stage == WorkStage.missing

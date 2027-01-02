@@ -45,6 +45,7 @@ class _DelayedReply extends NativeMediaBridge {
   int committed = 0;
   int? stopAt;
   Future<void> Function()? onHeld;
+  Future<void> Function(String id, String name)? beforeNext;
   @override
   Future<MediaSession> executePlan({
     required String sessionId,
@@ -55,6 +56,9 @@ class _DelayedReply extends NativeMediaBridge {
     required String sourceDigest,
     required bool automaticSave,
   }) async {
+    final before = beforeNext;
+    beforeNext = null;
+    if (before != null) await before(sessionId, expectedName);
     final receipt = await super.executePlan(
       sessionId: sessionId,
       planId: planId,
@@ -350,7 +354,11 @@ class _Drive {
       await tap('primaryeditAction');
       await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
       await shot('$group-review');
-      await tap('primaryreviewAction');
+      if (group == 'partial') {
+        await retryBlockedScreenshot();
+      } else {
+        await tap('primaryreviewAction');
+      }
       stage('processing-$group');
       await waitFor(
         () =>
@@ -367,6 +375,12 @@ class _Drive {
             !out.needsRecheck,
         'plan-$group',
       );
+      if (group == 'partial') {
+        check(
+          q.attempt == 4 && c.error == null && c.queueCompletedCount == 1,
+          'single-recovered',
+        );
+      }
       if (group == 'video') {
         check(
           q.patch.values['software'] == 'Studio 2.0' &&
@@ -617,6 +631,111 @@ class _Drive {
           !c.hasWorkToResume,
       'switched-and-retained',
     );
+  }
+
+  // Create a real case-insensitive collision after review, leave it in
+  // place for a retry, then change only the disposable managed input. The
+  // production channel, file checks, error mapping and receipts all run.
+  Future<void> retryBlockedScreenshot() async {
+    final support = Directory(root).parent;
+    final container = support.parent.parent;
+    final before = c.receipts.length;
+    final id = c.selected!.id;
+    check(
+      RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id) &&
+          support.path.endsWith('/Library/Application Support') &&
+          file('disposable').existsSync(),
+      'fault-sandbox',
+    );
+    final original = File('${support.path}/MediaWorkspace2/$id/source.png');
+    final provider = file('partial/Canvas.png');
+    check(
+      original.existsSync() && original.lengthSync() == provider.lengthSync(),
+      'fixture-source',
+    );
+    final folder = Directory('${container.path}/Documents/Processed Media');
+    await folder.create(recursive: true);
+    const marker = 'Reserved by another copy';
+    late File collision;
+    late String name;
+    late String plan;
+    (c.bridge as _DelayedReply).beforeNext = (sourceId, filename) async {
+      check(
+        sourceId == id &&
+            validReservation(filename, c.selected!.inspection.kind),
+        'fault-target',
+      );
+      name = filename;
+      plan = c.queue.single.planId!;
+      collision = File('${folder.path}/${name.toLowerCase()}');
+      await collision.create(exclusive: true);
+      await collision.writeAsString(marker, flush: true);
+    };
+
+    Future<void> blocked(int attempt, String code, String label) async {
+      await waitFor(
+        () =>
+            !c.busy &&
+            c.queueFailedCount == 1 &&
+            c.queue.single.attempt == attempt &&
+            key('retrySingleEdit').evaluate().isNotEmpty,
+        errors: true,
+      );
+      final q = c.queue.single;
+      await shot(label);
+      check(
+        q.sessionId == id &&
+            q.planId == plan &&
+            q.reservedName == name &&
+            q.attempt == attempt &&
+            q.canRetry &&
+            c.ready &&
+            !c.canExport &&
+            c.selected?.processing == null &&
+            c.receipts.length == before &&
+            c.error != null &&
+            c.lastErrorCode == code &&
+            key('viewSolutionButton').evaluate().length == 1,
+        label,
+      );
+      if (code == 'ERR_NAME_IN_USE') {
+        check(
+          c.error!.contains(name) && collision.readAsStringSync() == marker,
+          'collision-unchanged',
+        );
+      }
+    }
+
+    Future<void> retry() async {
+      final control = key('retrySingleEdit');
+      await Scrollable.ensureVisible(control.evaluate().single, alignment: .5);
+      await waitFor(
+        () => control.hitTestable().evaluate().length == 1,
+        errors: true,
+      );
+      await driver.tap(control);
+      await driver.pump(const Duration(milliseconds: 220));
+    }
+
+    await tap('primaryreviewAction');
+    await blocked(1, 'ERR_NAME_IN_USE', 'name-taken');
+    await retry();
+    await blocked(2, 'ERR_NAME_IN_USE', 'still-taken');
+    await collision.rename(file('held-name').path);
+    final stash = await original.rename(file('held-input').path);
+    try {
+      await original.create(exclusive: true);
+      await original.writeAsString('Disposable substituted bytes', flush: true);
+      await retry();
+      await blocked(3, 'ERR_PROCESSING', 'source-changed');
+      check(!c.error!.contains(name), 'current-reason');
+    } finally {
+      if (original.existsSync()) {
+        await original.rename(file('substituted').path);
+      }
+      await stash.rename(original.path);
+    }
+    await retry();
   }
 
   Future<void> goHome() async {

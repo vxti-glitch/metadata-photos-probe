@@ -600,7 +600,9 @@ class _DiagnosticErrorBanner extends StatelessWidget {
                   Semantics(
                     liveRegion: true,
                     child: Text(
-                      errorCode == 'ERR_MEDIA_INTEGRITY'
+                      errorCode == 'ERR_NAME_IN_USE'
+                          ? 'Filename in use.'
+                          : errorCode == 'ERR_MEDIA_INTEGRITY'
                           ? 'This copy failed preservation checks.'
                           : errorCode == 'ERR_EXPORT_UNREADY' &&
                                 rawError.startsWith('Check the destination')

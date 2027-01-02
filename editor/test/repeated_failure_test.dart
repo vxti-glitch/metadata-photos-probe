@@ -1,0 +1,103 @@
+// Dart · repeated_failure_test.dart · Flutter on Windows · live editor with isolated platform responses
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:metadata_editor/editor_app.dart';
+import 'package:metadata_editor/editor_controller.dart';
+import 'package:metadata_editor/media_models.dart';
+
+import 'qa/matrix.dart' show configure, displays, frame, press;
+import 'qa/precision_recovery.dart' show JsonJournal;
+import 'qa/visual_windows.dart' show prepareEditorAssets;
+import 'workspace_recovery_test.dart' as lab;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final render =
+      Platform.isWindows &&
+      Platform.environment.containsKey('EDITOR_QA_OUTPUT');
+  setUpAll(prepareEditorAssets);
+  for (final index in [0, 1, 8]) {
+    testWidgets(
+      'Retry must show the current cause when a filename stays taken at ${displays[index].$1}',
+      (t) async {
+        configure(
+          t,
+          displays[index],
+          dark: index != 1,
+          scale: index == 0 ? 1.8 : 1,
+          reduce: index == 0,
+          bold: index == 0,
+          index: index,
+        );
+        final item = lab.source(1, null, MediaKind.png);
+        final b = JsonJournal(0, MediaKind.png)
+          ..batchImportResult = [item]
+          ..reservedOutputNames[item.id] = 'latitude.PNG'
+          ..reject.add(item.id)
+          ..rejectedCode = 'name_in_use';
+        final c = EditorController(b);
+        addTearDown(c.dispose);
+        final layer = GlobalKey();
+        Future<void> shot(String stage) async {
+          if (render) await frame(t, layer, '$index-$stage', folder: 'repeat');
+        }
+
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: layer,
+            child: MetadataEditorApp(controller: c),
+          ),
+        );
+        await t.pumpAndSettle();
+        await press(t, 'browseFiles');
+        await press(t, 'primaryeditAction');
+        await press(t, 'primaryreviewAction');
+        final row = c.queue.single;
+        expect(row.canRetry, isTrue);
+        expect(row.attempt, 1);
+        expect(c.error, contains(row.reservedName!));
+        expect(c.lastErrorCode, 'ERR_NAME_IN_USE');
+        final plan = row.planId;
+        await shot('initial');
+        expect(find.text('Filename in use.'), findsOneWidget);
+        expect(find.textContaining('latitude.PNG'), findsOneWidget);
+        expect(find.textContaining('Location coordinates'), findsNothing);
+        await press(t, 'retrySingleEdit');
+        await shot('again');
+        expect(c.canExport, isFalse);
+        expect(c.queue.single.planId, plan);
+        expect(c.queue.single.attempt, 2);
+        expect(c.error, contains(row.reservedName!));
+        expect(c.lastErrorCode, 'ERR_NAME_IN_USE');
+        expect(find.byKey(const Key('viewSolutionButton')), findsOneWidget);
+        b.rejectedCode = 'processing';
+        await press(t, 'retrySingleEdit');
+        await shot('changed');
+        expect(c.queue.single.attempt, 3);
+        expect(c.lastErrorCode, 'ERR_PROCESSING');
+        expect(c.error, isNotNull);
+        expect(c.error, isNot(contains(row.reservedName!)));
+        expect(c.notice, isNull);
+        expect(c.canExport, isFalse);
+        expect(find.byKey(const Key('viewSolutionButton')), findsOneWidget);
+        b.reject.clear();
+        await press(t, 'retrySingleEdit');
+        await shot('ready');
+        final receipt = find.text('Copy created').first;
+        expect(Scrollable.of(t.element(receipt)).position.pixels, 0);
+        expect(receipt.hitTestable(), findsOneWidget);
+        expect(c.error, isNull);
+        expect(c.canExport, isTrue);
+        expect(c.queue.single.planId, plan);
+        expect(c.queue.single.attempt, 4);
+        expect(c.queueCompletedCount, 1);
+        expect(find.byKey(const Key('viewSolutionButton')), findsNothing);
+        expect(t.takeException(), isNull);
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
+}

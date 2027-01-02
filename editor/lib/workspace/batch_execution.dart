@@ -337,6 +337,15 @@ extension _BatchExecution on EditorController {
                 (queueAttentionCount > 0
                     ? 'Batch paused. Review the files that need attention.'
                     : 'Batch paused. Resume when ready.');
+          } else if (retry &&
+              !wasBatchMode &&
+              queueTotal == 1 &&
+              queue.single.sessionId == priorSelectionId &&
+              queue.single.canRetry) {
+            // Retry goes straight through the queue, skipping processMetadata's
+            // single-edit banner. Explain the latest failure on this draft too.
+            notice = null;
+            error ??= queue.single.message;
           } else if (queueWaitingCount > 0 || queueAttentionCount > 0) {
             notice = [
               '$queueCompletedCount of $queueTotal ready.',

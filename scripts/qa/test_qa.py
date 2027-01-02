@@ -612,6 +612,81 @@ class PresetExchange(unittest.TestCase):
 
 
 class JournalReadback(unittest.TestCase):
+    def test_repeated_retry_needs_one_exact_unchanged_output_and_receipt(self):
+        with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
+            folder = Path(tmp)
+            lab = folder / "Library/Application Support/UserInterfaceLab"
+            sandbox = lab.parent / "MediaWorkspace2" / "item"
+            export = folder / "Documents" / "Processed Media"
+            for f in (lab, sandbox, export):
+                f.mkdir(parents=True)
+            (lab / "held-name").write_bytes(b"Reserved by another copy")
+            (lab / "substituted").write_bytes(b"Disposable substituted bytes")
+            target = sandbox / "output-B.png"
+            target.write_bytes(b"verified")
+            record = dict(
+                id="item",
+                source="frozen",
+                name="example.png",
+                processing="copy",
+                digest=sha256(b"verified").hexdigest(),
+            )
+            manifests = {"item": dict(history=[], processing=dict(planID="edit"))}
+            plan = dict(
+                session="item", name="example.png", source="frozen", automaticSave=False
+            )
+            proof = dict(id="copy", digest=record["digest"])
+            saved = dict(id="copy", kind="files", state="saved")
+            for table, body in (
+                ("plans", plan),
+                ("attempts", 4),
+                ("prepared", proof),
+                ("deliveries", saved),
+            ):
+                db.execute(f"CREATE TABLE {table} (id TEXT PRIMARY KEY, body BLOB)")
+                db.execute(
+                    f"INSERT INTO {table} VALUES(?,?)",
+                    (
+                        "copy-files" if table == "deliveries" else "edit",
+                        json.dumps(body),
+                    ),
+                )
+
+            def evidence():
+                return driven.verify_single_retry(db, lab, manifests, record)
+
+            self.assertEqual(
+                evidence(), dict(attempts=4, confirmed=1, unchanged=True, retained=1)
+            )
+            for table, bad in (
+                ("attempts", 3),
+                ("plans", plan | {"source": "changed"}),
+                ("prepared", proof | {"id": "another"}),
+                ("deliveries", saved | {"state": "canceled"}),
+            ):
+                with self.subTest(table=table):
+                    db.execute("SAVEPOINT fixture")
+                    db.execute(f"UPDATE {table} SET body=?", (json.dumps(bad),))
+                    self.assertRaises(ValueError, evidence)
+                    db.execute("ROLLBACK TO fixture")
+                    db.execute("RELEASE fixture")
+            for p in (
+                export / "other",
+                sandbox / "output-extra.png",
+                lab / "held-name",
+                lab / "substituted",
+                lab / "held-input",
+                target,
+            ):
+                initial = p.read_bytes() if p.exists() else None
+                p.write_bytes(b"residue")
+                self.assertRaises(ValueError, evidence)
+                if initial is not None:
+                    p.write_bytes(initial)
+                else:
+                    p.unlink()
+            self.assertEqual(evidence()["confirmed"], 1)
+
     def test_both_request_groups_complete_and_distinct(self):
         from uuid import UUID
 

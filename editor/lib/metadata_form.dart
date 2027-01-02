@@ -37,7 +37,7 @@ import 'camera_profiles.dart';
 import 'camera/lens_picker.dart';
 import 'camera/profile_browser.dart';
 import 'editor_controller.dart';
-import 'media_bridge.dart' show simplifyUserError;
+import 'media_bridge.dart' show nameConflictMessage, simplifyUserError;
 import 'media_models.dart';
 import 'metadata_patch.dart';
 import 'metadata_dates.dart';
@@ -362,8 +362,14 @@ class _MetadataFormState extends State<MetadataForm>
           child: content is ListView
               ? content
               : SingleChildScrollView(
-                  // A scrolled editor must not open the proposal or receipt mid-page.
-                  key: ValueKey(_stage),
+                  // A successful retry changes the receipt without changing
+                  // stages. Start that receipt at the top, even at large type.
+                  key: ValueKey((
+                    _stage,
+                    _stage == _FormStage.result && !widget.batch
+                        ? _singleResultSession.processing?.id
+                        : null,
+                  )),
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
                   child: content,
                 ),

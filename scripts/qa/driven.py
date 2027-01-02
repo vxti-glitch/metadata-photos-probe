@@ -755,6 +755,54 @@ def verify_clean_reopen(values, removals, before, after):
     return result
 
 
+def verify_single_retry(db, root, manifests, record):
+    current = manifests[record["id"]]
+    result = current["processing"]
+    plan = result["planID"]
+    rows = db.execute(
+        """SELECT p.body, a.body, r.body FROM plans p
+        JOIN attempts a ON p.id=a.id JOIN prepared r ON p.id=r.id
+        WHERE p.id=?""",
+        (plan,),
+    ).fetchall()
+    require(len(rows) == 1 and not current["history"], "retried plan ambiguity")
+    frozen, attempt, receipt = map(json.loads, rows[0])
+    require(
+        type(attempt) is int
+        and attempt == 4
+        and receipt == {"id": record["processing"], "digest": record["digest"]}
+        and frozen["session"] == record["id"]
+        and frozen["name"] == record["name"]
+        and frozen["source"] == record["source"]
+        and frozen["automaticSave"] is False
+        and not any((root.parents[2] / "Documents" / "Processed Media").iterdir())
+        and (root / "held-name").read_bytes() == b"Reserved by another copy"
+        and (root / "substituted").read_bytes() == b"Disposable substituted bytes"
+        and not (root / "held-input").exists(),
+        "retry lost the reviewed identity or touched a competing file",
+    )
+    outputs = list((root.parent / "MediaWorkspace2" / record["id"]).glob("output-*"))
+    require(
+        len(outputs) == 1 and m.digest(outputs[0]) == record["digest"],
+        "unexpected retry residue",
+    )
+    expected = record["processing"] + "-files"
+    saved = [
+        (key, d)
+        for key, body in db.execute("SELECT id,body FROM deliveries")
+        if (d := json.loads(body))["id"] == record["processing"] or key == expected
+    ]
+    require(
+        len(saved) == 1
+        and saved[0][0] == expected
+        and saved[0][1]["id"] == record["processing"]
+        and saved[0][1]["kind"] == "files"
+        and saved[0][1]["state"] == "saved",
+        "unexpected confirmation after recovery",
+    )
+    return dict(attempts=attempt, confirmed=1, unchanged=True, retained=1)
+
+
 def verify_series(private, root, workspace):
     report = observe(private, root)
     require(report["workflows"]["events"][-1][1] == "complete", "driver stopped early")
@@ -779,6 +827,7 @@ def verify_series(private, root, workspace):
             key: json.loads(body)
             for key, body in db.execute("SELECT id,body FROM manifests")
         }
+        retried = verify_single_retry(db, root, manifests, records[2])
     require(
         set(manifests) == {r["id"] for r in records + multi} and len(manifests) == 13,
         "unexpected project",
@@ -915,6 +964,7 @@ def verify_series(private, root, workspace):
         files=len(records) + len(multi),
         media=len(records) + len(multi),
         versionRestored=True,
+        retry=retried,
         rejected=2,
         workflows=results,
         manualPNG=4,

@@ -917,6 +917,12 @@ def verify(directory, job, summary, sha=None):
             expect(
                 result["files"] == result["media"] == 14
                 and result["versionRestored"] is True
+                and result["retry"]
+                == dict(attempts=4, confirmed=1, unchanged=True, retained=1)
+                and [row[1] for row in c["workflows"]["events"]].count(
+                    "check-collision-unchanged"
+                )
+                == 2
                 and [row[1] for row in c["workflows"]["events"]].count(
                     "check-typed-clock"
                 )
@@ -943,6 +949,14 @@ def verify(directory, job, summary, sha=None):
                     "view-reuse-sheet",
                     "check-history-choices",
                     "check-history-preserved",
+                    "check-name-taken",
+                    "check-still-taken",
+                    "check-source-changed",
+                    "check-current-reason",
+                    "check-single-recovered",
+                    "view-name-taken",
+                    "view-still-taken",
+                    "view-source-changed",
                 }.issubset({row[1] for row in c["workflows"]["events"]})
                 and result["repeated"]["shifted"] == 4
                 and result["repeated"]["removed"] == 2
