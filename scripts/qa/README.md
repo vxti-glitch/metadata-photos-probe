@@ -58,6 +58,7 @@ Everything runs Windows All first. Remote All starts only on local success for a
 | Simulator, Keychain, Core | Simulator application or Keychain checks, or native plus simulator |
 | Visual, Places, Series, Recovery | Size classes, maps, application journeys or interrupted work |
 | AdmissionReplay | Real simulator Keychain, saved verification after connectivity loss, linked Settings pages, an overdue check, a locked workspace, missing originals, Files and the Photos information card on four disposable simulators |
+| RecoveryReplay | Keychain and startup, missing originals, Photos information on iOS 26, interrupted batch recovery and a live single-file retry. Leaves out the separate document and preset job. |
 | Relaunch | Recheck custom camera and copy workflows, both Photos runtimes, relaunch, upgrade and compact rotation in six existing simulator jobs |
 | Documents, Reconnect, Upgrade | Provider integration, original replacement or an in-place update |
 | Presentation, Portrait | Inspect a generated asset in Photos on the two runtime families |

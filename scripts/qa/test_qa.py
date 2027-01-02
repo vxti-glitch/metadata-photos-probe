@@ -1168,6 +1168,24 @@ class Isolation(Scratch):
         )
         self.assertEqual(len(set((j["host"], j["lane"]) for j in tasks)), 4)
 
+    def test_recovery_replay_includes_retry_feedback_without_another_document_export_job(
+        self,
+    ):
+        jobs = matrix("RecoveryReplay")["include"]
+        self.assertEqual(
+            jobs,
+            [
+                j
+                for mode in ("Keychain", "Reconnect", "Presentation", "Recovery")
+                for j in matrix(mode)["include"]
+            ],
+        )
+        self.assertEqual(
+            [j["lane"] for j in jobs],
+            ["simulator", "reconnect", "presentation", "interruption", "series"],
+        )
+        self.assertFalse(any(j["mode"] in ("Release", "Documents") for j in jobs))
+
     def test_photos_camera_card_requires_the_right_format_and_no_fallback(self):
         good = [
             ["CHECK", "info-" + k]
