@@ -10,6 +10,7 @@ import 'package:metadata_editor/workspace/filenames.dart';
 import 'package:metadata_editor/workspace/naming_screen.dart';
 
 import 'fake_media_bridge.dart';
+import 'qa/filename_layout.dart';
 import 'qa/matrix.dart' show frame, configure, displays;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
@@ -412,5 +413,22 @@ void main() {
       await t.pumpAndSettle();
       expect(l.enabled, isTrue);
     }
+  });
+  testWidgets('Keep the file type visible in a proposed filename', (t) async {
+    final l = _Lab(t, 0);
+    await l.populate(NamingStyle.custom);
+    t.platformDispatcher.textScaleFactorTestValue = 2.2;
+    await t.pumpAndSettle();
+    await l.change('Template', 'Match_0192');
+    await t.scrollUntilVisible(
+      find.text('Match_0192.HEIC'),
+      220,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    await l.snap('filename-preview');
+    checkExtension(t, 'Match_0192.HEIC');
+    checkExtension(t, 'controlled.heic');
+    expect(l.bridge.changed, 0);
   });
 }

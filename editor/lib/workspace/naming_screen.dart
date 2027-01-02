@@ -249,8 +249,8 @@ class _NamingScreenState extends State<NamingScreen> {
             for (final s in widget.sources)
               if (preview.containsKey(s.id))
                 ListTile(
-                  title: Text(preview[s.id]!),
-                  subtitle: Text(widget.labels?[s.id] ?? s.displayName),
+                  title: FileLabel(preview[s.id]!),
+                  subtitle: FileLabel(widget.labels?[s.id] ?? s.displayName),
                 ),
           ],
         ),

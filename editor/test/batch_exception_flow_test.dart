@@ -17,6 +17,7 @@ import 'package:metadata_editor/workspace/override_editor.dart';
 import 'package:metadata_editor/workspace/selection_card.dart';
 
 import 'fake_media_bridge.dart';
+import 'qa/filename_layout.dart';
 import 'qa/matrix.dart' show frame;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'simulator_fields.dart';
@@ -1256,4 +1257,26 @@ void main() {
       });
     }
   }
+  testWidgets('Keep the file type visible in the batch review', (t) async {
+    t.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(t, [input(sourceId), input(second)], width: 320);
+    await key(t, 'primaryeditAction');
+    await show(t, by('reviewFile-$sourceId'));
+    await snap(t, 'filename-batch-review');
+    checkExtension(t, 'Source_01.jpeg');
+    expect(bridge.processes, 0);
+  });
+  testWidgets('Keep the file type visible while replacing an original', (
+    t,
+  ) async {
+    t.platformDispatcher.textScaleFactorTestValue = 2.9;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(t, [input(sourceId)], width: 320);
+    await key(t, 'changeSources');
+    expect(find.text('Current file'), findsOneWidget);
+    await snap(t, 'filename-replace');
+    checkExtension(t, 'Source_01.jpeg', within: find.byType(BottomSheet));
+    expect(bridge.processes, 0);
+  });
 }

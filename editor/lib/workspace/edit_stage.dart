@@ -357,7 +357,7 @@ extension _EditStage on _MetadataFormState {
             ),
             for (final source in sources)
               ListTile(
-                title: Text(source.displayName),
+                title: FileLabel(source.displayName),
                 subtitle: Text(source.inspection.kind.label),
               ),
             const Divider(),

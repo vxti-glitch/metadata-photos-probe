@@ -11,6 +11,7 @@ import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/override_editor.dart';
 
 import 'fake_media_bridge.dart';
+import 'qa/filename_layout.dart';
 import 'qa/matrix.dart' show configure, displays, frame;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 
@@ -490,4 +491,10 @@ void main() {
       },
     );
   }
+  testWidgets('Keep the file type visible on an individual edit', (t) async {
+    await start(t, display: 0, scale: 2);
+    expect(find.text('Other files keep their changes.'), findsOneWidget);
+    await snap(t, 'filename-override');
+    checkExtension(t, 'controlled.jpeg');
+  });
 }

@@ -13,6 +13,7 @@ import 'package:metadata_editor/workspace/save_screen.dart';
 
 import 'delivery_test.dart' show DeliveryLab;
 import 'fake_media_bridge.dart';
+import 'qa/filename_layout.dart';
 import 'qa/matrix.dart' show configure, displays, frame, press;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' show idFor;
@@ -230,4 +231,16 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+  testWidgets('Keep the file type visible in the save picker', (t) async {
+    const name = 'Preview_0142.HEIC';
+    final api = DeliveryLab()
+      ..sessions = [
+        fixture(status: IntegrityStatus.verified, outputDisplayName: name),
+      ];
+    final (_, key) = await mount(t, api, index: 0, start: Destination.files);
+    await reach(t, find.byKey(const Key('chooseOutput_$outputId')));
+    await capture(t, key, 'filename-save');
+    checkExtension(t, name);
+    expect(api.requested, isEmpty);
+  });
 }

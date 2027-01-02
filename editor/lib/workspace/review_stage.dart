@@ -499,8 +499,11 @@ extension _ReviewStage on _MetadataFormState {
                 borderRadius: BorderRadius.circular(9),
               )
             : null,
-        title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Text(
+        title: FileLabel(
+          label,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: FileLabel(
           target == null
               ? 'No supported changes — skipped'
               : 'Copy · $target${original == null ? '' : ' · Custom'}',

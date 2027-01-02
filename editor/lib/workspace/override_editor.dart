@@ -378,7 +378,9 @@ class _OverrideEditorState extends State<OverrideEditor> {
                 width: 54,
                 borderRadius: BorderRadius.circular(10),
               ),
-              title: Text(widget.displayLabel ?? widget.source.displayName),
+              title: FileLabel(
+                widget.displayLabel ?? widget.source.displayName,
+              ),
               subtitle: const Text('Other files keep their changes.'),
             ),
             InsetGroup(

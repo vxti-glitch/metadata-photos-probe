@@ -349,7 +349,7 @@ class _SaveScreenState extends State<SaveScreen> {
                   }
                   submitted = false;
                 }),
-          title: Text(output.outputDisplayName ?? source.displayName),
+          title: FileLabel(output.outputDisplayName ?? source.displayName),
           subtitle: Text(
             '${readableSize(output.inspection.byteCount)} · ${output.needsRecheck
                 ? "Check before saving"

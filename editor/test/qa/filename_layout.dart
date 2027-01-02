@@ -3,13 +3,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-void checkExtension(WidgetTester tester, String value) {
-  final finder = find.byWidgetPredicate(
+void checkExtension(WidgetTester tester, String value, {Finder? within}) {
+  final match = find.byWidgetPredicate(
     (item) =>
         item is Text &&
         (item.semanticsLabel ?? item.data ?? item.textSpan?.toPlainText()) ==
             value,
   );
+  final finder = within == null
+      ? match
+      : find.descendant(of: within, matching: match);
   expect(finder, findsOneWidget);
   final glyphs = find.descendant(of: finder, matching: find.byType(RichText));
   final p = tester.renderObject<RenderParagraph>(glyphs);
