@@ -675,12 +675,8 @@ private enum VideoBMFF {
             if changesLocation, !patch.targetedKeys.isSuperset(of: VideoMetadataFields.gpsKeys) {
                 throw ProbeError.unsupported("ISO location is opaque; explicitly set or remove latitude, longitude, and altitude together")
             }
-            if patch.removals.contains("latitude") || patch.removals.contains("longitude") { return Data() }
-            if patch.removals.contains("altitude") {
-                throw ProbeError.unsupported("Altitude-only removal is refused for a movie containing ISO location metadata")
-            }
-            // A new coordinate tuple is written to mdta. Do not leave the old ISO
-            // tuple for an independent reader to report as a competing location.
+            // All three fields have an explicit action. This includes a new pin
+            // with altitude removed. The replacement tuple is written to mdta.
             if changesLocation { return Data() }
         }
         if let fields = legacyFields[item.type], !fields.isDisjoint(with: patch.targetedKeys) {
