@@ -59,6 +59,25 @@ class PcBudget(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ordinary"):
                 pc_budget.ready("ordinary", limit=0)
 
+    def test_long_wait_keeps_prior_results_and_limits_status_updates(self):
+        busy = dict(availableMiB=1300, commitFreeMiB=6000)
+        idle = dict(availableMiB=3333, commitFreeMiB=6000)
+        watch = []
+        with (
+            patch.object(pc_budget, "sample", side_effect=[busy, busy, busy, idle]),
+            patch.object(
+                pc_budget.time, "monotonic", side_effect=[0, 0, 10, 1810, 1820]
+            ),
+            patch.object(pc_budget.time, "sleep") as pause,
+        ):
+            result = pc_budget.ready("quick", on_hold=watch.append)
+        self.assertEqual(result["waitSeconds"], 1820)
+        self.assertEqual(pause.call_count, 3)
+        self.assertEqual([info["waitSeconds"] for info in watch], [0, 1810])
+        self.assertEqual(
+            watch[-1], dict(stage="quick", requiredMiB=2304, waitSeconds=1810, **busy)
+        )
+
     def test_wait_for_a_helper_and_never_overlap_a_stuck_one(self):
         with (
             patch.object(
@@ -103,6 +122,36 @@ class PcBudget(unittest.TestCase):
         child.poll.return_value = None
         with patch.object(pc_budget, "sample", return_value={}):
             self.assertRaises(TimeoutExpired, pc_budget.observe, child, 0, {})
+
+    def test_memory_hold_appears_on_disk_then_clears_without_losing_a_pass(self):
+        with TemporaryDirectory() as d:
+            run = local.Windows(Path(d) / "windows", "Media", {}, True)
+            run.jobs[:] = ["self-check", "fixtures"]
+
+            def ready(stage, *, on_hold):
+                if stage == "fixtures":
+                    on_hold({"stage": stage, "requiredMiB": 896})
+                    report = local.load(run.receipt)
+                    self.assertEqual(report["memoryHold"]["stage"], stage)
+                    self.assertTrue(report["stages"]["self-check"]["passed"])
+                    self.assertFalse(report["stages"][stage]["passed"])
+                return {"waitSeconds": 2}
+
+            def check(stage):
+                report = local.load(run.receipt)
+                self.assertNotIn("memoryHold", report)
+                self.assertIn("pcStart", report["stages"][stage])
+
+            with (
+                patch.object(local, "environment", return_value=({}, {})),
+                patch.object(local, "source", return_value={}),
+                patch.object(pc_budget, "ready", side_effect=ready),
+                patch.object(pc_budget, "drained", return_value={}),
+                patch.object(run, "run_stage", side_effect=check) as runner,
+            ):
+                self.assertTrue(run.run())
+            self.assertEqual(runner.call_count, 2)
+            self.assertNotIn("memoryHold", local.load(run.receipt))
 
     def test_one_flutter_worker_with_coverage(self):
         with TemporaryDirectory() as d:

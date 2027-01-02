@@ -602,12 +602,20 @@ class Windows:
             sdk = Path(self.env["FLUTTER_ROOT"]) / "bin"
             self.flutter = [sdk / "flutter.bat", "--suppress-analytics"]
             self.dart = sdk / "dart.bat"
+
+        def holding(info):
+            self.report["memoryHold"] = info
+            save(self.receipt, self.report)
+
         for name in self.jobs:
             stage = self.stages[name] = dict(passed=False)
             try:
-                stage["pcStart"] = pc_budget.ready(name)
+                stage["pcStart"] = pc_budget.ready(name, on_hold=holding)
+                self.report.pop("memoryHold", None)
+                save(self.receipt, self.report)
             except (OSError, RuntimeError) as err:
                 stage["error"] = str(err)[:280]
+                self.report.pop("memoryHold", None)
                 save(self.receipt, self.report)
                 raise
             start = time.monotonic()

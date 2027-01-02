@@ -158,7 +158,7 @@ def observe(process, timeout, metrics):
             pass
 
 
-def ready(stage, limit=1800):
+def ready(stage, limit=7200, on_hold=None):
     """Back off before a heavy stage without counting wait as test time."""
     begin = time.monotonic()
     minimum = (
@@ -167,7 +167,7 @@ def ready(stage, limit=1800):
         in ("ordinary", "stress", "detail", "matrix", "visual", "analysis", "quick")
         else 896
     )
-    warned = False
+    next_report = 0.0
     while True:
         info = sample()
         elapsed = time.monotonic() - begin
@@ -179,7 +179,17 @@ def ready(stage, limit=1800):
             raise RuntimeError(
                 "Paused before " + stage + " due to sustained PC memory pressure"
             )
-        if not warned:
-            print("Holding", stage, "for available RAM", minimum, "MiB", flush=True)
-            warned = True
-        time.sleep(10)
+        if elapsed >= next_report:
+            if on_hold is not None:
+                on_hold(
+                    dict(
+                        stage=stage,
+                        requiredMiB=minimum,
+                        waitSeconds=round(elapsed, 2),
+                        **info,
+                    )
+                )
+            if next_report == 0:
+                print("Holding", stage, "for available RAM", minimum, "MiB", flush=True)
+            next_report = elapsed + 60
+        time.sleep(min(10, limit - elapsed))
