@@ -680,7 +680,8 @@ class EditorController extends ChangeNotifier {
   }
 
   void _normalizeBatchState() {
-    final validIds = sessions.map((session) => session.id).toSet();
+    final byId = {for (final s in _sessions) s.id: s};
+    final validIds = byId.keys.toSet();
     _refreshPending();
     batchSelection.removeWhere((id) => !validIds.contains(id));
     if (operation == EditorOperation.deleting) {
@@ -690,8 +691,15 @@ class EditorController extends ChangeNotifier {
             item.stage != WorkStage.missing,
       );
     } else {
-      for (final item in queue.where((e) => !validIds.contains(e.sessionId))) {
-        item.restore(null);
+      for (final item in queue) {
+        final source = byId[item.sessionId];
+        if (source == null ||
+            item.sourceDigest != null &&
+                item.sourceDigest != source.sourceDigest) {
+          // A refresh can replace a session before its turn or just as
+          // a write fails. Use the same identity rule as cold recovery.
+          item.restore(null);
+        }
       }
     }
 

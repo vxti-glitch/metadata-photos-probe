@@ -171,14 +171,19 @@ extension _BatchExecution on EditorController {
 
         for (final item in List<QueueItem>.of(queue)) {
           if (!_current(generation) || _pauseRequested) break;
-          if (!ids.contains(item.sessionId) ||
-              !(item.canRetry || item.canResume)) {
+          if (!ids.contains(item.sessionId)) continue;
+          // A failed write refreshes the whole list. A missing sibling
+          // still occupies its reviewed position in the progress count.
+          if (!item.canRetry &&
+              !item.canResume &&
+              item.stage != WorkStage.missing) {
             continue;
           }
           final source = _sessions
               .where((s) => s.id == item.sessionId)
               .firstOrNull;
-          if (source == null ||
+          if (item.stage == WorkStage.missing ||
+              source == null ||
               item.sourceDigest != null &&
                   item.sourceDigest != source.sourceDigest) {
             item.restore(null);
@@ -284,10 +289,10 @@ extension _BatchExecution on EditorController {
               }
             }
           }
-          if (item.stage == WorkStage.failed) {
+          if (failureCode != null && !item.finished) {
             // The next checkpoint owns this write. A separate recordError
             // call here would defer history past the durable job checkpoint.
-            final code = failureCode ?? 'ERR_PROCESSING';
+            final code = failureCode;
             final checks = code == 'ERR_MEDIA_INTEGRITY'
                 ? safeIntegrityCheckLabels(item.message)
                 : const <String>[];
@@ -301,7 +306,7 @@ extension _BatchExecution on EditorController {
             if (capabilities == null && error != null) {
               _rememberIssue('ERR_WORKSPACE_READ', error);
             }
-            if (item.attemptsExhausted) item.requireReview();
+            if (item.canRetry && item.attemptsExhausted) item.requireReview();
             if (preferences.pauseOnError &&
                 ids.length > 1 &&
                 queueWaitingCount > 0) {
