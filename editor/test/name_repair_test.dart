@@ -37,6 +37,9 @@ void main() {
         (t) async {
           final b = _NameService(batch ? 2 : 1);
           final source = b.sessions.first;
+          final reasonText = reason == 'length'
+              ? 'Shorten the name. Try IMG_####.'
+              : 'That name is reserved. Try IMG_####.';
           final name = switch (reason) {
             'length' => '${'ü' * 69}.HEIC',
             'reserved' => 'COM1.HEIC',
@@ -108,6 +111,7 @@ void main() {
             find.textContaining('Use a shorter name without paths'),
             findsNothing,
           );
+          expect(find.textContaining('Try IMG_####.'), findsNothing);
           expect(find.byKey(const Key('processCopy')), findsNothing);
           if (reason == 'reserved') {
             t.view.physicalSize = const Size(390, 844);
@@ -136,10 +140,7 @@ void main() {
           final style = find.byKey(const Key('nameStyle'));
           expect(style, findsOneWidget);
           if (reason != 'unavailable') {
-            expect(
-              find.textContaining('Use a shorter name without paths'),
-              findsOneWidget,
-            );
+            expect(find.text(reasonText), findsOneWidget);
             if (capture) {
               await frame(t, root, 'explain-$key', folder: 'repairs');
             }

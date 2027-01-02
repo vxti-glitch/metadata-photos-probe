@@ -48,7 +48,8 @@ String _numberedStem(String stem, int number) {
     prefix.write(character);
   }
   if (prefix.isEmpty) {
-    throw const FormatException(
+    throw const NameProblem(
+      'Shorten the name.',
       'Use a shorter name to leave room for numbered copies.',
     );
   }
@@ -96,6 +97,28 @@ String extensionFor(MediaSession source) {
     MediaKind.heic => ext == 'HEIF' ? 'HEIF' : 'HEIC',
     final kind => kind.name.toUpperCase(),
   };
+}
+
+// Keep a specific correction visible when the keyboard leaves a single line.
+class NameProblem extends FormatException {
+  const NameProblem(this.hint, String detail) : super(detail);
+  final String hint;
+}
+
+String _stemHint(String name) {
+  if (name.isEmpty) return 'Enter a name.';
+  if (name.length > reservationStemBytes ||
+      utf8.encode(name).length > reservationStemBytes) {
+    return 'Shorten the name.';
+  }
+  if (name.startsWith(' ') || name.endsWith(' ')) {
+    return 'Trim outside spaces.';
+  }
+  if (name.contains('..')) return 'Remove double dots.';
+  if (name.endsWith('.')) return 'Remove the last dot.';
+  if (_reserved.hasMatch(name)) return 'That name is reserved.';
+  if (name.startsWith('.')) return 'Remove the first dot.';
+  return 'Remove invalid symbols.';
 }
 
 class NameOptions {
@@ -180,7 +203,10 @@ class NameOptions {
     }
     if (style == NamingStyle.custom &&
         template.replaceAll(slot, 'x').contains(RegExp('[{}]'))) {
-      throw const FormatException('Close each field with a matching brace.');
+      throw const NameProblem(
+        'Match the braces.',
+        'Close each field with a matching brace.',
+      );
     }
     for (final token in [
       prefix,
@@ -197,7 +223,8 @@ class NameOptions {
       if (utf8.encode(token).length > 160) {
         throw const FormatException('Shorten the name.');
       }
-      throw const FormatException(
+      throw const NameProblem(
+        'Remove invalid symbols.',
         'Use letters, numbers, spaces, periods, dashes, parentheses or underscores.',
       );
     }
@@ -267,9 +294,14 @@ class NameOptions {
           ? core
           : '$prefix$core$suffix';
       if (!validStem(proposed, maxBytes: reservationStemBytes)) {
-        throw const FormatException(
-          'Use a shorter name without paths, trailing spaces, double dots or reserved names. Try IMG_#### for unusual originals.',
-        );
+        final hint = _stemHint(proposed);
+        final fromOriginal =
+            style == NamingStyle.original ||
+            (style == NamingStyle.custom && template.contains('{original}'));
+        if (fromOriginal) {
+          throw NameProblem(hint, '$hint Try IMG_####.');
+        }
+        throw FormatException(hint);
       }
       var candidate = proposed;
       // Constant templates otherwise rescan every previous suffix for each file.

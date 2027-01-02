@@ -265,12 +265,12 @@ class _NamingScreenState extends State<NamingScreen> {
   Widget build(BuildContext context) {
     final colors = AppTheme.of(context);
     final selected = options;
-    String? error;
+    FormatException? error;
     Map<String, String> proposed = {};
     try {
       proposed = selected.plan(widget.sources, Random(seed), date);
     } on FormatException catch (e) {
-      error = e.message;
+      error = e;
     }
     final needsNames =
         modified ||
@@ -279,7 +279,7 @@ class _NamingScreenState extends State<NamingScreen> {
     final message =
         usesCounter && (selected.start < 0 || selected.start > 999999999)
         ? 'Enter 0–999999999.'
-        : error ?? failure;
+        : error?.message ?? failure;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final keyboard = inset > 0;
     final shortWindow =
@@ -336,7 +336,10 @@ class _NamingScreenState extends State<NamingScreen> {
                                       child: SingleChildScrollView(
                                         primary: false,
                                         child: Text(
-                                          message,
+                                          tight && error is NameProblem
+                                              ? error.hint
+                                              : message,
+                                          semanticsLabel: message,
                                           style: TextStyle(color: colors.error),
                                         ),
                                       ),

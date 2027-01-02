@@ -414,6 +414,74 @@ void main() {
       expect(l.enabled, isTrue);
     }
   });
+  for (final (issue, value, remedy) in [
+    ('braces', 'Test_{counter', 'Match the braces.'),
+    ('symbol', 'Oops:2026', 'Remove invalid symbols.'),
+    ('unsupported', '{unknown}', 'Choose a listed field.'),
+    ('length', 'A' * 137, 'Shorten the name.'),
+    ('period', 'Sunset.', 'Remove the last dot.'),
+    ('reserved', 'COM1', 'That name is reserved.'),
+    ('start', ' Archive', 'Trim outside spaces.'),
+    ('end', 'Archive ', 'Trim outside spaces.'),
+    ('period-first', '.private', 'Remove the first dot.'),
+    ('empty', '{prefix}', 'Enter a name.'),
+    ('prefix', 'a' * 49, 'Prefix limit is 48 characters.'),
+    ('suffix', 'b' * 49, 'Suffix limit is 48 characters.'),
+    ('template', 'a' * 161, 'Template limit is 160 characters.'),
+    ('duplicate', 'a${'\u0301' * 67}', 'Shorten the name.'),
+  ]) {
+    testWidgets('Name problem fits above a compact keyboard for $issue', (
+      t,
+    ) async {
+      final l = _Lab(t, 9);
+      await l.populate(NamingStyle.custom, count: issue == 'duplicate' ? 2 : 1);
+      t.platformDispatcher.textScaleFactorTestValue = 2.2;
+      await t.pumpAndSettle();
+      await l.change(switch (issue) {
+        'prefix' => 'Prefix',
+        'suffix' => 'Suffix',
+        _ => 'Template',
+      }, value);
+      expect(l.enabled, isFalse);
+      const bottom = 205;
+      t.view.viewInsets = FakeViewPadding(
+        bottom: bottom * displays[9].$3.toDouble(),
+      );
+      await t.pumpAndSettle();
+      await l.snap('alert-$issue');
+      final tip = find.descendant(
+        of: find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.liveRegion == true,
+        ),
+        matching: find.byType(Text),
+      );
+      expect(tip, findsOneWidget);
+      final text = t.widget<Text>(tip);
+      expect(text.data, remedy);
+      final detail = switch (issue) {
+        'braces' => 'Close each field with a matching brace.',
+        'duplicate' => 'Use a shorter name to leave room for numbered copies.',
+        'symbol' => 'Use letters, numbers, spaces, periods, dashes, parentheses or underscores.',
+        _ => remedy,
+      };
+      expect(text.semanticsLabel ?? text.data, detail);
+      expect(
+        t.getBottomLeft(tip).dy,
+        lessThanOrEqualTo(displays[9].$2 - bottom),
+      );
+      expect(
+        t.getTopLeft(tip).dy,
+        greaterThanOrEqualTo(t.getBottomLeft(find.byType(ListView)).dy),
+      );
+      expect(find.byTooltip('Dismiss keyboard').hitTestable(), findsOneWidget);
+      await t.tap(find.byTooltip('Dismiss keyboard'));
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      expect(find.text(detail), findsOneWidget);
+      expect(l.enabled, isFalse);
+      expect(l.bridge.changed, 0);
+    });
+  }
   testWidgets('Keep the file type visible in a proposed filename', (t) async {
     final l = _Lab(t, 0);
     await l.populate(NamingStyle.custom);

@@ -1235,10 +1235,8 @@ class _Drive {
     await shot('invalid-name');
     await tap('repairNames');
     await waitFor(
-      () => find
-          .textContaining('Use a shorter name without paths')
-          .evaluate()
-          .isNotEmpty,
+      () =>
+          find.text('Remove double dots. Try IMG_####.').evaluate().isNotEmpty,
     );
     await shot('remedy');
     await chooseNaming(NamingStyle.camera.label);

@@ -157,6 +157,50 @@ void main() {
       );
     }
   });
+  test(
+    'Name problems in originals offer a new pattern without echoing filenames',
+    () {
+      final seed = fixture();
+      for (final (name, correction) in [
+        ('Pair..A.png', 'Remove double dots.'),
+        ('Holiday:1.jpg', 'Remove invalid symbols.'),
+        ('NUL.txt.heic', 'That name is reserved.'),
+        ('旅' * 46 + '.heic', 'Shorten the name.'),
+        ('.heic', 'Enter a name.'),
+      ]) {
+        final item = MediaSession(
+          id: seed.id,
+          origin: seed.origin,
+          displayName: name,
+          createdAt: seed.createdAt,
+          inspection: seed.inspection,
+          notes: seed.notes,
+          sourceDigest: seed.sourceDigest,
+        );
+        for (final kind in [NamingStyle.original, NamingStyle.custom]) {
+          expect(
+            () => NameOptions(
+              style: kind,
+              template: '{original}',
+            ).plan([item], Random(5), now),
+            throwsA(
+              isA<NameProblem>()
+                  .having((e) => e.hint, 'compact remedy', correction)
+                  .having(
+                    (e) => e.message,
+                    'full remedy',
+                    '$correction Try IMG_####.',
+                  ),
+            ),
+          );
+        }
+        expect(
+          const NameOptions().plan([item], Random(5), now).values.single,
+          matches(r'^IMG_[0-9]{4}$'),
+        );
+      }
+    },
+  );
   test('stems and template tokens reject paths, ambiguous names and injected fields', () {
     for (final s in [
       'CON',
