@@ -350,7 +350,7 @@ def required(job):
                 "map-panels",
                 "flutter-retry",
                 "retry-panels",
-            }, {"workspace": 52}
+            }, {"workspace": 56}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -388,7 +388,7 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 164
+            counts["native-tests"] = 168
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
         counts["engine"] = 218
@@ -561,9 +561,13 @@ def verify(directory, job, summary, sha=None):
                 "testMapBridgeAcceptsOnlyACompleteNumericPointOrExplicitlyEmptySelection",
                 "testLegacyDeliveryNeedsExplicitNullAndCannotConfirmAnotherAttempt",
                 "testPriorCheckDecisionCannotResolveANewerSaveOfTheSameCopy",
+                "testRetentionIgnoresMalformedLimitsBeforeAnEditorRewrite",
+                "testOnlyTheUnresolvedAutomaticCopyHasASaveWarning",
+                "testMismatchedProofBlocksBothReplayAndExportUntilRestored",
+                "testInvalidSaveHistoryCannotEraseAnEarlierHandoff",
             }
             <= {c["test"] for c in tests[phase]["tests"]},
-            "missing receipt identity or map argument checks",
+            "missing storage, receipt, plan, or map argument checks",
         )
         expect(
             any(

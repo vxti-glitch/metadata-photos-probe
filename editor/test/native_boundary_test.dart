@@ -508,11 +508,14 @@ void main() {
         false,
       );
       expect(decision.single.outcome, SaveOutcome.missing);
+      expect(decision.single.receipt, isNull);
+      expect(received!.method, 'workspace.resolveDelivery');
       expect(received!.arguments, {
         'version': 2,
         'processingId': outputId,
         'kind': 'files',
         'decision': 'missing',
+        'receipt': null,
       });
     },
   );

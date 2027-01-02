@@ -178,7 +178,7 @@ final class WorkspaceTests: XCTestCase {
         } catch NativeMediaError.unsupported { }
     }
 
-    func testCleanupRetainsConfirmedAutomaticCopyAndPrivateOutput() async throws {
+    private func automaticFixture() async throws -> (NativeSessionStore, NativeSession, CameraPatch) {
         // Seed an actual JPEG with the requested camera, then run the independent
         // exact-byte comparison. This isolates auto-save and cleanup from rewriting.
         let camera = CameraPatch(make: "Apple", model: "Fixture")
@@ -194,6 +194,140 @@ final class WorkspaceTests: XCTestCase {
                     outputInspection: after, integrity: comparison)
             })
         let original = try await store.importFile(input)
+        return (store, original, camera)
+    }
+
+    func testRetentionIgnoresMalformedLimitsBeforeAnEditorRewrite() async throws {
+        let store = workspace()
+        let source = try await store.importFile(image)
+        let db = try WorkspaceLedger(root: root)
+        // Simulate an old or damaged row before Flutter next stores preferences.
+        for (token, expected) in [("1", 1), ("3", 3), ("5", 5), ("10", 10),
+                                  ("true", 10), ("false", 10), ("1.0", 10), ("3e0", 10),
+                                  ("\"1\"", 10), ("2", 10), ("null", 10)] {
+            let bytes = Data("{\"schemaVersion\":1,\"versionLimit\":\(token)}".utf8)
+            try db.transaction { try db.set(.settings, "editor", bytes) }
+            XCTAssertEqual(try db.versionLimit(), expected, token)
+        }
+        try await store.saveEditorState(["schemaVersion": 1, "versionLimit": true])
+        var all = [UUID]()
+        for model in ["First", "Second", "Third"] {
+            let edit = MetadataPatch(values: ["make": .string("Apple"), "model": .string(model)], removals: [])
+            let result = try await store.processMetadata(sessionID: source.id, patch: edit)
+            XCTAssertEqual(result.history.map(\.id), all)
+            all.append(try XCTUnwrap(result.processing?.id))
+        }
+        let restarted = try await workspace().list()
+        XCTAssertEqual(restarted.first?.history.map(\.id), Array(all.dropLast()))
+        XCTAssertEqual(restarted.first?.processing?.id, all.last)
+    }
+
+    func testOnlyTheUnresolvedAutomaticCopyHasASaveWarning() async throws {
+        let (store, original, camera) = try await automaticFixture()
+        let blocked = Data("Destination unavailable".utf8)
+        try blocked.write(to: published)
+        let first = try await store.process(sessionID: original.id, patch: camera)
+        let failed = try XCTUnwrap(first.processing)
+        XCTAssertNil(failed.autoExportFolder)
+        let alert = "Automatic Files saving could not finish"
+        XCTAssertTrue(first.notes.contains { $0.hasPrefix(alert) })
+        XCTAssertEqual(try Data(contentsOf: published), blocked)
+        let pending = try await deliveryRows(store)
+        XCTAssertEqual(pending.first { $0["kind"] == "automatic" }?["state"], "pending")
+        do {
+            _ = try await store.process(sessionID: original.id, patch: camera)
+            XCTFail("Replaced an unconfirmed automatic save")
+        } catch DeliveryFailure.previous {}
+        let resolve = try WorkspaceWire.ResolveDelivery(["version": 2, "processingId": failed.id.uuidString,
+            "kind": "automatic", "decision": "missing", "receipt": NSNull()])
+        _ = try await store.resolveDelivery(resolve)
+        let checked = try await workspace().list()
+        XCTAssertEqual(checked.first?.notes, original.notes)
+        // Move only the blocker created inside this test's disposable folder.
+        try FileManager.default.moveItem(at: published, to: folder.appendingPathComponent("blocker"))
+        let second = try await store.process(sessionID: original.id, patch: camera)
+        let good = try XCTUnwrap(second.processing)
+        XCTAssertNotNil(good.autoExportFolder)
+        XCTAssertEqual(second.notes, original.notes)
+        let file = published.appendingPathComponent(try XCTUnwrap(good.outputDisplayName))
+        XCTAssertEqual(try WholeFileDigest.sha256(file), good.outputSHA256)
+        let switched = try await store.restoreVersion(original.id, failed.id)
+        XCTAssertEqual(switched.notes, original.notes)
+        let resolved = try await deliveryRows(store)
+        XCTAssertEqual(resolved.first { $0["kind"] == "automatic" }?["state"], "missing")
+        let saved = try await workspace().restoreVersion(original.id, good.id)
+        XCTAssertEqual(saved.notes, original.notes)
+        XCTAssertEqual(saved.processing?.autoExportFolder, good.autoExportFolder)
+    }
+
+    func testMismatchedProofBlocksBothReplayAndExportUntilRestored() async throws {
+        let store = workspace()
+        let source = try await store.importFile(image)
+        let names = try await store.reserveOutputNames(sessionIDs: [source.id])
+        var fields = coastRequest(source, name: try XCTUnwrap(names[source.id.uuidString]))
+        fields["automaticSave"] = false
+        fields["patch"] = ["values": ["make": "Apple"], "removals": [String]()] as [String: Any]
+        let request = try WorkspaceWire.ExecutePlan(fields)
+        let result = try await store.execute(request)
+        let copy = try XCTUnwrap(result.processing)
+        let db = try WorkspaceLedger(root: root)
+        let key = request.planId.uuidString
+        let saved = try XCTUnwrap(db.read(.prepared, key))
+        for altered in [["id": UUID().uuidString, "digest": copy.outputSHA256],
+                        ["id": copy.id.uuidString, "digest": String(repeating: "0", count: 64)]] {
+            try db.transaction { try db.set(.prepared, key, WorkspaceLedger.encode(altered)) }
+            do {
+                _ = try await store.execute(request)
+                XCTFail("Retried despite a different proof")
+            } catch NativeMediaError.unsupported {}
+            do {
+                _ = try await store.exportCopyURL(sessionID: source.id, processingID: copy.id, acknowledgeIncomplete: true)
+                XCTFail("Exported a mismatched proof")
+            } catch NativeMediaError.storage {}
+        }
+        try db.transaction { try db.set(.prepared, key, saved) }
+        let replay = try await workspace().execute(request)
+        XCTAssertEqual(replay.processing?.id, copy.id)
+        XCTAssertTrue(replay.history.isEmpty)
+        let output = try await store.exportCopyURL(sessionID: source.id, processingID: copy.id, acknowledgeIncomplete: true)
+        XCTAssertEqual(try WholeFileDigest.sha256(output), copy.outputSHA256)
+        XCTAssertEqual(try WholeFileDigest.sha256(image), source.sourceSHA256)
+    }
+
+    func testInvalidSaveHistoryCannotEraseAnEarlierHandoff() async throws {
+        let store = workspace()
+        let item = try await deliveryItem(store)
+        let db = try WorkspaceLedger(root: root)
+        for (kind, invalid) in [(DeliveryDestination.files, "handedOff"), (.share, "saved")] {
+            let key = "\(item.output.uuidString)-\(kind.rawValue)"
+            let handoff = try await store.prepareDelivery(kind, items: [item])
+            try await store.finishDelivery(handoff, outcome: kind == .share ? .handedOff : .saved)
+            let intact = try XCTUnwrap(db.read(.deliveries, key))
+            let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: intact) as? [String: String])
+            for (k, v) in [("receipt", "malformed"), ("earlier", invalid), ("state", invalid),
+                           ("kind", "automatic"), ("time", "unreadable"), ("id", UUID().uuidString)] {
+                var damaged = parsed
+                damaged[k] = v
+                let bytes = try WorkspaceLedger.encode(damaged)
+                try db.transaction { try db.set(.deliveries, key, bytes) }
+                do {
+                    _ = try await store.deliveryHistory()
+                    XCTFail("Accepted invalid \(k) in \(kind)")
+                } catch NativeMediaError.storage {}
+                do {
+                    _ = try await store.prepareDelivery(kind, items: [item])
+                    XCTFail("Overwrote invalid \(k) in \(kind)")
+                } catch NativeMediaError.storage {}
+                XCTAssertEqual(try db.read(.deliveries, key), bytes)
+            }
+            try db.transaction { try db.set(.deliveries, key, intact) }
+            let history = try await deliveryRows(workspace())
+            XCTAssertEqual(history.first { $0["kind"] == kind.rawValue }?["receipt"], handoff.receipt.uuidString)
+        }
+    }
+
+    func testCleanupRetainsConfirmedAutomaticCopyAndPrivateOutput() async throws {
+        let (store, original, camera) = try await automaticFixture()
         let session = try await store.process(sessionID: original.id, patch: camera)
         let result = try XCTUnwrap(session.processing)
         XCTAssertNotNil(result.autoExportFolder)
