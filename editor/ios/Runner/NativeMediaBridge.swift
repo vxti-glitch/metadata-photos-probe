@@ -632,9 +632,12 @@ final class NativeMediaBridge: NSObject {
     }
 
     static func locationPoint(_ args: [String: Any]) throws -> (latitude: Double?, longitude: Double?) {
-        let initialLat = (args["latitude"] as? NSNumber)?.doubleValue
-        let initialLng = (args["longitude"] as? NSNumber)?.doubleValue
-        return (initialLat, initialLng)
+        if args["latitude"] is NSNull, args["longitude"] is NSNull { return (nil, nil) }
+        guard let lat = args["latitude"] as? NSNumber, let lon = args["longitude"] as? NSNumber,
+              CFGetTypeID(lat) != CFBooleanGetTypeID(), CFGetTypeID(lon) != CFBooleanGetTypeID(),
+              abs(lat.doubleValue) <= 90, abs(lon.doubleValue) <= 180
+        else { throw NativeMediaError.invalidArgument }
+        return (lat.doubleValue, lon.doubleValue)
     }
 
     static func locationAppearance(_ raw: Any?) throws -> UIUserInterfaceStyle {

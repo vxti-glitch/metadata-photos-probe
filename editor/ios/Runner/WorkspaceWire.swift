@@ -16,6 +16,10 @@ enum WorkspaceWire {
               value.uuidString == string.uppercased() else { throw NativeMediaError.invalidArgument }
         return value
     }
+    private static func optionalUUID(_ raw: Any?) throws -> UUID? {
+        if raw is NSNull { return nil }
+        return try uuid(raw)
+    }
     private static func integer(_ raw: Any?) throws -> Int {
         guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
               ["i","s","l","q","I","S","L","Q"].contains(String(cString: number.objCType)),
@@ -169,11 +173,13 @@ enum WorkspaceWire {
         let processingId: UUID
         let kind: String
         let decision: String
+        let receipt: UUID?
         init(_ raw: Any?) throws {
-            let data = try WorkspaceWire.arguments(raw, keys: ["processingId", "kind", "decision"])
+            let data = try WorkspaceWire.arguments(raw, keys: ["processingId", "kind", "decision", "receipt"])
             processingId = try WorkspaceWire.uuid(data["processingId"])
             kind = try WorkspaceWire.text(data["kind"])
             decision = try WorkspaceWire.text(data["decision"])
+            receipt = try WorkspaceWire.optionalUUID(data["receipt"])
         }
     }
 

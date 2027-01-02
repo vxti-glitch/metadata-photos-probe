@@ -205,6 +205,17 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try WholeFileDigest.sha256(visible), result.outputSHA256)
         let retained = try await store.exportURL(sessionID: original.id, processingID: result.id, acknowledgeIncomplete: false)
         XCTAssertEqual(try WholeFileDigest.sha256(retained), result.outputSHA256)
+        // Simulate interruption between committing an automatic Files copy
+        // and recording its final status. The session already proves the save.
+        try await store.recordDelivery(result, kind: "automatic", state: "pending")
+        let stale = try WorkspaceWire.ResolveDelivery(["version": 2, "processingId": result.id.uuidString,
+                                                       "kind": "automatic", "decision": "missing", "receipt": NSNull()])
+        do {
+            _ = try await store.resolveDelivery(stale)
+            XCTFail("A known automatic copy was marked missing")
+        } catch NativeMediaError.invalidArgument {}
+        let journal = try await deliveryRows(store)
+        XCTAssertEqual(journal.first { $0["kind"] == "automatic" }?["state"], "saved")
     }
 
     func testSupportProbesRealJournalAndGeneratedBytesEvenWhenNoMediaSelected() async throws {
@@ -433,13 +444,50 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual((restored["activity"] as? [[String:String]])?.count, 1)
     }
 
+    func testLegacyDeliveryNeedsExplicitNullAndCannotConfirmAnotherAttempt() async throws {
+        let store = workspace()
+        let item = try await deliveryItem(store)
+        let db = try WorkspaceLedger(root: root)
+        let old = ["state": "pending", "kind": "files", "id": item.output.uuidString, "time": NativeJSON.timestamp(Date())]
+        try db.transaction {
+            try db.set(.deliveries, "\(item.output.uuidString)-files", WorkspaceLedger.encode(old))
+        }
+        var body: [String: Any] = ["version": 2, "processingId": item.output.uuidString,
+                                   "kind": "files", "decision": "seen"]
+        XCTAssertThrowsError(try WorkspaceWire.ResolveDelivery(body))
+        for bad in ["", "wrong", "1"] {
+            body["receipt"] = bad
+            XCTAssertThrowsError(try WorkspaceWire.ResolveDelivery(body))
+        }
+        body["receipt"] = UUID().uuidString
+        let wrong = try WorkspaceWire.ResolveDelivery(body)
+        do {
+            _ = try await store.resolveDelivery(wrong)
+            XCTFail("A modern receipt matched a legacy row")
+        } catch NativeMediaError.invalidArgument {}
+        body["receipt"] = NSNull()
+        let check = try WorkspaceWire.ResolveDelivery(body)
+        _ = try await store.resolveDelivery(check)
+        let next = try await store.prepareDelivery(.files, items: [item])
+        do {
+            _ = try await store.resolveDelivery(check)
+            XCTFail("Legacy resolution released a newer save")
+        } catch NativeMediaError.invalidArgument {}
+        let rows = try await deliveryRows(store)
+        let latest = try XCTUnwrap(rows.first { $0["kind"] == "files" })
+        XCTAssertEqual(latest["earlier"], "seen")
+        XCTAssertEqual(latest["state"], "pending")
+        XCTAssertEqual(latest["receipt"], next.receipt.uuidString)
+        try await store.finishDelivery(next, outcome: .saved)
+    }
+
     func testPriorCheckDecisionCannotResolveANewerSaveOfTheSameCopy() async throws {
         let store = workspace()
         let item = try await deliveryItem(store)
         let old = try await store.prepareDelivery(.files, items: [item])
         let decision = try WorkspaceWire.ResolveDelivery([
             "version": 2, "processingId": item.output.uuidString, "kind": "files",
-            "decision": "missing"
+            "decision": "missing", "receipt": old.receipt.uuidString
         ])
         _ = try await store.resolveDelivery(decision)
         let newer = try await store.prepareDelivery(.files, items: [item])
@@ -481,7 +529,8 @@ final class WorkspaceTests: XCTestCase {
             XCTFail("Lost a previous destination by starting a new edit")
         } catch DeliveryFailure.previous { }
         let resolve = try WorkspaceWire.ResolveDelivery(["version":2, "processingId":item.output.uuidString,
-                                                         "kind":"files", "decision":"missing"])
+                                                         "kind":"files", "decision":"missing",
+                                                         "receipt":first.receipt.uuidString])
         _ = try await other.resolveDelivery(resolve)
         let newer = try await other.prepareDelivery(.files, items: [item])
         do {

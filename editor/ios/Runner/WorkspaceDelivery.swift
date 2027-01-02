@@ -162,12 +162,18 @@ extension NativeSessionStore {
         try load()
         guard let ledger, let kind = DeliveryDestination(rawValue: request.kind),
               request.decision == "seen" || request.decision == "missing",
-              sessions.contains(where: { $0.processing?.id == request.processingId }),
-              var record = try previousDelivery(request.processingId, kind: kind),
-              record["state"] == "pending" else { throw NativeMediaError.invalidArgument }
-        record["state"] = request.decision
-        record["time"] = NativeJSON.timestamp(Date())
+              let output = sessions.compactMap(\.processing).first(where: { $0.id == request.processingId }),
+              kind != .automatic || output.autoExportFolder == nil else {
+            throw NativeMediaError.invalidArgument
+        }
         try ledger.transaction {
+            // A second attempt can target the same destination in the same second.
+            // An older row without a receipt can only match another explicit null.
+            guard var record = try previousDelivery(request.processingId, kind: kind),
+                  record["state"] == "pending", record["receipt"] == request.receipt?.uuidString
+            else { throw NativeMediaError.invalidArgument }
+            record["state"] = request.decision
+            record["time"] = NativeJSON.timestamp(Date())
             try ledger.set(.deliveries, "\(request.processingId.uuidString)-\(kind.rawValue)", WorkspaceLedger.encode(record))
         }
         return try deliveryHistory()

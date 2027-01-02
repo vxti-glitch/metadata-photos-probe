@@ -119,6 +119,7 @@ class NativeMediaBridge
       processingId: receipt.output,
       kind: receipt.destination.name,
       decision: found ? 'seen' : 'missing',
+      receipt: receipt.receipt,
     ),
   );
 

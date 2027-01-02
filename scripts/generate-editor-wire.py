@@ -19,7 +19,7 @@ API = {
     "storageSnapshot": "",
     "deliver": "kind:text selection:parameters",
     "deliveryHistory": "",
-    "resolveDelivery": "processingId:uuid kind:text decision:text",
+    "resolveDelivery": "processingId:uuid kind:text decision:text receipt:optionalUUID",
     "clearTemporary": "",
     "restoreVersion": "sessionId:uuid processingId:uuid",
     "inspectOutput": "sessionId:uuid processingId:uuid",
@@ -31,6 +31,7 @@ API = {
     "reconnectOriginal": "sessionId:uuid sourceDigest:digest photos:bool expectedName:name",
 }
 TYPES = {
+    "optionalUUID": ("String?", "UUID?"),
     "uuid": ("String", "UUID"), "integer": ("int", "Int"), "patch": ("MetadataPatch", "MetadataPatch"),
     "name": ("String", "String"), "digest": ("String", "String"), "bool": ("bool", "Bool"),
     "text": ("String", "String"), "parameters": ("Map<String, Object?>", "[String: Any]"),
@@ -70,6 +71,10 @@ enum WorkspaceWire {
         guard let string = raw as? String, let value = UUID(uuidString: string),
               value.uuidString == string.uppercased() else { throw NativeMediaError.invalidArgument }
         return value
+    }
+    private static func optionalUUID(_ raw: Any?) throws -> UUID? {
+        if raw is NSNull { return nil }
+        return try uuid(raw)
     }
     private static func integer(_ raw: Any?) throws -> Int {
         guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),

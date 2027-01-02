@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_brand.dart';
 import 'package:metadata_editor/media_bridge.dart';
 import 'package:metadata_editor/metadata_patch.dart';
+import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/workspace_wire.dart';
 
 import 'fake_media_bridge.dart';
@@ -50,6 +51,51 @@ void main() {
     },
   };
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  for (final receipt in [null, id]) {
+    test(
+      'Resolve just the reviewed Files attempt (legacy ${receipt == null})',
+      () async {
+        Map<Object?, Object?>? arguments;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'workspace.resolveDelivery');
+          arguments = (call.arguments as Map).cast<Object?, Object?>();
+          return {
+            'version': 2,
+            'result': {
+              'items': [
+                {
+                  'id': outputId,
+                  'kind': 'files',
+                  'state': 'seen',
+                  'time': '2026-01-01T00:00:01Z',
+                  if (receipt != null) 'receipt': receipt,
+                },
+              ],
+            },
+          };
+        });
+        final rows = await bridge.checkDestination(
+          SaveReceipt(
+            outputId,
+            Destination.files,
+            SaveOutcome.pending,
+            DateTime.utc(2026),
+            receipt: receipt,
+          ),
+          true,
+        );
+        expect(rows.single.receipt, receipt);
+        expect(rows.single.outcome, SaveOutcome.seen);
+        expect(arguments, {
+          'version': 2,
+          'processingId': outputId,
+          'kind': 'files',
+          'decision': 'seen',
+          'receipt': receipt,
+        });
+      },
+    );
+  }
   test('version and envelope are strict on the workspace channel', () async {
     for (final invalid in [
       null,

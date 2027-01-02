@@ -81,10 +81,12 @@ class WorkspaceWire {
     required String processingId,
     required String kind,
     required String decision,
+    required String? receipt,
   }) => _request('resolveDelivery', {
     'processingId': processingId,
     'kind': kind,
     'decision': decision,
+    'receipt': receipt,
   });
 
   Future<Map<String, Object?>> clearTemporary() =>
