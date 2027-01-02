@@ -409,6 +409,115 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(journal.first { $0["kind"] == "automatic" }?["state"], "saved")
     }
 
+    func testColdReopenRestoresSavedDecisionAfterDelayedAutomaticReceipt() async throws {
+        let (store, original, camera) = try await automaticFixture()
+        let edited = try await store.process(sessionID: original.id, patch: camera)
+        let copy = try XCTUnwrap(edited.processing)
+        let visible = published.appendingPathComponent(try XCTUnwrap(copy.outputDisplayName))
+        XCTAssertNotNil(copy.autoExportFolder)
+        try await store.recordDelivery(copy, kind: "automatic", state: "pending")
+
+        // A fresh store must derive this decision from the committed session,
+        // without the old actor's comparison cache or a new handoff.
+        let cold = workspace()
+        let rows = try await deliveryRows(cold)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?["state"], "saved")
+        XCTAssertEqual(rows.first?["id"], copy.id.uuidString)
+        XCTAssertEqual(rows.first?["kind"], "automatic")
+        XCTAssertNil(rows.first?["receipt"])
+        let history = try await cold.list()
+        XCTAssertEqual(history.first?.processing?.id, copy.id)
+        XCTAssertEqual(history.first?.processing?.autoExportFolder, copy.autoExportFolder)
+        XCTAssertFalse(history.first?.notes.contains(NativeSession.automaticWarning) ?? true)
+        let decision = try WorkspaceWire.ResolveDelivery(["version": 2, "processingId": copy.id.uuidString,
+            "kind": "automatic", "decision": "missing", "receipt": NSNull()])
+        do {
+            _ = try await cold.resolveDelivery(decision)
+            XCTFail("Recorded a missing decision over evidence of a completed automatic save")
+        } catch NativeMediaError.invalidArgument {}
+        let retained = try await cold.exportURL(sessionID: original.id, processingID: copy.id, acknowledgeIncomplete: false)
+        XCTAssertEqual(try WholeFileDigest.sha256(retained), copy.outputSHA256)
+        XCTAssertEqual(try WholeFileDigest.sha256(visible), copy.outputSHA256)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: published.path), [visible.lastPathComponent])
+    }
+
+    func testLostPermissionAfterZIPPreparationRemovesOnlyStagedArchive() async throws {
+        let store = workspace()
+        let a = try await deliveryItem(store)
+        let b = try await deliveryItem(store)
+        let bytes = try Data(contentsOf: image)
+        let before = try await store.list()
+        let staging = root.appendingPathComponent("ArchiveStaging", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let sentinel = staging.appendingPathComponent("Unrelated")
+        try bytes.write(to: sentinel)
+        // Change the disposable provider's answer only after a complete ZIP
+        // exists. Earlier import and export qualification must still succeed.
+        let interrupted = NativeSessionStore(authorize: {
+            let children = try FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+            for folder in children where UUID(uuidString: folder.lastPathComponent) != nil {
+                let url = folder.appendingPathComponent("Edited copies.zip")
+                if FileManager.default.fileExists(atPath: url.path) {
+                    throw NativeMediaError.permission
+                }
+            }
+        }, root: root, previousRoot: old)
+        do {
+            _ = try await interrupted.prepareDelivery(.archive, items: [a, b])
+            XCTFail("Export proceeded after the final permission check failed")
+        } catch NativeMediaError.permission {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), ["Unrelated"])
+        XCTAssertEqual(try Data(contentsOf: sentinel), bytes)
+        let cold = workspace()
+        let rows = try await deliveryRows(cold)
+        XCTAssertTrue(rows.isEmpty)
+        let restored = try await cold.list()
+        XCTAssertEqual(Set(restored.compactMap { $0.processing?.id }), Set([a.output, b.output]))
+        for source in before {
+            let expected = try XCTUnwrap(source.processing)
+            let copy = try await cold.exportURL(sessionID: source.id, processingID: expected.id, acknowledgeIncomplete: true)
+            XCTAssertEqual(try WholeFileDigest.sha256(copy), expected.outputSHA256)
+        }
+        let retry = try await cold.prepareDelivery(.archive, items: [a, b])
+        defer { retry.releaseArchive() }
+        XCTAssertEqual(retry.files.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(retry.files.first).path))
+        try await cold.finishDelivery(retry, outcome: .canceled)
+        let after = try await deliveryRows(cold)
+        XCTAssertEqual(after.count, 2)
+        XCTAssertTrue(after.allSatisfy { $0["state"] == "canceled" && $0["receipt"] == retry.receipt.uuidString })
+        XCTAssertEqual(try Data(contentsOf: image), bytes)
+    }
+
+    func testLateGroupCompletionRollsBackWhenLastOutputAlreadyReconciled() async throws {
+        let store = workspace()
+        let a = try await deliveryItem(store)
+        let b = try await deliveryItem(store)
+        let pair = try await store.prepareDelivery(.files, items: [a, b])
+        let decision = try WorkspaceWire.ResolveDelivery(["version": 2, "processingId": b.output.uuidString,
+            "kind": "files", "decision": "missing", "receipt": pair.receipt.uuidString])
+        _ = try await store.resolveDelivery(decision)
+        let replacement = try await store.prepareDelivery(.files, items: [b])
+        do {
+            try await store.finishDelivery(pair, outcome: .saved)
+            XCTFail("A late provider callback marked unrelated attempts saved")
+        } catch NativeMediaError.invalidArgument {}
+        let cold = workspace()
+        let rows = try await deliveryRows(cold)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.allSatisfy { $0["state"] == "pending" })
+        XCTAssertEqual(rows.first { $0["id"] == a.output.uuidString }?["receipt"], pair.receipt.uuidString)
+        XCTAssertEqual(rows.first { $0["id"] == b.output.uuidString }?["receipt"], replacement.receipt.uuidString)
+        try await cold.finishDelivery(replacement, outcome: .saved)
+        let reconcile = try WorkspaceWire.ResolveDelivery(["version": 2, "processingId": a.output.uuidString,
+            "kind": "files", "decision": "seen", "receipt": pair.receipt.uuidString])
+        _ = try await cold.resolveDelivery(reconcile)
+        let resolved = try await deliveryRows(workspace())
+        XCTAssertEqual(resolved.first { $0["id"] == a.output.uuidString }?["state"], "seen")
+        XCTAssertEqual(resolved.first { $0["id"] == b.output.uuidString }?["state"], "saved")
+    }
+
     func testSupportProbesRealJournalAndGeneratedBytesEvenWhenNoMediaSelected() async throws {
         let store = workspace()
         try await store.load()
