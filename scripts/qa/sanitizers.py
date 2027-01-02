@@ -17,5 +17,8 @@ if not ("libclang_rt." + symbol in headers and "__" + symbol + "_" in symbols):
     raise ValueError("Missing instrumentation")
 out = Path(os.environ["QA_PRIVATE"]) / "checks.json"
 data = json.loads(out.read_text()) if out.exists() else {}
-data[tool] = dict(runtimeLinked=True, instrumented=True)
+readback = json.loads(
+    (out.parent / ("read-" + tool + ".log")).read_text().strip().splitlines()[-1]
+)
+data[tool] = dict(runtimeLinked=True, instrumented=True, readback=readback)
 out.write_text(json.dumps(data))

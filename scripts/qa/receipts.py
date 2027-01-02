@@ -317,9 +317,12 @@ def required(job):
         stages.update((BASE + " archive package release-checks").split())
     elif lane == "sanitizers":
         stages.update(
-            "build-address build-thread inspect-address inspect-thread undefined-probe".split()
+            (
+                "generate independent-tools python-tools build-address build-thread "
+                "read-address read-thread inspect-address inspect-thread undefined-probe"
+            ).split()
         )
-        counts.update(address=55, thread=55)
+        counts.update(address=197, thread=197)
     elif lane == "corpus":
         stages.update("controls inputs readback requests".split())
         counts.update(directories=3, mirrors=2, simultaneous=2, transactions=4)
@@ -568,8 +571,27 @@ def verify(directory, job, summary, sha=None):
         )
     if lane == "sanitizers":
         checks = read("checks")
+        suites = []
         for name in ("address", "thread"):
             expect(checks[name]["instrumented"] and checks[name]["runtimeLinked"], name)
+            media = checks[name]["readback"]
+            expect(
+                media["cases"] >= 14
+                and media["createOrReplace"] >= 240
+                and media["removals"] >= 12,
+                name + " real media",
+            )
+            suite = {(t["class"], t["test"]) for t in tests[name]["tests"]}
+            expect(
+                {
+                    "testExtendedReadbackOfGeneratedMovies",
+                    "testMovieLocationUpdatesKeepUneditedPrecision",
+                }
+                <= {t for _, t in suite},
+                name + " movie coverage",
+            )
+            suites.append(suite)
+        expect(suites[0] == suites[1], "sanitizers ran different tests")
         expect(
             checks["clangUndefinedControl"]
             and checks["trackedCSourceUnits"] == 0
