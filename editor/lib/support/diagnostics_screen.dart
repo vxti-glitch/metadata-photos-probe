@@ -14,9 +14,32 @@ import 'access_help.dart';
 import 'check_panel.dart';
 import 'diagnostics.dart';
 
-void openSupportPage(BuildContext context, Widget page) =>
-    Navigator.of(context)
-        .push<void>(MaterialPageRoute<void>(builder: (_) => page));
+void openSupportPage(
+  BuildContext context,
+  Widget page, {
+  required Widget from,
+}) {
+  final navigator = Navigator.of(context);
+  final previous = ModalRoute.of(context)?.settings.arguments;
+  if (previous is SettingsOrigin &&
+      previous.page == page.runtimeType &&
+      navigator.canPop()) {
+    navigator.pop();
+    return;
+  }
+  // Linked guides can lead back to each other. Remember the immediate
+  // source without retaining the page or its controller.
+  final title =
+      context.findAncestorWidgetOfExactType<SettingsDestination>()?.title ??
+      'Home';
+  final origin = SettingsOrigin(page: from.runtimeType, title: title);
+  navigator.push<void>(
+    MaterialPageRoute<void>(
+      settings: RouteSettings(arguments: origin),
+      builder: (_) => page,
+    ),
+  );
+}
 
 Future<void> copyError(BuildContext context, String id, String title) async {
   String message;
@@ -133,11 +156,12 @@ class LicenseDetails extends StatelessWidget {
               onTap: controller.busy
                   ? null
                   : () async {
-                      await ZlarpLicenseGate.restore(ctx);
-                      if (ctx.mounted) {
-                        final status = ZlarpLicenseGate.current(ctx);
+                      final status = await ZlarpLicenseGate.restore(ctx);
+                      if (ctx.mounted && ModalRoute.isCurrentOf(ctx) == true) {
+                        final messenger = ScaffoldMessenger.of(ctx);
+                        messenger.removeCurrentSnackBar();
                         if (status?.validAt(DateTime.now()) == true) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
+                          messenger.showSnackBar(
                             SnackBar(
                               content: Text(
                                 status?.reason == 'offline'
@@ -164,6 +188,7 @@ class LicenseDetails extends StatelessWidget {
               onTap: () => openSupportPage(
                 ctx,
                 DiagnosticsSettingsPage(controller: controller),
+                from: this,
               ),
             ),
             SettingsItem(
@@ -279,14 +304,18 @@ class DiagnosticsSettingsPage extends StatelessWidget {
             SettingsItem(
               icon: Icons.help_outline,
               title: 'Help & common questions',
-              onTap: () => openSupportPage(ctx, HelpPage(controller: c)),
+              onTap: () =>
+                  openSupportPage(ctx, HelpPage(controller: c), from: this),
             ),
             if (license != null)
               SettingsItem(
                 icon: Icons.key_rounded,
                 title: 'License & restore',
-                onTap: () =>
-                    openSupportPage(ctx, LicenseDetails(controller: c)),
+                onTap: () => openSupportPage(
+                  ctx,
+                  LicenseDetails(controller: c),
+                  from: this,
+                ),
               ),
             if (c.ready && api is WorkspaceStorage)
               SettingsItem(
@@ -387,6 +416,7 @@ class HelpPage extends StatelessWidget {
             onTap: () => openSupportPage(
               ctx,
               PhotosGuideSettingsPage(controller: controller),
+              from: this,
             ),
           ),
           SettingsItem(
@@ -395,6 +425,7 @@ class HelpPage extends StatelessWidget {
             onTap: () => openSupportPage(
               ctx,
               AppInformationSettingsPage(controller: controller),
+              from: this,
             ),
           ),
           SettingsItem(
@@ -498,7 +529,8 @@ class AppInformationSettingsPage extends StatelessWidget {
             SettingsItem(
               title: 'Installation help & FAQ',
               icon: Icons.help_outline,
-              onTap: () => openSupportPage(ctx, HelpPage(controller: c)),
+              onTap: () =>
+                  openSupportPage(ctx, HelpPage(controller: c), from: this),
             ),
             SettingsItem(
               title: 'Contact support',

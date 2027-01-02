@@ -288,6 +288,7 @@ class ImportHome extends StatelessWidget {
                     ? () => openSupportPage(
                         context,
                         AppInformationSettingsPage(controller: controller),
+                        from: this,
                       )
                     : null,
                 trailing: IconButton(

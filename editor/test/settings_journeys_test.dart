@@ -15,6 +15,7 @@ import 'fake_media_bridge.dart' show fixture;
 
 import 'package:metadata_editor/preferences_screen.dart';
 import 'package:metadata_editor/settings_destinations.dart';
+import 'package:metadata_editor/settings_screen.dart';
 import 'package:metadata_editor/support/diagnostics_screen.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
 
@@ -317,6 +318,114 @@ void main() {
       },
     );
   }
+  for (final index in [0, 3]) {
+    for (final recovering in [false, true]) {
+      journey(
+        'Restore shows the new verification result on screen $index, online $recovering',
+        (t) async {
+          final cached = LicenseAccess(
+            allowed: true,
+            expiresAt: DateTime.now().add(const Duration(hours: 3)),
+            reason: 'offline',
+            condition: 'temporarily_unavailable',
+            retryAfterSeconds: 120,
+            hasStoredKey: true,
+          );
+          const offline = 'No new verification. Using saved access.';
+          const online = 'License verified.';
+          final license = FakeLicenseBridge()
+            ..access = recovering ? cached : active();
+          await open(
+            t,
+            LicenseDetails(controller: c),
+            display: index,
+            license: license,
+          );
+          expect(
+            find.text('Using saved verification'),
+            recovering ? findsOneWidget : findsNothing,
+          );
+          license.access = recovering ? active() : cached;
+          await press(t, k('restoreHere'));
+          await shot(t, 'fresh-result-$recovering-$index');
+          expect(license.refreshes, 2);
+          expect(license.submittedKey, isNull);
+          expect(find.text(recovering ? online : offline), findsOneWidget);
+          expect(find.text(recovering ? offline : online), findsNothing);
+          expect(
+            find.textContaining(
+              'The license service is temporarily unavailable.',
+            ),
+            recovering ? findsNothing : findsOneWidget,
+          );
+          await t.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
+  journey(
+    'A second restore replaces earlier feedback and a refusal leaves no success message',
+    (t) async {
+      final license = FakeLicenseBridge()..access = active();
+      await open(t, LicenseDetails(controller: c), license: license);
+      await press(t, k('restoreHere'));
+      expect(find.text('License verified.'), findsOneWidget);
+      license.access = LicenseAccess(
+        allowed: true,
+        reason: 'offline',
+        hasStoredKey: true,
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      await press(t, k('restoreHere'));
+      expect(find.text('License verified.'), findsNothing);
+      expect(
+        find.text('No new verification. Using saved access.'),
+        findsOneWidget,
+      );
+      license.access = const LicenseAccess(
+        allowed: false,
+        reason: 'not_entitled',
+        hasStoredKey: true,
+      );
+      await press(t, k('restoreHere'));
+      expect(find.text('Subscription inactive'), findsOneWidget);
+      expect(find.byType(SnackBar, skipOffstage: false), findsNothing);
+      expect(license.refreshes, 4);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final pair in [
+    ('License', 'Troubleshooting', 'License & restore'),
+    ('Diagnostics', 'License & restore', 'Troubleshooting'),
+    ('App information', 'Installation help & FAQ', 'Installation help'),
+  ]) {
+    journey(
+      'Returning to ${pair.$1} via its related page preserves a single way back to Settings',
+      (t) async {
+        await open(
+          t,
+          SettingsScreen(controller: c, isTab: true),
+          license: FakeLicenseBridge()..access = active(),
+        );
+        await press(t, find.text(pair.$1));
+        for (var repeat = 0; repeat < 2; repeat++) {
+          await press(t, find.text(pair.$2));
+          expect(find.byTooltip('Back to ${pair.$1}'), findsOneWidget);
+          await press(t, find.text(pair.$3));
+          expect(find.byTooltip('Back to Settings'), findsOneWidget);
+          expect(find.text(pair.$1), findsOneWidget);
+        }
+        await back(t);
+        await shot(t, 'return-${pair.$1.replaceAll(' ', '-')}');
+        expect(find.text('Settings'), findsOneWidget);
+        expect(b.supportEmailOpens, 0);
+        expect(b.updateOpens, 0);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   journey(
     'Failed purchase handoff keeps a selectable URL and canceling license removal preserves access',
     (t) async {
@@ -372,6 +481,7 @@ void main() {
       }.entries) {
         await press(t, find.text(e.key));
         expect(find.text(e.value), findsOneWidget);
+        expect(find.byTooltip('Back to Help & questions'), findsOneWidget);
         await shot(t, e.value.replaceAll(' ', '-'));
         await back(t);
       }

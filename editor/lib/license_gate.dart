@@ -138,9 +138,15 @@ class ZlarpLicenseGate extends StatefulWidget {
           ?.fromActivation ??
       false;
 
-  static Future<void> restore(BuildContext context) async {
+  static Future<LicenseAccess?> restore(BuildContext context) async {
     final gate = context.findAncestorStateOfType<_ZlarpLicenseGateState>();
-    if (gate != null) await gate._check(forceRefresh: true);
+    if (gate == null || gate._busy || gate._suspended) return null;
+    final epoch = gate._epoch;
+    await gate._check(forceRefresh: true);
+    // The inherited value still describes the previous frame until rebuild.
+    return gate.mounted && gate._epoch == epoch && gate._allowed
+        ? gate._access
+        : null;
   }
 
   static Future<void> changeKey(BuildContext context) async {

@@ -9,6 +9,19 @@ import 'workspace/batch_screen.dart';
 import 'workspace/import_feedback.dart';
 import 'media_models.dart';
 
+class SettingsOrigin {
+  const SettingsOrigin({required this.page, required this.title});
+  final Type page;
+  final String title;
+
+  static String backLabel(BuildContext context) {
+    final source = ModalRoute.of(context)?.settings.arguments;
+    return source is SettingsOrigin
+        ? 'Back to ${source.title}'
+        : 'Back to Settings';
+  }
+}
+
 /// A normal grouped Settings destination that keeps the editor mounted beneath it.
 class SettingsDestination extends StatelessWidget {
   const SettingsDestination({
@@ -33,7 +46,7 @@ class SettingsDestination extends StatelessWidget {
       title: Text(title, style: const TextStyle(fontSize: 18)),
       leading: IconButton(
         key: const Key('settingsDestinationBack'),
-        tooltip: 'Back to Settings',
+        tooltip: SettingsOrigin.backLabel(context),
         onPressed: () => Navigator.of(context).pop(),
         icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
       ),
