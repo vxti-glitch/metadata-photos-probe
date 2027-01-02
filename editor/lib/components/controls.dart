@@ -176,17 +176,19 @@ class MainAction extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.busy = false,
+    this.compact = false,
   });
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
   final bool busy;
+  final bool compact;
   @override
   Widget build(BuildContext context) => FilledButton(
     onPressed: busy ? null : onPressed,
     style: FilledButton.styleFrom(
-      minimumSize: const Size(0, 54),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      minimumSize: Size(0, compact ? 48 : 54),
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: compact ? 5 : 14),
       backgroundColor: AppTheme.of(context).button,
       foregroundColor: Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -203,10 +205,10 @@ class MainAction extends StatelessWidget {
           child: Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w600,
-              fontSize: 17,
-              height: 1.24,
+              fontSize: compact ? 16 : 17,
+              height: compact ? 1.2 : 1.24,
               letterSpacing: -.25,
             ),
           ),

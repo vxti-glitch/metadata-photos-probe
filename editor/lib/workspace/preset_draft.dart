@@ -194,9 +194,9 @@ extension _PresetDraft on _MetadataFormState {
               available <
               MediaQuery.textScalerOf(ctx).scale(305).clamp(360, 560);
           return AlertDialog(
-            insetPadding: const EdgeInsets.symmetric(
+            insetPadding: EdgeInsets.symmetric(
               horizontal: 18,
-              vertical: 16,
+              vertical: compact ? 10 : 16,
             ),
             scrollable: true,
             title: compact
@@ -216,7 +216,9 @@ extension _PresetDraft on _MetadataFormState {
                   const Footnote(
                     'Set the offset on supported photo dates. The local clock time stays the same. Video dates stay in UTC.',
                   ),
-                if (zone && !compact) const SizedBox(height: 14),
+                // AlertDialog scales down its padding at large text sizes.
+                // Keep the floating label inside the top of the scroll area.
+                if (compact || zone) const SizedBox(height: 14),
                 TextField(
                   key: const Key('workflowInput'),
                   controller: input,
@@ -225,6 +227,7 @@ extension _PresetDraft on _MetadataFormState {
                     if (failure != null) update(() => failure = null);
                   },
                   decoration: InputDecoration(
+                    isDense: compact,
                     labelText: zone ? 'UTC offset' : 'Copyright',
                     hintText: zone ? '+05:30' : null,
                     error: failure == null

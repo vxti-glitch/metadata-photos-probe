@@ -225,15 +225,25 @@ class _InspectorScreenState extends State<InspectorScreen> {
 
   Future<void> _export(Inspection data, String action) async {
     final lines = data.lines;
+    // The standard sheet handle consumes a full line of the report on a
+    // short landscape screen. Cancel stays alongside the title there.
+    final showHandle =
+        MediaQuery.sizeOf(context).height -
+            MediaQuery.paddingOf(context).vertical >=
+        440;
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      showDragHandle: true,
+      showDragHandle: showHandle,
       builder: (ctx) => SafeArea(
         child: LayoutBuilder(
           builder: (context, limits) {
-            final compact = limits.maxHeight < 440;
+            final compact = !showHandle || limits.maxHeight < 440;
+            final confirmLabel = action == 'copy'
+                ? 'Copy report'
+                : 'Save report to Files';
+            void accept() => Navigator.of(ctx).pop(true);
             final cancel = TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel'),
@@ -241,7 +251,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
             return FractionallySizedBox(
               heightFactor: compact ? 1 : .78,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                padding: EdgeInsets.fromLTRB(18, showHandle ? 0 : 8, 18, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -269,7 +279,7 @@ class _InspectorScreenState extends State<InspectorScreen> {
                             ),
                             if (data.warning case final String warning)
                               Footnote(warning),
-                            const SizedBox(height: 14),
+                            SizedBox(height: compact ? 5 : 14),
                             SelectableText(
                               action == 'json'
                                   ? data.jsonText()
@@ -283,12 +293,11 @@ class _InspectorScreenState extends State<InspectorScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    SizedBox(height: compact ? 5 : 8),
                     MainAction(
-                      label: action == 'copy'
-                          ? 'Copy report'
-                          : 'Save report to Files',
-                      onPressed: () => Navigator.of(ctx).pop(true),
+                      label: confirmLabel,
+                      onPressed: accept,
+                      compact: compact,
                     ),
                     if (!compact) cancel,
                   ],

@@ -97,6 +97,7 @@ void main() {
     List<MediaSession>? files,
     int width = 390,
     double scale = 1,
+    bool? dark,
   }) async {
     final items = files ?? [sample()];
     t.view.devicePixelRatio = 1;
@@ -125,7 +126,9 @@ void main() {
         key: root,
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: width < 360 ? AppTheme.lightTheme() : AppTheme.darkTheme(),
+          theme: (dark ?? (width >= 360))
+              ? AppTheme.darkTheme()
+              : AppTheme.lightTheme(),
           home: Scaffold(
             body: MetadataForm(
               controller: c,
@@ -614,28 +617,52 @@ void main() {
     });
   }
   for (final w in [Workflow.credit, Workflow.timezone]) {
-    testWidgets(
-      'Workflow input and actions remain accessible at double size for ${w.name}',
-      (t) async {
-        await mount(t, width: 320, scale: 2);
-        await choose(t, w);
-        addTearDown(t.view.resetViewInsets);
-        t.view.viewInsets = const FakeViewPadding(bottom: 300);
-        await t.pumpAndSettle();
-        await snap(t, 'keyboard-${w.name}');
-        final edit = find.descendant(
-          of: by('workflowInput'),
-          matching: find.byType(EditableText),
-        );
-        expect(edit.hitTestable(), findsOneWidget);
-        await t.enterText(edit, w == Workflow.timezone ? 'invalid' : '©');
-        await tap(t, 'applyWorkflowInput');
-        await snap(t, 'keyboard-error-${w.name}');
-        expect(by('workflowInput'), findsOneWidget);
-        await touch(t, find.text('Cancel'));
-        expect(api.processes, 0);
-      },
-    );
+    for (final night in [false, true]) {
+      final sampleName = '${w.name}${night ? '-dark' : ''}';
+      testWidgets(
+        'Workflow input and actions remain accessible at double size for $sampleName',
+        (t) async {
+          await mount(t, width: 320, scale: 2, dark: night);
+          await choose(t, w);
+          addTearDown(t.view.resetViewInsets);
+          t.view.viewInsets = const FakeViewPadding(bottom: 300);
+          await t.pumpAndSettle();
+          await snap(t, 'keyboard-$sampleName');
+          final edit = find.descendant(
+            of: by('workflowInput'),
+            matching: find.byType(EditableText),
+          );
+          expect(edit.hitTestable(), findsOneWidget);
+          final name = find.text(
+            w == Workflow.timezone ? 'UTC offset' : 'Copyright',
+          );
+          final viewport = find
+              .ancestor(of: name, matching: find.byType(Scrollable))
+              .first;
+          expect(
+            t.getRect(name).top,
+            greaterThanOrEqualTo(t.getRect(viewport).top),
+          );
+          await t.enterText(edit, w == Workflow.timezone ? 'invalid' : '©');
+          await tap(t, 'applyWorkflowInput');
+          await snap(t, 'keyboard-error-$sampleName');
+          expect(by('workflowInput'), findsOneWidget);
+          final error = find.textContaining(
+            w == Workflow.timezone ? '±HH:MM' : 'ASCII',
+          );
+          final area = t.getRect(viewport);
+          expect(t.getRect(error).top, greaterThanOrEqualTo(area.top - .01));
+          expect(t.getRect(error).bottom, lessThanOrEqualTo(area.bottom + .01));
+          expect(
+            t.getRect(edit).center.dy,
+            inInclusiveRange(area.top, area.bottom),
+          );
+          expect(by('applyWorkflowInput').hitTestable(), findsOneWidget);
+          await touch(t, find.text('Cancel'));
+          expect(api.processes, 0);
+        },
+      );
+    }
   }
   for (final (w, message) in [
     (Workflow.timezone, 'Choose a photo'),

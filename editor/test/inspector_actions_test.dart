@@ -629,6 +629,17 @@ void main() {
           );
           final notice = t.getRect(find.textContaining('filename and any'));
           expect(notice.bottom, lessThanOrEqualTo(viewport.bottom));
+          final content = t.getTopLeft(find.byType(SelectableText).last);
+          expect(
+            viewport.bottom - content.dy,
+            greaterThanOrEqualTo(2 * 13.5 * 1.45 * (display == 1 ? 1 : 2.2)),
+            reason: 'Show the first JSON property, not only its opening brace.',
+          );
+          expect(find.text('Cancel').hitTestable(), findsOneWidget);
+          expect(
+            find.text('Save report to Files').hitTestable(),
+            findsOneWidget,
+          );
           await hit(t, find.text('Cancel'));
           expect(docs.exports, isEmpty);
           await menu(t, 'Export text');

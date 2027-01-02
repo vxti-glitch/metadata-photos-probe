@@ -246,8 +246,8 @@ void main() {
       );
       await present(tester, pin: p, imperial: true);
       await see(field('altitude'));
-      await press(find.byKey(const Key('applyPin')));
       await shot('range');
+      await press(find.byKey(const Key('applyPin')));
       expect(change?.place?.toMap(), p.toMap());
     },
   );

@@ -74,6 +74,7 @@ class MetadataField {
 
   String? encodingIssue(String text, {required bool image}) {
     if (image && asciiInPhotos && text.codeUnits.any((n) => n > 127)) {
+      if (key == 'copyright') return 'Use ASCII, e.g. (C) Name.';
       return '$label in photos uses ASCII. Use basic letters, numbers and punctuation or keep the original.';
     }
     return null;

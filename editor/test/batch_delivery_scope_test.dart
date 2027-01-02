@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/metadata_form.dart';
 import 'package:metadata_editor/media_models.dart';
@@ -43,7 +44,9 @@ void main() {
       RepaintBoundary(
         key: key,
         child: MaterialApp(
-          theme: ThemeData(platform: TargetPlatform.iOS),
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme(),
+          darkTheme: AppTheme.darkTheme(),
           home: Scaffold(
             body: SafeArea(
               child: MetadataForm(
