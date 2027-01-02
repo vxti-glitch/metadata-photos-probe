@@ -227,6 +227,9 @@ void main() {
       await shot(t, 'catalog');
       await press(t, key('profileBrand'));
       await shot(t, 'brands');
+      expect(find.text('A'), findsOneWidget);
+      expect(find.text('1 camera model'), findsWidgets);
+      expect(find.text('1 camera models'), findsNothing);
       await press(t, find.text('Apple').last);
       await press(t, key('searchModels'));
       await t.enterText(find.byType(TextField).last, 'iPhone 15 Pro Max');

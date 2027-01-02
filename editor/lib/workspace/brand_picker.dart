@@ -12,35 +12,27 @@ class _BrandPickerSheet extends StatelessWidget {
   final String? selectedBrand;
   final List<CameraProfile>? profiles;
 
-  String _brandGlyph(String brand) {
-    switch (brand.toLowerCase()) {
-      case 'apple':
-        return '';
-      case 'google':
-        return 'G';
-      case 'samsung':
-        return 'S';
-      default:
-        return brand.isNotEmpty ? brand.substring(0, 1).toUpperCase() : '?';
-    }
-  }
+  String _brandGlyph(String brand) =>
+      brand.isEmpty ? '?' : brand.characters.first.toUpperCase();
 
   String _brandSubtitle(String brand) {
     final count = profiles?.where((p) => p.brand == brand).length;
-    if (brand.toLowerCase() == 'apple') {
-      return count != null
-          ? '$count researched iPhone models'
-          : 'Apple iPhone models';
-    } else if (brand.toLowerCase() == 'google') {
-      return count != null
-          ? '$count Pixel phone models'
-          : 'Google Pixel models';
-    } else if (brand.toLowerCase() == 'samsung') {
-      return count != null
-          ? '$count Galaxy S-series models'
-          : 'Samsung Galaxy models';
+    final name = brand.toLowerCase();
+    if (count == null) {
+      return switch (name) {
+        'apple' => 'Apple iPhone models',
+        'google' => 'Google Pixel models',
+        'samsung' => 'Samsung Galaxy models',
+        _ => '$brand models',
+      };
     }
-    return count != null ? '$count camera models' : '$brand models';
+    final family = switch (name) {
+      'apple' => 'researched iPhone',
+      'google' => 'Pixel phone',
+      'samsung' => 'Galaxy S-series',
+      _ => 'camera',
+    };
+    return '$count $family ${count == 1 ? 'model' : 'models'}';
   }
 
   @override
