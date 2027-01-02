@@ -18,6 +18,7 @@ import 'package:metadata_editor/media_bridge.dart';
 import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/delivery.dart';
+import 'package:metadata_editor/workspace/filenames.dart';
 
 Future<void> driveDisposableApp(String phase, String root) async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
@@ -609,7 +610,7 @@ class _Drive {
           restored.processing?.outputDigest == prior.outputDigest &&
           restored.previous.single.id == next.id &&
           restored.processing?.needsRecheck == false &&
-          c.sessions.length == 11 &&
+          c.sessions.length == 13 &&
           c.selected == null &&
           c.queue.isEmpty &&
           c.unconfirmedSaves.isEmpty &&
@@ -773,19 +774,134 @@ class _Drive {
     await driver.pump(settle);
   }
 
+  Future<void> chooseNaming(String label) async {
+    await waitFor(() => key('nameStyle').evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 580));
+    await tap('nameStyle');
+    await driver.pump(const Duration(milliseconds: 630));
+    await tap('select-style', finder: find.text(label).last);
+    await driver.pump(const Duration(milliseconds: 630));
+    await tap('saveNames');
+    await waitFor(() => !c.busy && key('nameStyle').evaluate().isEmpty);
+    await driver.pump(const Duration(milliseconds: 540));
+  }
+
+  Future<void> setDefaultNames(NamingStyle choice) async {
+    await tap('openSettings');
+    await tap('editingDefaults');
+    await tap('defaultNames');
+    await chooseNaming(choice.label);
+    await waitFor(() => c.preferences.names.style == choice);
+    await tap('settingsDestinationBack');
+    await tap('settingsBackButton');
+    await waitFor(() => key('browseFiles').hitTestable().evaluate().isNotEmpty);
+  }
+
+  Future<void> repairBatchName() async {
+    await waitFor(
+      () => !c.busy && key('repairNames').hitTestable().evaluate().length == 1,
+    );
+    check(key('processCopy').evaluate().isEmpty && c.isBatchMode, 'held-names');
+    await shot('invalid-name');
+    await tap('repairNames');
+    await waitFor(
+      () => find
+          .textContaining('Use a shorter name without paths')
+          .evaluate()
+          .isNotEmpty,
+    );
+    await shot('remedy');
+    await chooseNaming(NamingStyle.camera.label);
+    await tap('undoEdit');
+    await waitFor(() => key('repairNames').evaluate().length == 1);
+    await tap('redoEdit');
+    await waitFor(() => key('primaryeditAction').evaluate().length == 1);
+    check(
+      c.preferences.names.style == NamingStyle.original,
+      'preserved-default',
+    );
+    await shot('repaired');
+  }
+
+  Future<void> stageOneException() async {
+    final first = c.sessions.singleWhere((s) => s.displayName == 'Pair..A.png');
+    await tap('open-file', finder: key('reviewFile-${first.id}'));
+    await driver.pump(const Duration(milliseconds: 500));
+    await tap('customize', finder: key('editFile-${first.id}'));
+    await waitFor(() => key('useExceptions').evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 500));
+    final search = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.hintText == 'Find a field',
+    );
+    Future<void> type(Finder field, String text, String stageName) async {
+      await tap(stageName, finder: field);
+      await driver.pump(const Duration(milliseconds: 420));
+      final input = driver.state<EditableTextState>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      input.updateEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        ),
+      );
+      await driver.pump(const Duration(milliseconds: 370));
+      check(input.widget.controller.text == text, 'typed-$stageName');
+      await shot('$stageName-typing');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await driver.pump(const Duration(milliseconds: 500));
+    }
+
+    await type(search, 'ISO', 'field-search');
+    await tap('exceptionMode-iso');
+    await driver.pump(const Duration(milliseconds: 580));
+    await tap('set-iso', finder: find.text('Set value').last);
+    await driver.pump(const Duration(milliseconds: 580));
+    final field = key('exceptionValue-iso');
+    await type(field, '65536', 'out-of-range');
+    await tap('useExceptions');
+    await waitFor(
+      () => find.textContaining('ISO must be between').evaluate().isNotEmpty,
+    );
+    await shot('invalid-iso');
+    await type(field, '2101', 'correct-iso');
+    await tap('useExceptions');
+    await waitFor(
+      () =>
+          key('useExceptions').evaluate().isEmpty &&
+          !c.busy &&
+          find.textContaining(' · Custom').evaluate().length == 1,
+    );
+    await shot('exception-review');
+    await tap('returnToEdit');
+    await waitFor(() => find.text('1 file customized').evaluate().isNotEmpty);
+    await shot('exception-scope');
+    await tap('primaryeditAction');
+    await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
+    check(
+      find.textContaining(' · Custom').evaluate().length == 1,
+      'only-one-exception',
+    );
+    await shot('rechecked-exception');
+  }
+
   Future<void> repeatedBatches() async {
     final delayed = c.bridge as _DelayedReply;
     final all = <String>{for (final s in c.sessions) s.id};
     final archive = <Map<String, Object?>>[];
-    for (final group in ['odd', 'conflict', 'clock']) {
+    for (final group in ['odd', 'conflict', 'custom', 'clock']) {
+      final custom = group == 'custom';
+      if (custom) await setDefaultNames(NamingStyle.original);
       final cancel = group == 'conflict';
       final count = cancel ? 4 : 2;
-      final sink = group == 'clock'
+      final sink = custom
+          ? 'individual'
+          : group == 'clock'
           ? 'timed'
           : cancel
           ? 'saved'
           : 'copies';
-      final theme = cancel ? 'dark' : 'light';
+      final theme = cancel || custom ? 'dark' : 'light';
       final start = delayed.committed;
       final started = all.length;
       stage('import-$group');
@@ -795,8 +911,11 @@ class _Drive {
         () =>
             !c.busy &&
             c.sessions.length == started + count &&
-            key('primaryeditAction').evaluate().isNotEmpty,
+            key(custom ? 'repairNames' : 'primaryeditAction')
+                .evaluate()
+                .isNotEmpty,
       );
+      if (custom) await repairBatchName();
       check(
         c.isBatchMode && c.pendingImport == null && c.selected != null,
         'new-$group',
@@ -822,6 +941,7 @@ class _Drive {
       await tap('primaryeditAction');
       await waitFor(() => key('primaryreviewAction').evaluate().isNotEmpty);
       await shot('$group-review');
+      if (custom) await stageOneException();
       final held = Completer<void>();
       final release = Completer<void>();
       if (cancel) {
@@ -985,10 +1105,11 @@ class _Drive {
       await shot('$group-saved');
       await goHome();
       await shot('$group-home');
+      if (custom) await setDefaultNames(NamingStyle.camera);
     }
     check(
-      archive.length == 8 &&
-          c.sessions.length == 11 &&
+      archive.length == 10 &&
+          c.sessions.length == 13 &&
           c.appearance == 'light' &&
           !c.hasWorkToResume,
       'batch-series',

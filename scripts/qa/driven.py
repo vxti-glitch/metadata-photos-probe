@@ -125,6 +125,12 @@ def corpus(root, *, total=50):
             case = f"{dest}/{name}"
             shutil.copyfile(root / name, root / case)
             original[case] = m.digest(root / case)
+    # A real import with a deliberately invalid *output* basename, followed
+    # by an ISO change on that source only. Keep raw data on the runner.
+    (root / "custom").mkdir()
+    for src, target in [("blue.png", "Pair..A.png"), ("slim.png", "Pair-B.png")]:
+        shutil.copyfile(root / src, root / "custom" / target)
+        original["custom/" + target] = m.digest(root / "custom" / target)
     # Two independent time bases. The visible order is stable in the
     # disposable picker, so the second file receives another ten seconds.
     (root / "clock").mkdir()
@@ -589,17 +595,45 @@ def checked_shift(r, originals, tags):
     }
 
 
+def check_custom_pair(multi, originals):
+    rows = [r for r in multi if r["group"] == "custom"]
+    left, right = (
+        originals["custom/" + name] for name in ("Pair..A.png", "Pair-B.png")
+    )
+    require(
+        left != right
+        and len(rows) == 2
+        and {r["source"] for r in rows} == {left, right},
+        "missing file-specific input",
+    )
+    require(
+        all(r["kind"] == "png" for r in rows)
+        and len({r["name"].upper() for r in rows}) == 2,
+        "duplicate repaired name",
+    )
+    by_source = {r["source"]: r["patch"]["values"] for r in rows}
+    a, b = by_source[left], by_source[right]
+    require(a["iso"] == 2101 and 40 <= b["iso"] <= 1000, "ISO changed on wrong input")
+    require(a == dict(b, iso=2101), "non-target field changed in custom pair")
+
+
 def separate_batches(multi, originals, manifests, workspace, root):
     inputs = []
     require(
-        [r["group"] for r in multi] == ["odd"] * 2 + ["conflict"] * 4 + ["clock"] * 2,
+        [r["group"] for r in multi]
+        == ["odd"] * 2 + ["conflict"] * 4 + ["custom"] * 2 + ["clock"] * 2,
         "wrong consecutive batches",
     )
     for label in ("plan", "processing"):
         require(
-            len({r[label] for r in multi if r[label]}) == 8, "reused plan or output"
+            len({r[label] for r in multi if r[label]}) == 10, "reused plan or output"
         )
-    for group, sink in (("odd", "copies"), ("conflict", "saved"), ("clock", "timed")):
+    for group, sink in (
+        ("odd", "copies"),
+        ("conflict", "saved"),
+        ("custom", "individual"),
+        ("clock", "timed"),
+    ):
         rows = [r for r in multi if r["group"] == group]
         require(
             Counter(r["source"] for r in rows)
@@ -631,12 +665,22 @@ def separate_batches(multi, originals, manifests, workspace, root):
             copy = m.local(root / sink, r["name"], r["digest"])
             inputs.append((r, source, copy))
     tags = m.independent_tags([p for _, a, b in inputs for p in (a, b)])
+    check_custom_pair(multi, originals)
     profiles = {}
     fields = 0
     conflicting = 0
     for r, a, b in inputs:
         clock = r["group"] == "clock"
-        profile = checked_shift(r, originals, tags[a]) if clock else v.validate_plan(r)
+        custom = r["group"] == "custom"
+        amended = custom and r["source"] == originals["custom/Pair..A.png"]
+        profile = (
+            checked_shift(r, originals, tags[a])
+            if clock
+            else v.validate_plan(r, expected_iso=2101 if amended else None)
+        )
+        if custom:
+            # Compared individually by source digest, including the ISO scope.
+            del profile["iso"]
         require(
             profile == profiles.setdefault(r["group"], profile), "shared values drifted"
         )
@@ -673,8 +717,10 @@ def separate_batches(multi, originals, manifests, workspace, root):
         fields += len(values)
     require(conflicting == 1, "missing date control")
     return dict(
-        batches=3,
-        files=8,
+        batches=4,
+        files=10,
+        repaired=2,
+        customized=1,
         shifted=4,
         removed=2,
         alternateLens=2,
@@ -733,7 +779,7 @@ def verify_series(private, root, workspace):
             for key, body in db.execute("SELECT id,body FROM manifests")
         }
     require(
-        set(manifests) == {r["id"] for r in records + multi} and len(manifests) == 11,
+        set(manifests) == {r["id"] for r in records + multi} and len(manifests) == 13,
         "unexpected project",
     )
     expected_sources = {
@@ -865,8 +911,8 @@ def verify_series(private, root, workspace):
             preserved=True,
         )
     report["readback"] = dict(
-        files=12,
-        media=12,
+        files=len(records) + len(multi),
+        media=len(records) + len(multi),
         versionRestored=True,
         rejected=2,
         workflows=results,

@@ -369,6 +369,32 @@ class DriverEvents(unittest.TestCase):
                 (2, 2, 2, 1),
             )
 
+    def test_custom_pair_rejects_mixed_up_or_missing_overrides(self):
+        originals = {"custom/Pair..A.png": "a", "custom/Pair-B.png": "b"}
+
+        def row(source, iso, *, lens=24, name=None):
+            return dict(
+                source=source,
+                kind="png",
+                group="custom",
+                name=name or source + ".PNG",
+                patch={"values": {"iso": iso, "focalLength35mm": lens}},
+            )
+
+        a, b = row("a", 2101), row("b", 388)
+        driven.check_custom_pair([b, a], originals)
+        for bad in [
+            [a, a],
+            [b],
+            [row("a", 388), b],
+            [a, row("b", 2101)],
+            [row("a", 388), row("b", 2101)],
+            [a, row("b", 388, lens=13)],
+            [a, row("b", 388, name="a.png")],
+        ]:
+            with self.assertRaises(ValueError):
+                driven.check_custom_pair(bad, originals)
+
     def test_live_driver_and_invalid_widget_keys(self):
         controller.check_driver_events(
             (local.EDITOR / "test/qa/driven.dart").read_text(encoding="utf-8")

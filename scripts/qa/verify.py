@@ -125,7 +125,7 @@ def filename_matches(name, *, sequential):
     return re.fullmatch(stem + r"\.(JPEG|JPG|HEIC|PNG|MOV|MP4)", name) is not None
 
 
-def validate_plan(row, *, sequential=False):
+def validate_plan(row, *, sequential=False, expected_iso=None):
     patch = row["patch"]
     values = patch["values"]
     need(not patch["removals"], "unexpected field removal for this test")
@@ -143,9 +143,13 @@ def validate_plan(row, *, sequential=False):
         and "6.765mm" in values["lensModel"],
         "wrong main lens",
     )
-    need(
-        40 <= values["iso"] <= 1000 and int(values["iso"]) == values["iso"], "ISO range"
-    )
+    iso = values["iso"]
+    # Manual input is serialized by Dart as a quotient, generated ISO as an int.
+    need(type(iso) in (float, int) and float(iso).is_integer(), "nonintegral ISO")
+    if expected_iso is not None:
+        need(iso == expected_iso, "file-specific ISO")
+    else:
+        need(40 <= iso <= 1000, "ISO range")
     need(
         any(
             abs(values["exposureTime"] - 1.0 / s) < 1e-14

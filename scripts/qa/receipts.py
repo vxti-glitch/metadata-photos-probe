@@ -858,7 +858,7 @@ def verify(directory, job, summary, sha=None):
             )
         if mode == "Workflows":
             expect(
-                result["files"] == result["media"] == 12
+                result["files"] == result["media"] == 14
                 and result["versionRestored"] is True
                 and [row[1] for row in c["workflows"]["events"]].count(
                     "check-typed-clock"
@@ -868,8 +868,17 @@ def verify(directory, job, summary, sha=None):
                 and result["workflows"]["reopen"]["alreadyAbsent"] == 4
                 and result["workflows"]["removal"]["removed"] == 1
                 and result["workflows"]["reopen"]["fields"] == 1
-                and result["repeated"]["files"] == 8
-                and result["repeated"]["fields"] >= 130
+                and result["repeated"]["files"] == 10
+                and result["repeated"]["batches"] == 4
+                and result["repeated"]["fields"] >= 170
+                and result["repeated"]["repaired"] == 2
+                and result["repeated"]["customized"] == 1
+                and {
+                    "check-held-names",
+                    "check-preserved-default",
+                    "check-only-one-exception",
+                    "view-invalid-iso",
+                }.issubset({row[1] for row in c["workflows"]["events"]})
                 and result["repeated"]["shifted"] == 4
                 and result["repeated"]["removed"] == 2
                 and result["repeated"]["alternateLens"] == 2
