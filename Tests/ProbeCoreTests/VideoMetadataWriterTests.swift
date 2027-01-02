@@ -937,6 +937,7 @@ final class VideoMetadataWriterTests: XCTestCase {
             try MoviePlaybackEvidence.checks(source: source, copy: copy, patch: patch)
                 .filter { $0.name == "movie playback tables" }.map(\.status)
         }
+        XCTAssertEqual(try proof(source, MetadataPatch()), [.passed])
         XCTAssertEqual(try proof(output, remove), [.passed])
         XCTAssertEqual(try proof(output, MetadataPatch()), [.failed])
         XCTAssertEqual(try proof(output, MetadataPatch(removals: ["make"])), [.failed])
@@ -1783,7 +1784,7 @@ final class VideoMetadataWriterTests: XCTestCase {
         let hasMetadata = userData != nil || trackUserData != nil || mediaUserData != nil
         let dates = hasMetadata ? Data(repeating: 0, count: 12) : Data()
         let handler = box("hdlr", word(0) + word(0) + Data(mediaHandler.utf8) + Data(repeating: 0, count: 12))
-        let media = minf + handler + (mediaMeta ?? Data()) + (mediaUserData.map { box("udta", $0) } ?? Data())
+        let media = (hasMetadata ? box("mdhd", dates) : Data()) + minf + handler + (mediaMeta ?? Data()) + (mediaUserData.map { box("udta", $0) } ?? Data())
         let track = box("trak", box("tkhd", dates) + box("mdia", media) + (trackUserData.map { box("udta", $0) } ?? Data()) + (trackMeta ?? Data()))
         let tracks = (0..<max(1, videoTrackCount)).reduce(into: Data()) { result, _ in result.append(track) }
         return ftyp + mdat + box("moov", box("mvhd", dates) + tracks + (userData.map { box("udta", $0) } ?? Data()))
