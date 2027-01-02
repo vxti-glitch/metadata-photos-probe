@@ -1,6 +1,6 @@
 {
   "flutter": "5fc346839b5d0eef006ed8404392afb4dfae428d",
-  "revision": "00befee77bf81811af29219735044546453b236a",
+  "revision": "572ae3e8da4c6173c53f6c3a5047f552f73ec90f",
   "rgba": {
     "activation-dark": "319087623af6808568d4dec1e45fdfe4a57c79b45f6e7d09f5d09692bd9d4915",
     "activation-light": "157318ff0797e2c45eaed1313de111deea51231f879f8f76f2c34d30d4ef097c",
@@ -36,8 +36,8 @@
     "preset-library-light": "1b848a59df0e54d1a1325c8e4ec2a02665980078566da6070f4c5b52b065113f",
     "privacy-dark": "33783ab6076124966ab9070a38ad6263d05203fc3aef8ab3bbf34153b297fc05",
     "privacy-light": "0c5975c32cbd48ea467d31835c4a04c0e63db1f22f1626e6fdd16f64f155834e",
-    "recovery-dark": "0d8c35b332dfed3c148c87990baebf508b4fa48d1f7986c241adac03baa462ae",
-    "recovery-light": "8e1c40d61e7f610460c4547ca5c8cd54e075f96cbc8bc59b2d81c6ca8861e002",
+    "recovery-dark": "963bc2d93dcb6cd12a58dbc91776f794ebf6d6694d1031d00045ae3329bd1095",
+    "recovery-light": "6d5b97ffdaf851eaa02438de326fa13c2d8226f1db23596387d39c2c63b403c0",
     "resume-dark": "07e697c369fc5fc9af8c49f61844db94599694dd40251dccc29e9ee0330eee1b",
     "resume-light": "fb9432982a715e5ad524b6549b327f99eb001efdc9508ecff12681d1e2a9429f",
     "retention-dark": "848b5efe96561500a9692d49a6b7a10acf40d360fd0ae74fb4184b9fa7665d8c",
