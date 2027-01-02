@@ -418,15 +418,22 @@ class Windows:
     def invoke(self, stage, command, cwd=ROOT, timeout=450, **kwargs):
         log = self.folder / (stage + ".log")
         with log.open("xb") as f:
-            result = subprocess.run(
+            with subprocess.Popen(
                 list(map(str, command)),
                 cwd=cwd,
                 env=dict(self.env, **kwargs),
                 creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
                 stdout=f,
                 stderr=subprocess.STDOUT,
-                timeout=timeout,
-            )
+            ) as result:
+                try:
+                    pc_budget.observe(
+                        result, timeout, self.stages[stage].setdefault("pcDuring", {})
+                    )
+                except BaseException:
+                    if result.poll() is None:
+                        result.kill()
+                    raise
         self.stages[stage]["code"] = result.returncode
         return log.read_text(encoding="utf-8-sig", errors="replace")
 
@@ -454,7 +461,8 @@ class Windows:
                 *files,
             ],
             EDITOR,
-            1200,
+            # A serial ordinary run can exceed twenty minutes on a busy PC.
+            3600 if name == "ordinary" else 1800,
             **extra,
         )
         cases, ok = flutter_cases(events)
@@ -615,7 +623,14 @@ class Windows:
             ) as error:
                 stage["error"] = str(error)[:280]
             stage["seconds"] = round(time.monotonic() - start, 2)
-            stage["pcEnd"] = pc_budget.sample()
+            try:
+                stage["pcEnd"] = pc_budget.drained(name)
+            except (RuntimeError, OSError) as err:
+                stage.update(passed=False, error=str(err)[:280])
+                save(self.receipt, self.report)
+                # Do not start another stage over a stuck descendant. The
+                # controller's own job handle bounds the remaining processes.
+                raise
             save(self.receipt, self.report)
             print(
                 "Windows",

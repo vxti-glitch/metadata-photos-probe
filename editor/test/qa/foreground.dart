@@ -11,6 +11,7 @@ import 'visual_windows.dart' show loadAssets;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadAssets);
   for (final dark in [true, false]) {
     for (final (size, padding, scale) in [
       (const Size(375, 667), const FakeViewPadding(top: 20), 1.0),
@@ -20,7 +21,6 @@ void main() {
       testWidgets('Installation help at $size, scale $scale, dark $dark', (
         tester,
       ) async {
-        await tester.runAsync(loadAssets);
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         tester.view.padding = padding;

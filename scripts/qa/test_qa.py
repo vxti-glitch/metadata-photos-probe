@@ -59,6 +59,51 @@ class PcBudget(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ordinary"):
                 pc_budget.ready("ordinary", limit=0)
 
+    def test_wait_for_a_helper_and_never_overlap_a_stuck_one(self):
+        with (
+            patch.object(
+                pc_budget,
+                "sample",
+                side_effect=[{"activeProcesses": 2}, {"activeProcesses": 1}],
+            ),
+            patch.object(pc_budget.time, "sleep") as pause,
+        ):
+            self.assertEqual(pc_budget.drained("visual")["activeProcesses"], 1)
+            pause.assert_called_once()
+        with patch.object(pc_budget, "sample", return_value={"activeProcesses": 3}):
+            self.assertRaisesRegex(
+                RuntimeError, "after visual", pc_budget.drained, "visual", 0
+            )
+
+    def test_busy_ram_and_slow_child_recorded_without_sampling_unrelated_programs(self):
+        from subprocess import TimeoutExpired
+        from unittest.mock import Mock
+
+        child = Mock()
+        metrics = {}
+        first = dict(availableMiB=1897, commitFreeMiB=4000, activeProcesses=9)
+        last = dict(availableMiB=4100, commitFreeMiB=3300, activeProcesses=2)
+        child.wait.side_effect = [TimeoutExpired("test", 5), 0]
+        with patch.object(pc_budget, "sample", side_effect=[first, last]):
+            pc_budget.observe(child, 30, metrics)
+        self.assertEqual(
+            metrics, dict(samples=2, availableMiB=1897, commitFreeMiB=3300, maxActive=9)
+        )
+        with (
+            patch.object(
+                pc_budget,
+                "sample",
+                side_effect=[first, last, last | {"commitFreeMiB": 3328}],
+            ),
+            patch.object(pc_budget.time, "sleep") as pause,
+        ):
+            self.assertEqual(pc_budget.ready("visual")["availableMiB"], 4100)
+            # 3300 MiB spare commit is still 28 MiB below the required floor.
+            self.assertEqual(pause.call_count, 2)
+        child.poll.return_value = None
+        with patch.object(pc_budget, "sample", return_value={}):
+            self.assertRaises(TimeoutExpired, pc_budget.observe, child, 0, {})
+
     def test_one_flutter_worker_with_coverage(self):
         with TemporaryDirectory() as d:
             session = local.Windows(Path(d), "Quick", {}, True)

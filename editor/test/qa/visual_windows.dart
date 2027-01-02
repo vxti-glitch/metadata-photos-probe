@@ -1,4 +1,4 @@
-// Flutter · qualification_views_test.dart · offline screenshot harness, never packaged
+// Flutter · visual_windows.dart · offline screenshot harness, never packaged
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:convert';
@@ -283,6 +283,10 @@ void main() {
       !Platform.environment.containsKey("EDITOR_QA_OUTPUT")) {
     throw StateError('Set EDITOR_QA_OUTPUT on Windows before rendering.');
   }
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // Font registration is process-wide in a Flutter test suite. Repeating it
+  // for every view retains another set of typefaces until the engine exits.
+  setUpAll(loadAssets);
   late GlobalKey boundary;
   Future<void> snap(WidgetTester tester, String name) async {
     await tester.pumpAndSettle();
@@ -348,13 +352,16 @@ void main() {
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final ok = await tester.runAsync(() async {
       final im = await node.toImage(pixelRatio: 2.0);
-      final data = (await im.toByteData(format: ui.ImageByteFormat.png))!;
-      final output = Directory('${root.path}/render')
-        ..createSync(recursive: true);
-      await File('${output.path}/$name.png')
-          .writeAsBytes(data.buffer.asUint8List());
-      im.dispose();
-      return true;
+      try {
+        final data = (await im.toByteData(format: ui.ImageByteFormat.png))!;
+        final output = Directory('${root.path}/render')
+          ..createSync(recursive: true);
+        await File('${output.path}/$name.png')
+            .writeAsBytes(data.buffer.asUint8List());
+        return true;
+      } finally {
+        im.dispose();
+      }
     });
     expect(ok, true);
   }
@@ -428,7 +435,6 @@ void main() {
         addTearDown(tester.view.resetViewPadding);
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        await tester.runAsync(loadAssets);
         tester.platformDispatcher.platformBrightnessTestValue = theme == 'dark'
             ? Brightness.dark
             : Brightness.light;
@@ -538,11 +544,19 @@ void main() {
               bytes,
               targetWidth: 408,
             );
-            final image = (await codec.getNextFrame()).image;
-            final data = await image.toByteData(format: ui.ImageByteFormat.png);
-            codec.dispose();
-            image.dispose();
-            return data!.buffer.asUint8List();
+            try {
+              final image = (await codec.getNextFrame()).image;
+              try {
+                final data = await image.toByteData(
+                  format: ui.ImageByteFormat.png,
+                );
+                return data!.buffer.asUint8List();
+              } finally {
+                image.dispose();
+              }
+            } finally {
+              codec.dispose();
+            }
           });
         }
         final c = EditorController(b);

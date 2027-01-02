@@ -122,14 +122,50 @@ def sample():
     return stats
 
 
+def drained(stage, limit=45):
+    """Only the controller should remain after its CLI and any helpers exit."""
+    begin = time.monotonic()
+    while True:
+        info = sample()
+        if info.get("activeProcesses", 1) <= 1:
+            return info
+        if time.monotonic() - begin >= limit:
+            raise RuntimeError("QA child still running after " + stage)
+        time.sleep(0.5)
+
+
+def observe(process, timeout, metrics):
+    """Sample the job, including all descendants. Collect no private process data."""
+    deadline = time.monotonic() + timeout
+    while True:
+        info = sample()
+        if info:
+            metrics["samples"] = metrics.get("samples", 0) + 1
+            for name in ("availableMiB", "commitFreeMiB"):
+                metrics[name] = min(info[name], metrics.get(name, info[name]))
+            metrics["maxActive"] = max(
+                metrics.get("maxActive", 0), info.get("activeProcesses", 0)
+            )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if process.poll() is not None:
+                return
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        try:
+            process.wait(timeout=min(5.0, remaining))
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def ready(stage, limit=1800):
     """Back off before a heavy stage without counting wait as test time."""
     begin = time.monotonic()
     minimum = (
-        1792
+        2304
         if stage
         in ("ordinary", "stress", "detail", "matrix", "visual", "analysis", "quick")
-        else 640
+        else 896
     )
     warned = False
     while True:

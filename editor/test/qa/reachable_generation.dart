@@ -11,6 +11,7 @@ import 'visual_windows.dart' show loadAssets;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadAssets);
   for (final dark in [true, false]) {
     for (final (size, safe, scale) in [
       (const Size(393, 852), const FakeViewPadding(top: 54, bottom: 28), 1.0),
@@ -25,7 +26,6 @@ void main() {
       (const Size(667, 375), const FakeViewPadding(), 1.5),
     ]) {
       testWidgets('Reroll at $size scale=$scale dark=$dark', (tester) async {
-        await tester.runAsync(loadAssets);
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         tester.view.padding = safe;
