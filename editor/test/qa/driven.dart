@@ -1763,6 +1763,79 @@ class _Drive {
     throw TimeoutException('Process not interrupted');
   }
 
+  // On restart only the interrupted commit has been read back in this
+  // process. Enter through Settings and recheck its three older siblings
+  // without asking for permission to save or launching a second edit.
+  Future<void> reviewRestoredCopies() async {
+    final ready = c.completedCopies;
+    final outputs = {for (final s in ready) s.id: s.processing!.id};
+    final attempts = [for (final row in c.queue) row.attempt];
+    final receipts = c.receipts.length;
+    check(
+      ready.length == 4 &&
+          ready.where((s) => s.processing!.needsRecheck).length == 3,
+      'deferred-readback',
+    );
+    await tap('openSettings');
+    await tap('localProjectsRow');
+    await waitFor(
+      () => key('resumeStoredBatch').hitTestable().evaluate().length == 1,
+    );
+    await shot('projects-resume');
+    await tap('resumeStoredBatch');
+    await waitFor(
+      () => key('exportReadyBatchCopies').hitTestable().evaluate().length == 1,
+    );
+    await shot('reopened-results');
+    check(
+      c.batchSelection.length == 50 &&
+          find.text('Check copies').evaluate().length == 1 &&
+          find.textContaining('Check before saving').evaluate().isNotEmpty,
+      'pending-results',
+    );
+    await tap('exportReadyBatchCopies');
+    await waitFor(
+      () => find.text('Check selected copies').evaluate().isNotEmpty,
+    );
+    await shot('before-recheck');
+    await tap('deliverSelection');
+    await waitFor(
+      () =>
+          !c.busy &&
+          c.completedCopies.every((s) => !s.processing!.needsRecheck) &&
+          find.text('Check selected copies').evaluate().isEmpty,
+    );
+    await shot('after-recheck');
+    final checked = c.completedCopies;
+    final button =
+        key('deliverSelection').evaluate().single.widget as MainAction;
+    check(
+      checked.length == 4 &&
+          checked.every((s) => outputs[s.id] == s.processing!.id) &&
+          (!checked.any((s) => s.processing!.integrity.needsAcknowledgment) ||
+              button.onPressed == null) &&
+          c.receipts.length == receipts &&
+          c.queueWaitingCount == 46 &&
+          c.queueCompletedCount == 4 &&
+          c.queue.asMap().entries.every(
+            (e) => attempts[e.key] == e.value.attempt,
+          ),
+      'readback-without-save',
+    );
+    Navigator.of(key('deliverSelection').evaluate().single).pop();
+    await waitFor(() => key('backToHome').hitTestable().evaluate().length == 1);
+    await driver.pump(const Duration(milliseconds: 480));
+    check(
+      find.text('Check copies').evaluate().isEmpty &&
+          key('acknowledgeBatchExport')
+              .evaluate()
+              .every((e) => (e.widget as CheckboxListTile).value == false),
+      'fresh-review',
+    );
+    await tap('backToHome');
+    await waitFor(() => c.selected == null && !c.isBatchMode);
+  }
+
   Future<void> recover() async {
     check(
       c.defaultPreset?.favorite == true &&
@@ -1805,6 +1878,8 @@ class _Drive {
           c.queueAttentionCount == 0,
       'unfinished',
     );
+    await reviewRestoredCopies();
+    frozen('readback');
     await tap('resumeHome');
     await waitFor(() => key('resumeWaiting').evaluate().isNotEmpty);
     await shot('interrupted');

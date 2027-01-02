@@ -33,7 +33,7 @@ import remote
 import resources
 import sealed_return
 import upgrade
-from plan import SERIES_REVIEWS, matrix, series_checks
+from plan import REOPEN_REVIEWS, SERIES_REVIEWS, matrix, reopen_checks, series_checks
 
 SHA = "a" * 40
 CHECK = dict(
@@ -618,6 +618,17 @@ class LineReports(unittest.TestCase):
 
 
 class DriverEvents(unittest.TestCase):
+    def test_reopened_results_require_checks_before_save_and_resume(self):
+        steps = list(REOPEN_REVIEWS)
+        screens = ["restart-" + e[5:] for e in steps if e.startswith("view-")]
+        self.assertTrue(reopen_checks(iter(steps), screens))
+        for i, step in enumerate(steps):
+            self.assertFalse(reopen_checks(steps[:i] + steps[i + 1 :], screens))
+            self.assertFalse(reopen_checks(steps[:i] + [step] + steps[i:], screens))
+        self.assertFalse(reopen_checks(steps[::-1], screens))
+        for missing in screens:
+            self.assertFalse(reopen_checks(steps, set(screens) - {missing}))
+
     def test_relaunch_contains_only_independent_existing_lanes(self):
         lanes = matrix("Relaunch")["include"]
         self.assertCountEqual(

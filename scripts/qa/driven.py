@@ -21,7 +21,7 @@ import resources
 import verify as v
 from capture_clock import wait_for_capture
 from inventory import data_container
-from plan import series_checks
+from plan import reopen_checks, series_checks
 
 m = v.m
 require = m.require
@@ -391,7 +391,8 @@ def independent(private, root, workspace):
     else:
         require(
             report["checkpoint"]["events"][-1][1] == "interrupt"
-            and report["restart"]["events"][-1][1] == "complete",
+            and report["restart"]["events"][-1][1] == "complete"
+            and reopen_checks(row[1] for row in report["restart"]["events"]),
             "missing process change",
         )
     for phase in report.values():

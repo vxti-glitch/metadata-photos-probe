@@ -8,7 +8,7 @@ from collections import Counter
 import line_coverage
 from capture_clock import verify_clock
 from local import ROOT, committed_source, coverage, flutter_cases, load, local_plan
-from plan import DISPLAYS, matrix, series_checks
+from plan import DISPLAYS, matrix, reopen_checks, series_checks
 from remote import MAX_CAPACITY_ATTEMPTS, allowed, recheck
 
 UI = {
@@ -1186,6 +1186,10 @@ def verify(directory, job, summary, sha=None):
             expect(
                 result["confirmedNames"] == 50
                 and result["zipControls"] is True
+                and reopen_checks(
+                    [row[1] for row in c["restart"]["events"]],
+                    read("visual")["restart"]["screens"],
+                )
                 and [
                     row[1]
                     for row in c["restart"]["events"]

@@ -29,15 +29,42 @@ SERIES_REVIEWS = (
 )
 
 
+REOPEN_REVIEWS = (
+    "check-deferred-readback",
+    "step-opensettings",
+    "step-localprojectsrow",
+    "view-projects-resume",
+    "step-resumestoredbatch",
+    "view-reopened-results",
+    "check-pending-results",
+    "step-exportreadybatchcopies",
+    "view-before-recheck",
+    "view-after-recheck",
+    "check-readback-without-save",
+    "check-fresh-review",
+    "step-backtohome",
+    "check-length-readback",
+    "check-distinct-readback",
+    "step-resumehome",
+    "view-interrupted",
+)
+
+
 def series_checks(events, screens=None):
-    if tuple(e for e in events if e in SERIES_REVIEWS) != SERIES_REVIEWS:
+    return _ordered_checks(events, screens, SERIES_REVIEWS, "workflows")
+
+
+def reopen_checks(events, screens=None):
+    return _ordered_checks(events, screens, REOPEN_REVIEWS, "restart")
+
+
+def _ordered_checks(events, screens, sequence, phase):
+    if tuple(e for e in events if e in sequence) != sequence:
         return False
     if screens is None:
         return True
     expected = {
-        "workflows-" + e.removeprefix("view-")
-        for e in SERIES_REVIEWS
-        if e.startswith("view-")
+        phase + "-" + e.removeprefix("view-") for e in sequence if e.startswith("view-")
     }
     return expected.issubset(screens)
 
