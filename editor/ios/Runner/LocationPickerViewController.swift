@@ -13,6 +13,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
     private var mapView: MKMapView!
     private var annotation: MKPointAnnotation?
     private let instructionView = UIScrollView()
+    static let accessOff = "Access off.\nDrop a pin or use coordinates. Allow location access in Settings."
     private let pinHint = "Tap to drop a pin. Touch and hold to drag it. Search needs internet."
     private let instructionLabel = UILabel()
     private var search: MKLocalSearch?
@@ -97,7 +98,6 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         instructionView.layer.cornerRadius = 12
         instructionView.translatesAutoresizingMaskIntoConstraints = false
         instructionView.isAccessibilityElement = true
-        instructionView.accessibilityLabel = "Tap the map to place a location pin."
         instructionLabel.text = pinHint
         instructionView.accessibilityLabel = instructionLabel.text
         instructionLabel.textColor = .label
@@ -368,7 +368,7 @@ final class LocationPickerViewController: UIViewController, MKMapViewDelegate, U
         case .notDetermined: return
         default:
             cancelRequests()
-            message("Location access is off. Drop a pin or use coordinates. You can also change access in Settings.")
+            message(Self.accessOff)
         }
     }
 

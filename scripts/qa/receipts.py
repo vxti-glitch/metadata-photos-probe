@@ -333,7 +333,7 @@ def required(job):
             ).split()
         )
         if mode == "Workspace":
-            return stages | {"workspace", "map-panels"}, {"workspace": 46}
+            return stages | {"workspace", "map-panels"}, {"workspace": 47}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -371,7 +371,7 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 130
+            counts["native-tests"] = 147
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
         counts["engine"] = 164
@@ -482,6 +482,16 @@ def verify(directory, job, summary, sha=None):
     test_counts(tests, counts)
     if mode in ("Workspace", "Simulator"):
         from map_stills import EXPECTED
+
+        phase = "workspace" if mode == "Workspace" else "native-tests"
+        expect(
+            any(
+                c["test"]
+                == "testPhotoPromptWaitsForActiveWindowAndRespectsCancellationOrReplacedLease"
+                for c in tests[phase]["tests"]
+            ),
+            "missing Photos authorization transition",
+        )
 
         expect(
             ["CHECK", "native-map-layouts"] in tests["map-panels"]["markers"]

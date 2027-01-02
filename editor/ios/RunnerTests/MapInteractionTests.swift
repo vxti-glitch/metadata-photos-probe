@@ -124,11 +124,23 @@ final class MapInteractionTests: XCTestCase {
                     if scale == .large { XCTAssertLessThan(label.font.pointSize, 20) }
                     else { XCTAssertGreaterThan(label.font.pointSize, 35) }
                     let condition = [name, style == .dark ? "dark" : "light", scale == .large ? "regular" : "largest"].joined(separator: "-")
-                    for text in [hint, "Location access is off. Drop a pin or use coordinates. You can also change access in Settings."] {
+                    for text in [hint, LocationPickerViewController.accessOff] {
                         label.text = text
                         picker.view.setNeedsLayout()
                         picker.view.layoutIfNeeded()
-                        if text != hint { try record(picker.view, condition) }
+                        if text != hint {
+                            try record(picker.view, condition)
+                            // At AX5 the instruction panel may show only one line.
+                            // The denial itself must fit before scrolling.
+                            let status = try XCTUnwrap(text.split(separator: "\n").first)
+                            XCTAssertTrue(status.contains("off."))
+                            let first = UILabel()
+                            first.font = label.font
+                            first.text = String(status)
+                            XCTAssertLessThanOrEqual(first.intrinsicContentSize.width, label.bounds.width, condition)
+                        }
+                        let map = try XCTUnwrap(picker.view.subviews.compactMap { $0 as? MKMapView }.first)
+                        XCTAssertLessThanOrEqual(map.frame.maxY - map.layoutMargins.bottom, panel.frame.minY - 7, condition)
                         XCTAssertGreaterThanOrEqual(panel.frame.minY - max(locate.frame.maxY, search.frame.maxY), 56, condition)
                         XCTAssertTrue(picker.view.bounds.contains(panel.frame))
                         XCTAssertGreaterThanOrEqual(panel.frame.height, max(44, ceil(label.font.lineHeight) + 20))
