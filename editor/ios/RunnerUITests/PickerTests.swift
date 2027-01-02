@@ -238,7 +238,10 @@ final class PickerTests: JourneyBase {
                         print("QA_CHECK single-file-opened")
                         return
                     }
-                    for button in choices.allElementsBoundByIndex where button.isEnabled && button.isHittable {
+                    // Single-file pickers close automatically. Enumerating their
+                    // disappearing buttons during dismissal races File Provider.
+                    let confirmations = expected == nil ? choices.allElementsBoundByIndex : []
+                    for button in confirmations where button.exists && button.isEnabled && button.isHittable {
                         let point = button.frame.centerPoint
                         guard point.x > app.frame.midX, app.frame.contains(point) else { continue }
                         RunLoop.current.run(until: Date().addingTimeInterval(1.3))
@@ -780,10 +783,12 @@ final class PickerTests: JourneyBase {
         moment("pair")
         untilHittable("Compare", "compare").tap()
         see("Differences", "diff")
-        let first = see("A · ", "left").label.contains("TestCard") ? "TestCard.png" : "TestFilm.mp4"
+        let left = see("A · ", "left").label
+        XCTAssertTrue(["A · TestCard.png", "A · TestFilm.mp4"].contains(left))
+        let first = left == "A · TestCard.png" ? "TestCard.png" : "TestFilm.mp4"
         let second = first == "TestCard.png" ? "TestFilm.mp4" : "TestCard.png"
-        see("A · " + first, "first-file")
-        see("B · " + second, "second-file")
+        see("A · " + first, "first-file", exact: true)
+        see("B · " + second, "second-file", exact: true)
         let filmFirst = first == "TestFilm.mp4"
         func checkDimensions(_ filmLeft: Bool, _ stage: String) {
             let movie = see("576 × 1024", stage + "-movie-size")

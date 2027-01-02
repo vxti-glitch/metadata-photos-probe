@@ -70,6 +70,8 @@ class ActionRow extends StatelessWidget {
         ? c.accent
         : c.text;
     return Semantics(
+      // A read-only row still needs an independent stop, even beside a button.
+      container: onTap == null,
       button: onTap != null,
       child: InkWell(
         onTap: onTap,

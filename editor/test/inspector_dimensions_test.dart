@@ -111,12 +111,30 @@ void main() {
       if (_capture) await frame(t, key, 'compare-$same', folder: 'bounds');
       expect(find.text('Dimensions'), same ? findsNothing : findsOneWidget);
       expect(find.textContaining('vide · Dimensions'), findsNothing);
+      void checkNames(String first, String second) {
+        for (final label in ['A · $first', 'B · $second']) {
+          expect(
+            t.getSemantics(find.text(label)).getSemanticsData().label,
+            label,
+          );
+        }
+        expect(
+          t
+              .getSemantics(find.byTooltip('Swap files'))
+              .getSemanticsData()
+              .tooltip,
+          'Swap files',
+        );
+      }
+
+      checkNames('TestCard.png', 'TestFilm.mp4');
       if (!same) {
         expect(find.text('A   1125 × 2436\nB   576 × 1024'), findsOneWidget);
       }
       await t.tap(find.byTooltip('Swap files'));
       await t.pumpAndSettle();
       if (_capture) await frame(t, key, 'swap-$same', folder: 'bounds');
+      checkNames('TestFilm.mp4', 'TestCard.png');
       if (!same) {
         expect(find.text('A   576 × 1024\nB   1125 × 2436'), findsOneWidget);
       }
