@@ -98,7 +98,22 @@ final class PNGScreenshotTests: XCTestCase {
         XCTAssertEqual(copy.integrity.status, .verified)
         let camera = CameraPatch(make: "Apple", model: "iPhone 15 Pro", lens: "Main Camera")
         let result = try await MetadataEngine.process(source: source, output: changed, patch: camera)
-        XCTAssertEqual(result.integrity.status, .verified)
+        // Legacy comparison does not parse opaque eXIf. Require the documented
+        // limitation as well as complete byte evidence through the typed API.
+        XCTAssertEqual(result.integrity.status, .incomplete)
+        XCTAssertEqual(result.integrity.limitations.count, 1)
+        XCTAssertTrue(try XCTUnwrap(result.integrity.limitations.first).contains("Opaque PNG"))
+        XCTAssertTrue(result.integrity.checks.allSatisfy { $0.status == .passed })
+        let patch = MetadataPatch(values: [
+            "make": .string(camera.make), "model": .string(camera.model),
+            "lensModel": .string(try XCTUnwrap(camera.lens))
+        ])
+        let proof = try await MediaIntegrity.compareMetadata(source: source, output: changed,
+            patch: patch, integrityPolicy: .allowAdditionalMetadataChanges)
+        XCTAssertEqual(proof.status, .verified)
+        XCTAssertTrue(proof.limitations.isEmpty)
+        XCTAssertTrue(proof.checks.contains { $0.name == "new EXIF bytes" })
+        XCTAssertTrue(proof.checks.allSatisfy { $0.status == .passed })
         let read = try await MetadataEngine.inspect(changed)
         XCTAssertEqual(read.metadata["make"], camera.make)
         XCTAssertEqual(read.metadata["model"], camera.model)

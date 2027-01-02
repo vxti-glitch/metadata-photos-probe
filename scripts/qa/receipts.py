@@ -334,7 +334,7 @@ def required(job):
         counts.update(address=218, thread=218)
     elif lane == "corpus":
         stages.update("controls inputs readback requests".split())
-        counts.update(directories=3, mirrors=2, simultaneous=2, transactions=4)
+        counts.update(directories=5, mirrors=2, simultaneous=2, transactions=4)
     elif lane == "native":
         stages.update("policy packaging".split())
     else:

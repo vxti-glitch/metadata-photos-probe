@@ -383,7 +383,7 @@ private func checkExifReference(_ data: Data, box: HEICBox, exifID: UInt32, prim
         throw ProbeError.unsupported("Exif requires exactly one descriptive reference")
     }
     if description.targets == [primaryID] { return false }
-    // Qualify observed shared primary/auxiliary/tmap patterns.
+    // Shared Exif is qualified only for the direct primary/tone-map pair.
     guard description.targets.count == 2, Set(description.targets).count == 2,
           description.targets.contains(primaryID),
           let secondID = description.targets.first(where: { $0 != primaryID }) else {
@@ -428,20 +428,8 @@ private func checkExifReference(_ data: Data, box: HEICBox, exifID: UInt32, prim
         }
         return true
     }
-    if secondType == "auxl" || secondType == "gainmap" {
-        let auxLinks = references.filter { $0.from == secondID && $0.type == "auxl" }
-        guard auxLinks.count <= 1, auxLinks.first?.targets == [primaryID] || auxLinks.isEmpty else {
-            throw ProbeError.unsupported("Auxiliary image item must describe the primary image")
-        }
-        return true
-    }
-    if secondType == "dimg" {
-        let dimgLinks = references.filter { $0.from == secondID && $0.type == "dimg" }
-        guard dimgLinks.count <= 1, dimgLinks.first?.targets.contains(primaryID) == true || dimgLinks.isEmpty else {
-            throw ProbeError.unsupported("Derived image item must describe the primary image")
-        }
-        return true
-    }
+    // auxl and dimg are reference types, not evidence of an image item.
+    // Require the actual tmap item and its qualified inputs above.
     throw ProbeError.unsupported("Exif has ambiguous association")
 }
 private func itemLocations(_ data: Data, box: HEICBox, knownIDs: Set<UInt32>, mdatRanges: [Range<UInt64>], idat: Range<UInt64>?) throws -> [HEICLocation] {

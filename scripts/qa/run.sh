@@ -84,7 +84,7 @@ case "$QA_LANE" in
    phase requests python3 scripts/qa/field_checks.py
    failed=0
    phase directories swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter CompactDirectoryTests || failed=1
-   require_tests directories 3 || failed=1
+   require_tests directories 5 || failed=1
    phase simultaneous swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter PNGScreenshotTests/testConcurrent || failed=1
    require_tests simultaneous 2 || failed=1
    phase mirrors swift test -Xswiftc -DEDITOR_REMOTE_CORPUS --filter PNGScreenshotTests/testTextMirrors || failed=1
