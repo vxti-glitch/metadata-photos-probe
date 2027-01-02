@@ -66,12 +66,13 @@ class _Handoff {
         continue;
       }
       if (entries.isEmpty) continue;
-      final recent = entries.reduce((a, b) => b.time.isAfter(a.time) ? b : a);
+      final recent = latestReceipts(entries);
       final completed = entries.any((r) => r.duplicateRisk);
       final label = [
         ?name,
-        recent.description,
-        if (completed && !recent.outcome.completed) 'Earlier handoff confirmed',
+        for (final receipt in recent) receipt.description,
+        if (completed && recent.every((r) => !r.outcome.completed))
+          'Earlier handoff confirmed',
         if (output.needsRecheck)
           'Check before saving again'
         else ...[
@@ -106,6 +107,13 @@ class BatchScreen extends StatelessWidget {
       final ready = c.queueCompletedCount;
       final handoffs = _Handoff.fromQueue(c, media);
       final review = handoffs.values.any((h) => h.uncertain);
+      final reviewIds = {
+        for (final row in rows)
+          if (row.stage == WorkStage.completed &&
+              (handoffs[row.sessionId]?.uncertain == true ||
+                  _copyNote(media[row.sessionId]?.processing) != null))
+            row.sessionId,
+      };
       final delivered =
           ready > 0 &&
           handoffs.values.where((h) => h.completed).length == ready;
@@ -327,7 +335,7 @@ class BatchScreen extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 10),
-                        _BatchProgress(items: rows),
+                        _BatchProgress(items: rows, reviewIds: reviewIds),
                         if (rows.isNotEmpty) ...[
                           const SizedBox(height: 18),
                           InsetGroup(
@@ -352,6 +360,7 @@ class BatchScreen extends StatelessWidget {
                         ],
                         if (failure == null &&
                             !c.finalizing &&
+                            !c.showingBatchTotals &&
                             c.notice != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
@@ -604,7 +613,8 @@ class _FileCell extends StatelessWidget {
 }
 
 class _BatchProgress extends StatelessWidget {
-  const _BatchProgress({required this.items});
+  const _BatchProgress({required this.items, required this.reviewIds});
+  final Set<String> reviewIds;
   final List<QueueItem> items;
   @override
   Widget build(BuildContext context) {
@@ -613,7 +623,9 @@ class _BatchProgress extends StatelessWidget {
     final colors = <Color>[
       for (final row in items)
         row.stage == WorkStage.completed
-            ? c.success
+            ? reviewIds.contains(row.sessionId)
+                  ? c.warning
+                  : c.success
             : row.needsHelp
             ? c.warning
             : row.stage == WorkStage.running
@@ -669,6 +681,15 @@ class _ProgressSegments extends CustomPainter {
   }
 }
 
+String? _copyNote(Processing? output) {
+  if (output == null || output.needsRecheck || output.integrity.hasMismatch) {
+    return 'Check copy';
+  }
+  if (output.integrity.needsAcknowledgment) return 'Check limitations';
+  if (output.integrity.hasAdditionalDetailsWarning) return 'Review details';
+  return null;
+}
+
 class BatchFileRow extends StatelessWidget {
   const BatchFileRow({
     super.key,
@@ -721,8 +742,11 @@ class BatchFileRow extends StatelessWidget {
     final c = AppTheme.of(context), s = source;
     final ready = item.stage == WorkStage.completed;
     final missing = item.stage == WorkStage.missing;
+    final note = ready ? _copyNote(s?.processing) : null;
     final status = uncertain
         ? CupertinoIcons.exclamationmark_circle
+        : note != null
+        ? CupertinoIcons.info_circle
         : ready
         ? CupertinoIcons.checkmark_circle
         : item.needsHelp
@@ -731,66 +755,73 @@ class BatchFileRow extends StatelessWidget {
         ? CupertinoIcons.minus_circle
         : CupertinoIcons.clock;
     final available = !controller.busy && controller.ready;
+    final name = Text(
+      displayLabel ?? s?.displayName ?? item.reservedName ?? 'Missing original',
+      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+    );
+    final detail = Text(
+      handoff ?? _summary(item),
+      style: TextStyle(color: c.muted, fontSize: 13, height: 1.3),
+    );
+    final badge = item.stage == WorkStage.running
+        ? const CupertinoActivityIndicator()
+        : Icon(
+            status,
+            semanticLabel: ready && !uncertain ? note ?? 'Ready' : null,
+            size: 21,
+            color: uncertain || note != null || item.needsHelp
+                ? c.warning
+                : ready
+                ? c.success
+                : c.muted,
+          );
     final main = InkWell(
       onTap: () => _readPlan(context, [item]),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            if (s != null)
-              MediaPreview(
-                session: s,
-                height: 44,
-                width: 44,
-                fit: BoxFit.cover,
-                borderRadius: BorderRadius.circular(10),
-              )
-            else
-              SizedBox.square(
-                dimension: 44,
-                child: Icon(CupertinoIcons.folder, color: c.muted),
-              ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    displayLabel ??
-                        s?.displayName ??
-                        item.reservedName ??
-                        'Missing original',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // Reserve a full line for the filename when preview, badge and
+            // gaps leave less than twelve ems beside the thumbnail.
+            final stack =
+                box.maxWidth - 85 <
+                12 * MediaQuery.textScalerOf(context).scale(15);
+            final row = Row(
+              children: [
+                if (s != null)
+                  MediaPreview(
+                    session: s,
+                    height: 44,
+                    width: 44,
+                    fit: BoxFit.cover,
+                    borderRadius: BorderRadius.circular(10),
+                  )
+                else
+                  SizedBox.square(
+                    dimension: 44,
+                    child: Icon(CupertinoIcons.folder, color: c.muted),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    handoff ?? _summary(item),
-                    style: TextStyle(color: c.muted, fontSize: 13, height: 1.3),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            if (item.stage == WorkStage.running)
-              const CupertinoActivityIndicator()
-            else
-              Icon(
-                status,
-                semanticLabel: ready && !uncertain ? 'Ready' : null,
-                size: 21,
-                color: uncertain
-                    ? c.warning
-                    : ready
-                    ? c.success
-                    : item.needsHelp
-                    ? c.warning
-                    : c.muted,
-              ),
-          ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: stack
+                      ? detail
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [name, const SizedBox(height: 3), detail],
+                        ),
+                ),
+                const SizedBox(width: 8),
+                badge,
+              ],
+            );
+            if (!stack) return row;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [name, const SizedBox(height: 6), row],
+            );
+          },
         ),
       ),
     );

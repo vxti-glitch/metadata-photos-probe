@@ -162,7 +162,13 @@ extension _ResultStage on _MetadataFormState {
             : {},
       ),
       const SizedBox(height: 4),
-      Text(summary, style: TextStyle(color: AppTheme.of(context).muted)),
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          summary,
+          style: TextStyle(color: AppTheme.of(context).muted),
+        ),
+      ),
       if (withOutput.any(
         (session) => session.processing!.integrity.hasAdditionalDetailsWarning,
       )) ...[

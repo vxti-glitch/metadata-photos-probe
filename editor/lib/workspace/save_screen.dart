@@ -60,7 +60,7 @@ class SaveOptions extends StatelessWidget {
               ? 'Photos, Files, Share or ZIP'
               : 'Choose files and destination')
         : choices.length == 1
-        ? recent.first.description
+        ? latestReceipts(recent).map((r) => r.description).join('\n')
         : '${recent.map((e) => e.output).toSet().length} with save history';
     return Padding(
       padding: const EdgeInsets.only(top: 14),

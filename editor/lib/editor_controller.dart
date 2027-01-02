@@ -380,7 +380,20 @@ class EditorController extends ChangeNotifier {
   EditorOperation? _lastFailure;
   bool get supportHandoffFailed =>
       error != null && _lastFailure == EditorOperation.openingEmail;
-  String? notice;
+  String? _notice;
+  bool _showingBatchTotals = false;
+  String? get notice => _notice;
+  set notice(String? value) {
+    _notice = value;
+    _showingBatchTotals = false;
+  }
+
+  bool get showingBatchTotals => _showingBatchTotals;
+  void _showBatchTotals(String text) {
+    _notice = text;
+    _showingBatchTotals = true;
+  }
+
   String? acknowledgedProcessingId;
   ImportProgress? _importProgress;
   ImportSource? _acquiringFrom;
@@ -979,6 +992,7 @@ class EditorController extends ChangeNotifier {
     Map<String, String>? stems,
   }) async {
     final previousNotice = notice;
+    final showingTotals = showingBatchTotals;
     var names = <String, String>{};
     await _run(EditorOperation.preparingCopies, (generation) async {
       if (sessionIds.isEmpty ||
@@ -1007,7 +1021,10 @@ class EditorController extends ChangeNotifier {
       if (_current(generation)) {
         names = reserved;
         _reviewedNames.addAll(names);
-        if (background && notice == null) notice = previousNotice;
+        if (background && notice == null) {
+          notice = previousNotice;
+          _showingBatchTotals = showingTotals;
+        }
       }
     });
     return names;

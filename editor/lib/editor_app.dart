@@ -359,6 +359,7 @@ class _EditorHomeState extends State<EditorHome> {
                             ),
                           if (!controller.finalizing &&
                               controller.notice != null &&
+                              !(isBatch && controller.showingBatchTotals) &&
                               !(isEditing &&
                                   !isBatch &&
                                   session?.processing != null &&

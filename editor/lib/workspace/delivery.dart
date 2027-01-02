@@ -91,6 +91,22 @@ class SaveReceipt {
   }
 }
 
+// Native history timestamps have second precision. Preserve simultaneous
+// destinations instead of assigning an arbitrary last destination.
+List<SaveReceipt> latestReceipts(Iterable<SaveReceipt> entries) {
+  final rows = <SaveReceipt>[];
+  for (final e in entries) {
+    if (rows.isNotEmpty) {
+      final order = e.time.compareTo(rows.first.time);
+      if (order < 0) continue;
+      if (order > 0) rows.clear();
+    }
+    rows.add(e);
+  }
+  rows.sort((a, b) => a.destination.index.compareTo(b.destination.index));
+  return rows;
+}
+
 // A request can cover many outputs. A receipt identifies only this handoff,
 // even if the same files are saved twice within a single clock tick.
 typedef DeliveryReply = ({bool completed, String receipt});

@@ -353,14 +353,16 @@ extension _BatchExecution on EditorController {
             notice = null;
             error ??= queue.single.message;
           } else if (queueWaitingCount > 0 || queueAttentionCount > 0) {
-            notice = [
-              '$queueCompletedCount of $queueTotal ready.',
-              if (queueWaitingCount > 0) '$queueWaitingCount waiting.',
-              if (queueAttentionCount > 0)
-                queueAttentionCount == 1
-                    ? '1 needs attention.'
-                    : '$queueAttentionCount need attention.',
-            ].join(' ');
+            _showBatchTotals(
+              [
+                '$queueCompletedCount of $queueTotal ready.',
+                if (queueWaitingCount > 0) '$queueWaitingCount waiting.',
+                if (queueAttentionCount > 0)
+                  queueAttentionCount == 1
+                      ? '1 needs attention.'
+                      : '$queueAttentionCount need attention.',
+              ].join(' '),
+            );
           } else if (!wasBatchMode &&
               queueTotal == 1 &&
               queueCompletedCount == 1) {
@@ -372,7 +374,9 @@ extension _BatchExecution on EditorController {
                 ? 'Previous edit finished. Your current draft is unchanged.'
                 : EditorController.copyReadyNotice;
           } else {
-            notice = 'Batch finished: $queueCompletedCount/$queueTotal ready.';
+            _showBatchTotals(
+              'Batch finished: $queueCompletedCount/$queueTotal ready.',
+            );
           }
         }
       } finally {
