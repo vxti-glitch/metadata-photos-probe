@@ -6,6 +6,7 @@ import math
 import re
 import shutil
 import sqlite3
+import subprocess
 import unittest
 from contextlib import closing
 from hashlib import sha256
@@ -20,6 +21,7 @@ import driven
 import evidence
 import field_checks as f
 import frames
+import inventory
 import line_coverage
 import local
 import numpy as np
@@ -44,6 +46,23 @@ CHECK = dict(
 
 
 class HostedRetry(unittest.TestCase):
+    def test_cold_simulator_service_retries_only_once(self):
+        timeout = subprocess.TimeoutExpired("simctl", 120)
+        valid = '{"runtimes":[], "devices":{}}'
+        with patch.object(inventory, "output", side_effect=[timeout, valid]) as read:
+            self.assertEqual(inventory.simulator_listing(), json.loads(valid))
+            self.assertEqual(read.call_count, 2)
+            for call in read.call_args_list:
+                self.assertEqual(call.args, ("xcrun", "simctl", "list", "-j"))
+        with patch.object(inventory, "output", side_effect=timeout) as read:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                inventory.simulator_listing()
+            self.assertEqual(read.call_count, 2)
+        with patch.object(inventory, "output", return_value="") as read:
+            with self.assertRaises(json.JSONDecodeError):
+                inventory.simulator_listing()
+            self.assertEqual(read.call_count, 1)
+
     def test_exact_cross_host_controls_and_numbered_rejections(self):
         import retry_stills as retry
 

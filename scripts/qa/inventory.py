@@ -20,6 +20,17 @@ def first(*args, env=None):
     return (output(*args, env=env).splitlines() or ["unavailable"])[0]
 
 
+def simulator_listing():
+    # A cold CoreSimulator service can be unresponsive during runner startup.
+    command = ("xcrun", "simctl", "list", "-j")
+    try:
+        listing = output(*command)
+    except subprocess.TimeoutExpired:
+        print("Simulator inventory timed out. Retrying the read once.", flush=True)
+        listing = output(*command)
+    return json.loads(listing)
+
+
 def inventory():
     base = {
         name: os.environ[name]
@@ -97,7 +108,7 @@ def inventory():
         ],
         swiftSanitizer="-sanitize=" in output("xcrun", "swiftc", "-help"),
     )
-    state = json.loads(output("xcrun", "simctl", "list", "-j"))
+    state = simulator_listing()
     listed = {}
     for item in state["runtimes"]:
         if (
