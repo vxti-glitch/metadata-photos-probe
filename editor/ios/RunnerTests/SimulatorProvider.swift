@@ -4,6 +4,7 @@ import CryptoKit
 import Foundation
 import Flutter
 import UIKit
+import SQLite3
 
 enum SimulatorSupport {
     static func response(_ url: URL, key: URL, release: URL) throws -> (Int, Data) {
@@ -18,9 +19,50 @@ enum SimulatorSupport {
 
 @MainActor
 enum SimulatorProvider {
-    // Observe the UIKit and Flutter launch transition on the disposable device.
-    // Record elapsed times, view state and two bounded presentation traits.
+    // Observe the UIKit launch transition and exercise recovery on the
+    // disposable device. Lock only an existing ledger, without changing it.
+    @MainActor private final class StartupContention: NSObject {
+        private var handle: OpaquePointer?
+
+        func begin() {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let root = support.appendingPathComponent("MediaWorkspace2", isDirectory: true)
+            guard let path = try? WorkspaceLedger.databasePath(in: root) else { return }
+            var database: OpaquePointer?
+            let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
+            guard sqlite3_open_v2(path, &database, flags, nil) == SQLITE_OK, let database else {
+                if let database { sqlite3_close_v2(database) }
+                return
+            }
+            guard sqlite3_exec(database, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK else {
+                sqlite3_close_v2(database)
+                return
+            }
+            handle = database
+            let events = [UIApplication.willResignActiveNotification, UIScene.willDeactivateNotification]
+            for event in events {
+                NotificationCenter.default.addObserver(self, selector: #selector(releaseLock(_:)),
+                                                       name: event, object: nil)
+            }
+        }
+
+        @objc private func releaseLock(_ notification: Notification) {
+            NotificationCenter.default.removeObserver(self)
+            if let handle {
+                sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
+                sqlite3_close_v2(handle)
+                self.handle = nil
+            }
+        }
+    }
+
+    private static let startupContention = StartupContention()
+
     static func observeLaunch() {
+        if ProcessInfo.processInfo.arguments.contains("--qa-locked-projects") {
+            startupContention.begin()
+        }
+        // Record elapsed times, view state and two bounded presentation traits.
         guard ProcessInfo.processInfo.arguments.contains("--qa-clock") else { return }
         let start = ProcessInfo.processInfo.systemUptime
         Task { @MainActor in
@@ -127,6 +169,7 @@ enum SimulatorProvider {
                 signer = Curve25519.Signing.PrivateKey()
                 try pair.save(signer.rawRepresentation)
             }
+            var delayFirstAnswer = arguments.contains("--qa-late-answer")
             return ZlarpLicenseService(storage: store, publicKey: signer.publicKey.rawRepresentation) { request in
                 guard request.url == ZlarpLicenseConfiguration.endpoint, request.httpMethod == "POST",
                       let body = request.httpBody,
@@ -134,6 +177,10 @@ enum SimulatorProvider {
                       sent["app"] == "metadata-editor", let device = sent["device"],
                       let nonce = sent["nonce"] else { throw LicenseFailure.invalidResponse }
                 if arguments.contains("--qa-offline") { throw URLError(.notConnectedToInternet) }
+                if delayFirstAnswer {
+                    delayFirstAnswer = false
+                    try await Task.sleep(nanoseconds: 32_000_000_000)
+                }
                 if arguments.contains("--qa-hold") { try await Task.sleep(nanoseconds: 15_000_000_000) }
                 try await Task.sleep(nanoseconds: 320_000_000)
                 let revoked = arguments.contains("--qa-revoked")

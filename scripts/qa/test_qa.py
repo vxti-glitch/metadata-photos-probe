@@ -992,6 +992,73 @@ class Isolation(Scratch):
         self.assertIn("ref: " + upgrade.PRIOR, workflow)
         self.assertIn("if: matrix.lane == 'upgrade'", workflow)
 
+    def test_locked_workspace_needs_failure_same_process_retry_and_screens(self):
+        marks = [
+            ["ACT", "launch"],
+            ["CHECK", "workspace-read"],
+            ["CHECK", "retry-available"],
+            ["SCREEN", "locked-projects"],
+            ["CHECK", "failure-retained"],
+            ["CHECK", "retry-projects"],
+            ["TAP", "retry-projects"],
+            ["CHECK", "workspace-reopened"],
+            ["SCREEN", "projects-restored"],
+            ["CHECK", "theme-restored"],
+            ["SCREEN", "restored-appearance"],
+            ["JOURNEY", "startup-recovery"],
+        ]
+        images = [
+            "admission-locked-projects",
+            "admission-projects-restored",
+            "admission-restored-appearance",
+        ]
+        self.assertTrue(receipts.startup_recovery(marks, images))
+        for i in (1, 2, 3, 4, 6, 7, 8, 9, 10, 11):
+            self.assertFalse(
+                receipts.startup_recovery(marks[:i] + marks[i + 1 :], images)
+            )
+        for path in images:
+            self.assertFalse(receipts.startup_recovery(marks, set(images) - {path}))
+        self.assertFalse(receipts.startup_recovery(marks[::-1], images))
+        for extra in [marks[0], marks[6]]:
+            self.assertFalse(
+                receipts.startup_recovery(marks[:5] + [extra] + marks[5:], images)
+            )
+
+    def test_late_check_needs_explicit_retry_and_its_two_views(self):
+        marks = [
+            ["CHECK", "late-start"],
+            ["CHECK", "check-delayed"],
+            ["SCREEN", "delayed"],
+            ["TAP", "check-again"],
+            ["CHECK", "check-restored"],
+            ["SCREEN", "verified-again"],
+            ["JOURNEY", "late-reply-recovery"],
+        ]
+        screens = {"renewal-delayed", "renewal-verified-again"}
+        self.assertTrue(receipts.overdue_recovery(marks, screens))
+        for i in range(len(marks)):
+            self.assertFalse(
+                receipts.overdue_recovery(marks[:i] + marks[i + 1 :], screens)
+            )
+        for s in screens:
+            self.assertFalse(receipts.overdue_recovery(marks, screens - {s}))
+        for extra in [["ACT", "launch"], marks[3]]:
+            self.assertFalse(
+                receipts.overdue_recovery(marks[:3] + [extra] + marks[3:], screens)
+            )
+
+    def test_admission_replay_uses_existing_gates_and_no_release_job(self):
+        tasks = matrix("AdmissionReplay")["include"]
+        self.assertEqual(
+            tasks,
+            [
+                matrix(mode)["include"][0]
+                for mode in ("Keychain", "Reconnect", "Presentation")
+            ],
+        )
+        self.assertEqual(len(set((j["host"], j["lane"]) for j in tasks)), 3)
+
     def test_photos_camera_card_requires_the_right_format_and_no_fallback(self):
         good = [
             ["CHECK", "info-" + k]

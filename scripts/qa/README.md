@@ -57,6 +57,7 @@ Everything runs Windows All first. Remote All starts only on local success for a
 | Media, ModernMedia | Native corpus and independent media inspection on the two host generations |
 | Simulator, Keychain, Core | Simulator application or Keychain checks, or native plus simulator |
 | Visual, Places, Series, Recovery | Size classes, maps, application journeys or interrupted work |
+| AdmissionReplay | Real Keychain, recovery from an overdue check and a locked workspace, missing originals and the Photos information card on three disposable simulators |
 | Relaunch | Recheck custom camera and copy workflows, both Photos runtimes, relaunch, upgrade and compact rotation in six existing simulator jobs |
 | Documents, Reconnect, Upgrade | Provider integration, original replacement or an in-place update |
 | Presentation, Portrait | Inspect a generated asset in Photos on the two runtime families |

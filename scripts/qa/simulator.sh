@@ -174,9 +174,21 @@ fi
 if [[ "$QA_MODE" == Presentation ]]; then
   phase seed bash "$qa_path/seed.sh" "$device" "$qa_app"
   ui_run library LaunchTests testDisposableLibraryAccess
+  # A missing grant leaves a system prompt over Photos. Keep the UI evidence
+  # and fail the prerequisite without presenting a second misleading error.
+  if [[ "$qa_failed" != 0 ]] || ! grep -q EDITOR_LIBRARY_ACCESS_OK "$QA_PRIVATE/library.log"; then
+    echo "QA_FAIL disposable-library"
+    phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+    exit 1
+  fi
   phase added python3 "$qa_path/bounded.py" 300 "${target[@]}" "-only-testing:RunnerTests/PhotosFlowTests/testExportForPhotosInfoPanel" -resultBundlePath "$QA_PRIVATE/added.xcresult" test-without-building || qa_failed=1
   python3 "$qa_path/require_tests.py" "$QA_PRIVATE/added.log" 1 testExportForPhotosInfoPanel || qa_failed=1
   phase verify-card python3 "$qa_path/presentation.py" "$device" "$qa_app" || qa_failed=1
+  if [[ "$qa_failed" != 0 ]]; then
+    echo "QA_FAIL missing-card-output"
+    phase device-summary python3 "$qa_path/measure.py" || qa_failed=1
+    exit 1
+  fi
   phase open-library python3 "$qa_path/bounded.py" 240 xcrun simctl launch "$device" com.apple.mobileslideshow -AppleLanguages '(en)' -AppleLocale en_US
   ui_run gallery PresentationTests testInformationInDisposablePhotos
   phase device-summary python3 "$qa_path/measure.py" || qa_failed=1

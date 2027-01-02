@@ -6,19 +6,23 @@ import os
 import plistlib
 import re
 import subprocess
-import sys
 from pathlib import Path
 from zipfile import ZipFile
 
 root = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import sealed_return
 
-spec = importlib.util.spec_from_file_location(
-    "release_package", root / "scripts/editor-package.py"
-)
-pack = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pack)
+
+# The release script is launched with python -I. Resolve only the two
+# reviewed files relative to this checkout, without extending sys.path.
+def load_tool(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
+
+
+sealed_return = load_tool("sealed_return", root / "scripts/qa/sealed_return.py")
+pack = load_tool("release_package", root / "scripts/editor-package.py")
 private = Path(os.environ["QA_PRIVATE"])
 out = private / "release.json"
 record = {"checks": {}, "published": False, "signedForInstall": False}
@@ -132,6 +136,10 @@ def main():
         "--qa-reset",
         "--qa-offline",
         "--qa-clock",
+        "--qa-locked-projects",
+        "--qa-late-answer",
+        "--qa-hold",
+        "StartupContention",
         "editor-launch-clock.json",
         "--qa-drive-",
         "editor.qa.disposable.v1",

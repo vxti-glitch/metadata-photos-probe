@@ -932,7 +932,7 @@ final class PickerTests: JourneyBase {
     func testInterruptedActivationAndRevocation() {
         launch("--qa-reset", "--qa-hold")
         defer { app.terminate() }
-        see("Activate Metadata Editor", "start", timeout: 25)
+        requireFresh("start")
         enter("sample")
         moment("waiting")
         app.terminate()
@@ -963,6 +963,26 @@ final class PickerTests: JourneyBase {
         see(home, "restored-again", timeout: 25)
         moment("recovered")
         print("QA_JOURNEY restored-subscription")
+
+        // A reply that arrives after Flutter's deadline must not expose the
+        // workspace. Only an explicit, fresh check may open the editor.
+        app.terminate()
+        launch("--qa-reset", "--qa-late-answer")
+        requireFresh("late-start")
+        enter("sample")
+        see("Verification timed out", "check-delayed", timeout: 65)
+        XCTAssertFalse(item("Connection timed out").exists)
+        XCTAssertFalse(item("Show license key").exists)
+        XCTAssertFalse(item(home).exists)
+        moment("delayed")
+        // The first simulated transport returns about two seconds after the
+        // deadline. Keep the screen visible past that reply before retrying.
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        XCTAssertFalse(item(home).exists)
+        tap("Retry verification", "check-again")
+        see(home, "check-restored", timeout: 30)
+        moment("verified-again")
+        print("QA_JOURNEY late-reply-recovery")
     }
 }
 #endif

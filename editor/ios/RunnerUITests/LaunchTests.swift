@@ -37,16 +37,26 @@ final class LaunchTests: XCTestCase {
             "Allow Full Access", "Allow Access to All Photos", "Allow All Photos",
             "Allow Access to All", "Allow Access to All Photos and Videos", "Allow", "OK"
         ] as NSArray)
-        let deadline = ProcessInfo.processInfo.systemUptime + 48
+        // On a cold hosted simulator the system prompt can arrive after
+        // the app's first frame by more than a minute. Require both grants.
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = started + 140
+        var reportedDelay = false
         while ProcessInfo.processInfo.systemUptime < deadline {
             if app.staticTexts["editor.library.3.3"].exists {
+                print("QA_CHECK full-access-confirmed")
                 print("EDITOR_LIBRARY_ACCESS_OK")
                 return
+            }
+            if !reportedDelay && ProcessInfo.processInfo.systemUptime - started > 48 {
+                reportedDelay = true
+                print("QA_LIMIT delayed-library-prompt")
             }
             for owner in [system, app] {
                 let full = owner.buttons["Allow Full Access"]
                 if full.exists && full.isHittable {
                     full.tap()
+                    print("QA_TAP allow-full")
                     break
                 }
                 let prompt = owner.alerts.firstMatch
@@ -56,14 +66,17 @@ final class LaunchTests: XCTestCase {
                 let allow = prompt.buttons.matching(grant).firstMatch
                 if allow.exists && allow.isHittable {
                     allow.tap()
+                    print("QA_TAP allow-photos")
                     break
                 }
             }
             try await Task.sleep(nanoseconds: 350_000_000)
         }
-        let messages = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { $0.hasPrefix("Library access") }
-        let options = (system.alerts.buttons.allElementsBoundByIndex + app.alerts.buttons.allElementsBoundByIndex).map(\.label)
-        XCTFail("Simulator did not authorize Photos. Results \(messages), options \(options)")
+        let failure = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        failure.name = "qa-authorization-missing"
+        failure.lifetime = .keepAlways
+        add(failure)
+        XCTFail("The disposable library did not report full read and add access")
     }
     #endif
 

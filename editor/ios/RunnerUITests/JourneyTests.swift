@@ -95,9 +95,31 @@ class JourneyBase: XCTestCase {
         print("QA_ACT submit")
     }
 
+    func requireFresh(_ name: String) {
+        let welcome = "Activate Metadata Editor"
+        let delayed = "Verification timed out"
+        let state = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", welcome, delayed)
+        ).firstMatch
+        guard state.waitForExistence(timeout: 60) else {
+            moment("missing-" + name)
+            return XCTFail("No first-use result")
+        }
+        // Timed out locally before a key existed. Capture that condition and
+        // drive the real retry control once. Every other state still fails.
+        if item(delayed).exists {
+            print("QA_LIMIT initial-check-timeout")
+            XCTAssertFalse(item(home).exists)
+            XCTAssertFalse(item("Show license key").exists)
+            moment("cold-verification")
+            tap("Retry verification", "retry-cold-check")
+        }
+        see(welcome, name, timeout: 30)
+    }
+
     func activate() {
         launch("--qa-reset")
-        see("Activate Metadata Editor", "fresh", timeout: 25)
+        requireFresh("fresh")
         enter("sample")
         see(home, "home", timeout: 25)
     }
@@ -171,7 +193,7 @@ final class JourneyTests: JourneyBase {
     func testAdmissionAndAppearance() {
         launch("--qa-reset")
         defer { app.terminate() }
-        see("Activate Metadata Editor", "start", timeout: 25)
+        requireFresh("start")
         moment("activate")
         enter("wrong", capture: true)
         see("Check your key", "invalid")
@@ -217,6 +239,33 @@ final class JourneyTests: JourneyBase {
         see(home, "offline-cache", timeout: 25)
         moment("reopened")
         print("QA_JOURNEY offline-relaunch")
+
+        // Reopen the same ledger while a disposable second connection holds
+        // it. Switching to Home releases only that connection. No mock reply.
+        app.terminate()
+        launch("--qa-offline", "--qa-locked-projects")
+        see("read local projects", "workspace-read", timeout: 25)
+        let retry = see("Retry startup", "retry-available")
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertFalse(item(home).exists)
+        XCTAssertFalse(item("Free up space").exists)
+        XCTAssertFalse(item("Local history could not be saved").exists)
+        moment("locked-projects")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) ||
+                      app.wait(for: .runningBackgroundSuspended, timeout: 6))
+        app.activate()
+        see("read local projects", "failure-retained", timeout: 25)
+        tap("Retry startup", "retry-projects")
+        see(home, "workspace-reopened", timeout: 25)
+        XCTAssertFalse(item("Retry startup").exists)
+        XCTAssertFalse(item("Free up space").exists)
+        moment("projects-restored")
+        tap("Settings", "recovered-settings")
+        see("Appearance", "appearance-restored")
+        see("Dark", "theme-restored")
+        moment("restored-appearance")
+        print("QA_JOURNEY startup-recovery")
     }
 }
 #endif

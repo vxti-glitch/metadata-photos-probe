@@ -47,6 +47,13 @@ DISPLAYS = {
 
 
 def matrix(mode):
+    if mode == "AdmissionReplay":
+        return {
+            "include": [
+                matrix(task)["include"][0]
+                for task in ("Keychain", "Reconnect", "Presentation")
+            ]
+        }
     if mode == "Relaunch":
         return {
             "include": [

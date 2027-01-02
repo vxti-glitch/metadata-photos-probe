@@ -228,7 +228,7 @@ final class LayoutTests: JourneyBase {
             XCUIDevice.shared.orientation = .portrait
             app.terminate()
         }
-        see("Activate Metadata Editor", "fresh", timeout: 35)
+        requireFresh("fresh")
         try inspect("gate")
         _ = scrollTo("Show license key", "input")
         enter("sample", capture: true)

@@ -478,6 +478,59 @@ def verify_lines(row, folder, stages=None, sha=None):
     )
 
 
+def recovery_steps(markers, screens, lane, sequence):
+    # A cold launch, a missing proof image, or a second press cannot replace
+    # the actual in-process recovery and its ordered checkpoints.
+    actual = [(tag, value) for tag, value in markers]
+    if sequence[0] not in actual:
+        return False
+    follow = actual[actual.index(sequence[0]) :]
+    return (
+        [entry for entry in actual if entry in sequence] == sequence
+        and ("ACT", "launch") not in follow
+        and all(
+            lane + "-" + value in screens for tag, value in sequence if tag == "SCREEN"
+        )
+    )
+
+
+def startup_recovery(markers, screens):
+    return recovery_steps(
+        markers,
+        screens,
+        "admission",
+        [
+            ("CHECK", "workspace-read"),
+            ("CHECK", "retry-available"),
+            ("SCREEN", "locked-projects"),
+            ("CHECK", "failure-retained"),
+            ("TAP", "retry-projects"),
+            ("CHECK", "workspace-reopened"),
+            ("SCREEN", "projects-restored"),
+            ("CHECK", "theme-restored"),
+            ("SCREEN", "restored-appearance"),
+            ("JOURNEY", "startup-recovery"),
+        ],
+    )
+
+
+def overdue_recovery(markers, screens):
+    return recovery_steps(
+        markers,
+        screens,
+        "renewal",
+        [
+            ("CHECK", "late-start"),
+            ("CHECK", "check-delayed"),
+            ("SCREEN", "delayed"),
+            ("TAP", "check-again"),
+            ("CHECK", "check-restored"),
+            ("SCREEN", "verified-again"),
+            ("JOURNEY", "late-reply-recovery"),
+        ],
+    )
+
+
 def photos_card(markers, host):
     matches = {value for tag, value in markers if tag == "CHECK"}
     return (
@@ -536,6 +589,11 @@ def verify(directory, job, summary, sha=None):
 
     tests = read("tests")
     test_counts(tests, counts)
+    if "library" in counts:
+        expect(
+            ["CHECK", "full-access-confirmed"] in tests["library"]["markers"],
+            "missing disposable Photos permission result",
+        )
     if "engine" in counts:
         expect(
             {
@@ -899,6 +957,24 @@ def verify(directory, job, summary, sha=None):
             "location and Photos handoff",
         )
     if mode in ("Keychain", "Simulator"):
+        expect(
+            startup_recovery(
+                tests["admission"]["markers"], read("visual")["admission"]["screens"]
+            ),
+            "missing locked workspace and same-process recovery",
+        )
+        license_stage = "license" if mode == "Keychain" else "native-tests"
+        expect(
+            any(
+                row["test"]
+                == "testRetryDuringDelayedActivationReportsProgressWithoutReposting"
+                for row in tests[license_stage]["tests"]
+            )
+            and overdue_recovery(
+                tests["renewal"]["markers"], read("visual")["renewal"]["screens"]
+            ),
+            "missing native duplicate check or delayed-reply recovery",
+        )
         for name in ("error-reference", "service-and-device-checks"):
             expect(
                 ["JOURNEY", name] in tests["admission"]["markers"], "missing " + name
