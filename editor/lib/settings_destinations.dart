@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'editor_controller.dart';
+import 'workspace/batch_screen.dart';
 import 'workspace/import_feedback.dart';
 import 'media_models.dart';
 
@@ -472,9 +473,50 @@ class LocalProjectsSettingsPage extends StatelessWidget {
     super.key,
     required this.controller,
     this.onOpenEditor,
+    this.canLeaveEditor,
   });
   final EditorController controller;
   final VoidCallback? onOpenEditor;
+  final Future<bool> Function()? canLeaveEditor;
+
+  bool _belongsToEdit(String id) => controller.isBatchMode
+      ? controller.batchSelection.contains(id)
+      : controller.selected?.id == id;
+
+  Future<void> _openProject(BuildContext context, {String? id}) async {
+    final c = controller;
+    if (!c.ready || c.busy || onOpenEditor == null) return;
+    // Missing items have no editor session. The recovery list can reconnect
+    // them without closing another edit or dropping rows from a mixed job.
+    if (id == null && c.queue.any((q) => q.stage == WorkStage.missing)) {
+      await BatchScreen.open(context, c);
+      return;
+    }
+    if (id == null || c.isBatchMode || c.selected?.id != id) {
+      if (canLeaveEditor != null && !await canLeaveEditor!()) return;
+      if (!context.mounted ||
+          !c.ready ||
+          c.busy ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      if (id == null) {
+        if (!c.hasWorkToResume) return;
+        c.resumeStoredBatch();
+      } else {
+        final session = c.sessions.where((s) => s.id == id).firstOrNull;
+        if (session == null) return;
+        c.batchSelection
+          ..clear()
+          ..add(id);
+        c.select(session);
+      }
+    }
+    if (!context.mounted) return;
+    Navigator.of(context).pop();
+    onOpenEditor!();
+  }
+
   @override
   Widget build(BuildContext context) => SettingsDestination(
     title: 'Local projects',
@@ -510,11 +552,7 @@ class LocalProjectsSettingsPage extends StatelessWidget {
                 onTap:
                     controller.busy || !controller.ready || onOpenEditor == null
                     ? null
-                    : () {
-                        controller.select(session);
-                        Navigator.of(context).pop();
-                        onOpenEditor!();
-                      },
+                    : () => _openProject(context, id: session.id),
                 trailing: IconButton(
                   key: Key('deleteLocalProject_${session.id}'),
                   tooltip: 'Delete local project',
@@ -528,7 +566,9 @@ class LocalProjectsSettingsPage extends StatelessWidget {
                           context,
                           controller,
                           title: 'Delete Local Project?',
-                          body: 'Remove this project and its private working copies. Originals and already exported copies stay unchanged.',
+                          body: _belongsToEdit(session.id)
+                              ? 'Remove this project and its working copies? This discards unsaved changes in the open edit. Originals and exported copies stay unchanged.'
+                              : 'Remove this project and its private working copies. Originals and already exported copies stay unchanged.',
                           action: 'Delete project',
                           onConfirm: () => controller.delete(session),
                         ),
@@ -549,7 +589,7 @@ class LocalProjectsSettingsPage extends StatelessWidget {
                     context,
                     controller,
                     title: 'Clear Local Projects?',
-                    body: 'Remove local projects, unfinished jobs and project history. Photos originals, provider files, previous version backups, files in Processed Media and already exported copies remain unchanged.',
+                    body: 'Remove local projects, unsaved changes, unfinished jobs and project history. Photos originals, provider files, previous version backups, files in Processed Media and already exported copies remain unchanged.',
                     action: 'Clear projects',
                     confirmKey: const Key('confirmClearCacheButton'),
                     onConfirm: controller.clear,
@@ -557,22 +597,20 @@ class LocalProjectsSettingsPage extends StatelessWidget {
           ),
         ],
       ),
-      if (controller.queue.any((item) => item.status != 'completed'))
+      if (controller.hasWorkToResume)
         SettingsGroup(
           children: [
             SettingsItem(
               key: const Key('resumeStoredBatch'),
-              title: 'Unfinished batch',
+              title: controller.queueTotal == 1
+                  ? 'Unfinished edit'
+                  : 'Unfinished batch',
               subtitle: 'Review the saved results and retry unfinished files.',
               icon: Icons.refresh_rounded,
               onTap:
                   controller.busy || !controller.ready || onOpenEditor == null
                   ? null
-                  : () {
-                      controller.resumeStoredBatch();
-                      Navigator.of(context).pop();
-                      onOpenEditor!();
-                    },
+                  : () => _openProject(context),
             ),
           ],
         ),

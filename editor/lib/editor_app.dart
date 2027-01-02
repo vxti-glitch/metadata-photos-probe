@@ -174,19 +174,24 @@ class _EditorHomeState extends State<EditorHome> {
     super.dispose();
   }
 
-  Future<void> _returnHome() async {
+  Future<bool> _canLeaveEditor() async {
     if (controller.busy ||
         !controller.ready ||
         _confirming ||
         _draft?.preparing == true) {
-      return;
+      return false;
     }
-    if (_draft?.edited == true) {
+    if (controller.selected != null && _draft?.edited == true) {
       _confirming = true;
       final session = controller.selected?.id;
       final discard = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 16,
+          ),
           title: const Text('Leave this edit?'),
           content: const Text(
             'Changes you haven’t processed will be lost. Your originals and saved copies will stay the same.',
@@ -214,9 +219,14 @@ class _EditorHomeState extends State<EditorHome> {
           controller.busy ||
           !controller.ready ||
           session != controller.selected?.id) {
-        return;
+        return false;
       }
     }
+    return true;
+  }
+
+  Future<void> _returnHome() async {
+    if (!await _canLeaveEditor() || !mounted) return;
     _draft = null;
     for (final item in controller.sessions) {
       if (controller.batchSelection.contains(item.id)) {
@@ -484,6 +494,7 @@ class _EditorHomeState extends State<EditorHome> {
             SettingsScreen(
               controller: controller,
               isTab: true,
+              canLeaveEditor: _canLeaveEditor,
               onBack: () => setState(() => _selectedTabIndex = 0),
               onOpenEditor: () => setState(() => _selectedTabIndex = 0),
             ),

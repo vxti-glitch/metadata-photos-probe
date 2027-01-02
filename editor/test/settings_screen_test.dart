@@ -449,7 +449,9 @@ void main() {
       expect(find.byKey(const Key('errorTile_ERR_GPS_BOUNDS')), findsNothing);
       await tapKey(tester, 'viewLatestSteps');
       expect(
-        find.textContaining('Geographic coordinates must fall'),
+        find.text(
+          'Latitude must be between −90 and 90. Longitude must be between −180 and 180.',
+        ),
         findsOneWidget,
       );
       await tapKey(tester, 'errorGuideBackButton');

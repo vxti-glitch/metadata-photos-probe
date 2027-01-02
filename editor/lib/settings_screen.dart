@@ -27,11 +27,13 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.controller,
     this.isTab = false,
+    this.canLeaveEditor,
     this.onOpenEditor,
     this.onBack,
   });
   final EditorController controller;
   final bool isTab;
+  final Future<bool> Function()? canLeaveEditor;
   final VoidCallback? onOpenEditor;
   final VoidCallback? onBack;
 
@@ -208,6 +210,7 @@ class SettingsScreen extends StatelessWidget {
                               context,
                               LocalProjectsSettingsPage(
                                 controller: controller,
+                                canLeaveEditor: canLeaveEditor,
                                 onOpenEditor: onOpenEditor,
                               ),
                             ),

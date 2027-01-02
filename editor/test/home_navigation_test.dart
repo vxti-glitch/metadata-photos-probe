@@ -288,7 +288,18 @@ void main() {
     expect(find.text('Details'), findsOneWidget);
     await tap(tester, 'viewSolutionButton');
     expect(find.text('Error Codes & Fixes'), findsOneWidget);
-    expect(find.text('Media or Metadata Integrity Check Failed'), findsWidgets);
+    final issue = find.byKey(const Key('latestIssueCard'));
+    for (final value in [
+      'A copy failed verification',
+      'VER-01 · ERR_MEDIA_INTEGRITY',
+    ]) {
+      expect(
+        find.descendant(of: issue, matching: find.text(value)),
+        findsOneWidget,
+      );
+    }
+    await tap(tester, 'viewLatestSteps');
+    expect(find.textContaining('A required check failed.'), findsOneWidget);
     await tap(tester, 'errorGuideBackButton');
     await tap(tester, 'settingsBackButton');
     await tap(tester, 'dismissErrorBannerButton');
@@ -471,6 +482,12 @@ void main() {
         await tap(tester, 'openSettings');
         await tap(tester, 'localProjectsRow');
         await tap(tester, 'resumeStoredBatch');
+        expect(find.text('Leave this edit?'), findsOneWidget);
+        expect(
+          tester.state(find.byType(MetadataForm, skipOffstage: false)),
+          same(priorState),
+        );
+        await tap(tester, 'discardDraft');
         expect(controller.batchSelection, {sourceId, nextOutputId});
         expect(
           tester.state(find.byType(MetadataForm)),

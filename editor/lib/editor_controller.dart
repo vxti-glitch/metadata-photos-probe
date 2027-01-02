@@ -1344,9 +1344,11 @@ class EditorController extends ChangeNotifier {
       );
       _reviewedNames.remove(id);
       _reviewedNames[matched.id] = missing.reservedName!;
-      batchSelection
-        ..remove(id)
-        ..add(matched.id);
+      // Recovery can run on top of an unrelated draft via History. A new
+      // member would change its Widget key, unmounting the entire form.
+      if (batchSelection.remove(id) || selected == null) {
+        batchSelection.add(matched.id);
+      }
       try {
         activity = activity.sync(queue, receipts, replacedSession: id);
         await _persist();
