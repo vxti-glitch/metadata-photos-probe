@@ -239,6 +239,25 @@ class SectionLabel extends StatelessWidget {
   );
 }
 
+/// Offer a line break before the suffix without changing the name exposed
+/// to accessibility, storage or export. Long stems still wrap at full size.
+class FileLabel extends StatelessWidget {
+  const FileLabel(this.name, {super.key, this.style});
+  final String name;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot == name.length - 1) return Text(name, style: style);
+    return Text(
+      '${name.substring(0, dot)}\u200b${name.substring(dot)}',
+      semanticsLabel: name,
+      style: style,
+    );
+  }
+}
+
 class Footnote extends StatelessWidget {
   const Footnote(this.text, {super.key, this.centered = false});
   final String text;

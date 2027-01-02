@@ -8,11 +8,13 @@ import 'package:flutter/rendering.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_theme.dart';
+import 'package:metadata_editor/components/controls.dart' show FileLabel;
 import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/workspace/documents.dart';
 import 'package:metadata_editor/workspace/post_review.dart';
 import 'package:metadata_editor/workspace/storage.dart';
 
+import 'qa/filename_layout.dart' show checkExtension;
 import 'history_test.dart' show HistoryLab;
 import 'qa/matrix.dart' show configure, displays, frame, exampleInspection;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
@@ -49,6 +51,35 @@ class _Output extends HistoryLab {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(prepareEditorAssets);
+  testWidgets('Wrapped filenames retain their exact accessibility labels', (
+    t,
+  ) async {
+    for (final name in const [
+      '2027.view.long.many.parts.heic',
+      '実験用写真.2027.画像.png',
+      'ملف-تجريبي-طويل.mp4',
+      'thumb\u200bname.jpeg',
+      '.hidden',
+      'trailing.',
+      'untitled',
+    ]) {
+      await t.pumpWidget(
+        Directionality(
+          textDirection: name.startsWith('ملف')
+              ? TextDirection.rtl
+              : TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: 170,
+              child: FileLabel(name, style: const TextStyle(fontSize: 24)),
+            ),
+          ),
+        ),
+      );
+      checkExtension(t, name);
+      expect(t.getSemantics(find.byType(Text)).getSemanticsData().label, name);
+    }
+  });
   late GlobalKey root;
   Future<void> shot(WidgetTester t, String name) async {
     if (Platform.isWindows &&
@@ -274,6 +305,8 @@ void main() {
       await t.pumpAndSettle();
       final f = find.text('No preview');
       await shot(t, 'pair-${scale}x');
+      checkExtension(t, lab.source(1).displayName);
+      checkExtension(t, 'IMG_6421.heic');
       final fr = t.getRect(f);
       final tile = t.getRect(
         find.ancestor(of: f, matching: find.byType(ClipRRect)).first,

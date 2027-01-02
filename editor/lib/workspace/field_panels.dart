@@ -118,7 +118,7 @@ extension _FieldPanels on _MetadataFormState {
             ),
           ),
         ] else ...[
-          Text(
+          FileLabel(
             source.displayName,
             style: Theme.of(context).textTheme.headlineSmall,
           ),

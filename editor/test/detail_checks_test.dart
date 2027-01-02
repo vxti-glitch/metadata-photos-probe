@@ -8,6 +8,7 @@ import 'package:metadata_editor/app_theme.dart';
 import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/metadata_form.dart';
 
+import 'qa/filename_layout.dart' show checkExtension;
 import 'qa/matrix.dart' show configure, displays, frame;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
@@ -134,6 +135,7 @@ void main() {
         await frame(t, root, 'source-$name', folder: 'observed');
       }
       expect(t.takeException(), isNull);
+      checkExtension(t, original.displayName);
       expect(
         find.descendant(of: hud, matching: find.text(label)),
         findsOneWidget,

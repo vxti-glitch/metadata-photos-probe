@@ -129,7 +129,7 @@ class _CompareCopyState extends State<CompareCopy> {
                   children: [
                     MediaPreview(session: original, height: 145),
                     const SectionLabel('Original'),
-                    Text(original.displayName),
+                    FileLabel(original.displayName),
                     Footnote(original.inspection.sizeLabel),
                   ],
                 );
@@ -138,7 +138,7 @@ class _CompareCopyState extends State<CompareCopy> {
                   children: [
                     copyPreview(actual?.preview),
                     const SectionLabel('Edited'),
-                    Text(output.outputDisplayName ?? 'Edited copy'),
+                    FileLabel(output.outputDisplayName ?? 'Edited copy'),
                     Footnote(output.inspection.sizeLabel),
                   ],
                 );
