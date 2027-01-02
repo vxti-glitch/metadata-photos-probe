@@ -2,7 +2,10 @@
 part of '../metadata_form.dart';
 
 extension _DraftValues on _MetadataFormState {
-  void _applySelectedProfile({bool initial = false}) {
+  void _applySelectedProfile({
+    required String? previousProfileId,
+    bool initial = false,
+  }) {
     if (initial ||
         (!widget.fillAvailableSpace &&
             profileBaseline == null &&
@@ -13,7 +16,8 @@ extension _DraftValues on _MetadataFormState {
     // A lens change must not resample the other values already on screen.
     final old = profileBaseline;
     final changed = {...linkedCameraFields};
-    if (old?.values['model'] != profile!.model &&
+    // A personal profile can use the same model label as a catalog entry.
+    if (previousProfileId != profile!.id &&
         settings.randomizeSoftware &&
         !_locks.contains('software')) {
       changed.add('software');

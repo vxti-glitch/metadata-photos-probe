@@ -31,7 +31,7 @@ extension _PresetPanel on _MetadataFormState {
         brand = matched.brand;
         profile = matched;
         camera = next;
-        _applySelectedProfile();
+        _applySelectedProfile(previousProfileId: old.$2?.id);
         _autoMatched = true;
         _matchUnavailable = false;
         _appliedFeedback = false;

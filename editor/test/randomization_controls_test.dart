@@ -534,105 +534,129 @@ void main() {
     });
   }
   for (final index in [0, 3]) {
-    scenario(
-      'Calendar selection and both clock edits really constrain the generated time $index',
-      (t) async {
-        final day = DateTime(2024, 2, 29);
-        final window = CaptureWindow(day, day, firstMinute: 65, lastMinute: 73);
-        await start(
-          t,
-          index: index,
-          settings: RandomizationSettings(
-            sampling: SamplingOptions(window: window),
-          ),
-        );
-        await visit(t, 'Date range');
-        await snap(t, 'range-entry-$index');
-        final loc = MaterialLocalizations.of(
-          t.element(find.byType(DateRangePickerDialog)),
-        );
-        final entry = find.byTooltip(loc.inputDateModeButtonLabel);
-        await t.tap(entry);
-        await t.pumpAndSettle();
-        final type = find.descendant(
-          of: find.byType(DateRangePickerDialog),
-          matching: find.byType(EditableText),
-        );
-        expect(type, findsNWidgets(2));
-        await t.enterText(type.first, '03/01/2024');
-        await t.enterText(type.last, '03/01/2024');
-        await t.pumpAndSettle();
-        await snap(t, 'range-manual-$index');
-        final heading = find.descendant(
-          of: find.byType(DateRangePickerDialog),
-          matching: find.textContaining(' – ', findRichText: true),
-        );
-        expect(
-          t
-              .renderObject<RenderParagraph>(
-                find
-                    .descendant(
-                      of: heading.first,
-                      matching: find.byType(RichText),
-                      matchRoot: true,
-                    )
-                    .first,
-              )
-              .didExceedMaxLines,
-          isFalse,
-        );
-        await t.tap(find.text(loc.okButtonLabel));
-        await t.pumpAndSettle();
-        expect(find.byType(DateRangePickerDialog), findsNothing);
-        for (final part in ['From', 'Until']) {
-          await visit(t, part);
-          final labels = MaterialLocalizations.of(
-            t.element(find.byType(TimePickerDialog)),
+    for (final twentyFour in [false, true]) {
+      final mode = twentyFour ? '24h' : '12h';
+      final capture = twentyFour ? '$index-24' : '$index';
+      scenario(
+        'Calendar selection and both clock edits really constrain the generated time $index $mode',
+        (t) async {
+          final day = DateTime(2024, 2, 29);
+          final window = CaptureWindow(
+            day,
+            day,
+            firstMinute: 65,
+            lastMinute: 73,
           );
-          await t.tap(find.byTooltip(labels.inputTimeModeButtonLabel));
+          await start(
+            t,
+            index: index,
+            twentyFour: twentyFour,
+            settings: RandomizationSettings(
+              sampling: SamplingOptions(window: window),
+            ),
+          );
+          await visit(t, 'Date range');
+          await snap(t, 'range-entry-$capture');
+          final loc = MaterialLocalizations.of(
+            t.element(find.byType(DateRangePickerDialog)),
+          );
+          final entry = find.byTooltip(loc.inputDateModeButtonLabel);
+          await t.tap(entry);
           await t.pumpAndSettle();
           final type = find.descendant(
-            of: find.byType(TimePickerDialog),
+            of: find.byType(DateRangePickerDialog),
             matching: find.byType(EditableText),
           );
           expect(type, findsNWidgets(2));
-          await t.enterText(type.first, '09');
-          await t.enterText(type.last, '15');
+          await t.enterText(type.first, '03/01/2024');
+          await t.enterText(type.last, '03/01/2024');
           await t.pumpAndSettle();
-          await snap(t, 'range-$part-$index');
-          expect(find.text(labels.okButtonLabel).hitTestable(), findsOneWidget);
-          expect(
-            find.text(labels.postMeridiemAbbreviation).hitTestable(),
-            findsOneWidget,
+          await snap(t, 'range-manual-$capture');
+          final heading = find.descendant(
+            of: find.byType(DateRangePickerDialog),
+            matching: find.textContaining(' – ', findRichText: true),
           );
-          await t.tap(find.text(labels.postMeridiemAbbreviation));
+          expect(
+            t
+                .renderObject<RenderParagraph>(
+                  find
+                      .descendant(
+                        of: heading.first,
+                        matching: find.byType(RichText),
+                        matchRoot: true,
+                      )
+                      .first,
+                )
+                .didExceedMaxLines,
+            isFalse,
+          );
+          await t.tap(find.text(loc.okButtonLabel));
           await t.pumpAndSettle();
-          await t.tap(find.text(labels.anteMeridiemAbbreviation));
-          await t.pumpAndSettle();
-          await t.tap(find.text(labels.okButtonLabel));
-          await t.pumpAndSettle();
-          expect(find.byType(TimePickerDialog), findsNothing);
-          if (part == 'From') {
-            await press(t, 'useGenerator');
-            expect(result, isNull);
-            await snap(t, 'range-order-$index');
+          expect(find.byType(DateRangePickerDialog), findsNothing);
+          for (final part in ['From', 'Until']) {
+            await visit(t, part);
+            final labels = MaterialLocalizations.of(
+              t.element(find.byType(TimePickerDialog)),
+            );
+            await t.tap(find.byTooltip(labels.inputTimeModeButtonLabel));
+            await t.pumpAndSettle();
+            final type = find.descendant(
+              of: find.byType(TimePickerDialog),
+              matching: find.byType(EditableText),
+            );
+            expect(type, findsNWidgets(2));
+            await t.enterText(type.first, twentyFour ? '21' : '09');
+            await t.enterText(type.last, '15');
+            await t.pumpAndSettle();
+            await snap(t, 'range-$part-$capture');
             expect(
-              find.textContaining('Choose an end time at or after'),
+              find.text(labels.okButtonLabel).hitTestable(),
               findsOneWidget,
             );
+            if (twentyFour) {
+              expect(find.text(labels.postMeridiemAbbreviation), findsNothing);
+              expect(find.text(labels.anteMeridiemAbbreviation), findsNothing);
+            } else {
+              expect(
+                find.text(labels.postMeridiemAbbreviation).hitTestable(),
+                findsOneWidget,
+              );
+              await t.tap(find.text(labels.postMeridiemAbbreviation));
+              await t.pumpAndSettle();
+              await t.tap(find.text(labels.anteMeridiemAbbreviation));
+              await t.pumpAndSettle();
+            }
+            await t.tap(find.text(labels.okButtonLabel));
+            await t.pumpAndSettle();
+            expect(find.byType(TimePickerDialog), findsNothing);
+            if (part == 'From') {
+              await press(t, 'useGenerator');
+              expect(result, isNull);
+              await snap(t, 'range-order-$capture');
+              expect(
+                find.textContaining('Choose an end time at or after'),
+                findsOneWidget,
+              );
+            }
           }
-        }
-        await press(t, 'rollAll');
-        await snap(t, 'range-set-$index');
-        await press(t, 'useGenerator');
-        expect(result!.settings.sampling.window!.firstMinute, 555);
-        expect(result!.settings.sampling.window!.lastMinute, 555);
-        expect(
-          result!.values.values['dateTimeOriginal'],
-          startsWith('2024:03:01 09:15:'),
-        );
-      },
-    );
+          await press(t, 'rollAll');
+          await snap(t, 'range-set-$capture');
+          await press(t, 'useGenerator');
+          expect(
+            result!.settings.sampling.window!.firstMinute,
+            twentyFour ? 1275 : 555,
+          );
+          expect(
+            result!.settings.sampling.window!.lastMinute,
+            twentyFour ? 1275 : 555,
+          );
+          expect(
+            result!.values.values['dateTimeOriginal'],
+            startsWith(twentyFour ? '2024:03:01 21:15:' : '2024:03:01 09:15:'),
+          );
+        },
+      );
+    }
     scenario(
       'Single lens count, optional location and custom software, back to relative days $index',
       (t) async {

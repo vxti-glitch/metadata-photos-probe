@@ -24,13 +24,14 @@ extension _CameraChoices on _MetadataFormState {
           camera == null ||
           (!widget.fillAvailableSpace && profileBaseline == null)) {
         _updateDraft(() {
+          final previous = profile?.id;
           brand = selected.brand;
           _matchUnavailable = false;
           profile = selected;
           _autoMatched = false;
           camera = profile!.cameras.first;
           _appliedFeedback = false;
-          _applySelectedProfile();
+          _applySelectedProfile(previousProfileId: previous);
         });
       }
       await widget.controller.rememberSelectedProfile(
@@ -101,12 +102,13 @@ extension _CameraChoices on _MetadataFormState {
       return;
     }
     _updateDraft(() {
-      _autoMatched = _autoMatched && choice.profile.id == profile?.id;
+      final previous = profile?.id;
+      _autoMatched = _autoMatched && choice.profile.id == previous;
       profile = choice.profile;
       brand = choice.profile.brand;
       camera = choice.camera;
       _appliedFeedback = false;
-      _applySelectedProfile();
+      _applySelectedProfile(previousProfileId: previous);
     });
     await widget.controller.rememberSelectedProfile(
       brand: brand,

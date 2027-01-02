@@ -43,6 +43,7 @@ void main() {
     bool batch = false,
     bool savedPool = false,
     bool personalDefault = false,
+    CameraProfile? extra,
   }) async {
     root = GlobalKey();
     t.view.physicalSize = compact ? const Size(320, 568) : const Size(390, 844);
@@ -51,12 +52,22 @@ void main() {
     bridge = FakeMediaBridge()
       ..sessions = [
         fixture(kind: MediaKind.png),
-        if (batch) fixture(id: second),
+        if (batch)
+          fixture(
+            id: second,
+            additionalMetadata: extra == null
+                ? const {}
+                : const {
+                    'hostComputer': 'iPhone',
+                    'fNumber': '1.4',
+                    'software': 'First version',
+                  },
+          ),
       ];
     c = EditorController(bridge);
     addTearDown(c.dispose);
     await c.initialize();
-    var library = c.cameras.add([personal]);
+    var library = c.cameras.add([personal, ?extra]);
     if (personalDefault) {
       library = library.setDefault(personal, personal.cameras.last);
     }
@@ -145,6 +156,96 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'A personal profile with the same display name drops obsolete device tags in the batch',
+    (t) async {
+      final copy = customCamera({
+        ...iphone.portable(),
+        'cameras': [
+          {
+            'position': 'main',
+            'name': 'Personal lens',
+            'fields': {'lensModel': 'Local wide lens'},
+          },
+        ],
+      });
+      await open(t, batch: true, extra: copy);
+      await hit(t, k('chooseHostProfile'));
+      await search(t, phone);
+      await hit(t, find.textContaining('Personal · 1 lens'));
+      expect(c.selectedProfileId, copy.id);
+      await hit(t, k('primaryeditAction'));
+      await hit(t, k('primaryreviewAction'));
+      expect(bridge.processes, 2, reason: c.error);
+      for (final file in c.sessions) {
+        final patch = file.processing!.metadataPatch!;
+        expect(patch.values['model'], phone);
+        expect(patch.values['lensModel'], 'Local wide lens');
+        expect(patch.values, isNot(contains('hostComputer')));
+        expect(patch.removals, containsAll(['hostComputer', 'fNumber']));
+        expect(patch.values, isNot(contains('software')));
+        expect(patch.removals, contains('software'));
+      }
+    },
+  );
+
+  testWidgets('A locked software value survives a same-name profile switch', (
+    t,
+  ) async {
+    final copy = customCamera(iphone.portable());
+    await open(t, extra: copy);
+    await hit(t, k('randomizationSummary'));
+    await hit(t, k('lock-software'));
+    await hit(t, k('useGenerator'));
+    await hit(t, k('chooseHostProfile'));
+    await search(t, phone);
+    await hit(
+      t,
+      find.byWidgetPredicate(
+        (w) =>
+            w is ListTile &&
+            w.title is Text &&
+            (w.title! as Text).data == phone &&
+            w.subtitle is Text &&
+            (w.subtitle! as Text).data!.startsWith('Personal ·'),
+      ),
+    );
+    expect(c.selectedProfileId, copy.id);
+    await process(t, 'main');
+    final patch = c.sessions.single.processing!.metadataPatch!;
+    expect(
+      iphone.randomization['software'],
+      contains(patch.values['software']),
+    );
+    expect(patch.removals, isNot(contains('software')));
+  });
+
+  testWidgets(
+    'Single processed copy opens comparison with its saved receipt and returns',
+    (t) async {
+      await open(t);
+      await process(t, 'main');
+      final output = c.sessions.single.processing!;
+      await hit(t, k('compare-${output.id}'));
+      expect(find.text('Compare copies'), findsOneWidget);
+      expect(find.text(output.outputDisplayName!), findsOneWidget);
+      await t.scrollUntilVisible(
+        find.text('Only saved inspection results are available.'),
+        186,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.pumpAndSettle();
+      expect(
+        find.text('Only saved inspection results are available.'),
+        findsOneWidget,
+      );
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(k('compare-${output.id}'), findsOneWidget);
+      expect(bridge.processes, 1);
+    },
+  );
 
   for (final compact in [true, false]) {
     final label = compact ? 'small' : 'regular';

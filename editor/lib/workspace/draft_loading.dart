@@ -5,7 +5,7 @@ extension _DraftLoading on _MetadataFormState {
   void _initializeValues({bool datesOnly = false}) {
     void populate() {
       if (!datesOnly && profile != null && camera != null) {
-        _applySelectedProfile(initial: true);
+        _applySelectedProfile(previousProfileId: null, initial: true);
       } else if (datesOnly) {
         _apply(
           _standaloneAutomaticDates(MetadataPatch(), widget.session),
