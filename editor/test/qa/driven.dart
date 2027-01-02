@@ -786,15 +786,10 @@ class _Drive {
     await driver.pump(const Duration(milliseconds: 540));
   }
 
-  Future<void> setDefaultNames(NamingStyle choice) async {
-    await tap('openSettings');
-    await tap('editingDefaults');
-    await waitFor(() => key('defaultCamera').evaluate().isNotEmpty);
-    await driver.pump(const Duration(milliseconds: 550));
-    // The Files group is below the initial viewport on compact phones.
-    if (key('defaultNames').evaluate().isEmpty) {
+  Future<void> revealPreference(Finder target) async {
+    if (target.evaluate().isEmpty) {
       await driver.scrollUntilVisible(
-        key('defaultNames'),
+        target,
         220,
         scrollable: find
             .descendant(
@@ -806,6 +801,69 @@ class _Drive {
         duration: const Duration(milliseconds: 175),
       );
     }
+  }
+
+  Future<void> inspectHistory() async {
+    final entry = c.activity.entries.first;
+    check(
+      entry.files.length == 2 &&
+          entry.mixed &&
+          entry.fields.contains('iso') &&
+          entry.reusable?.values.containsKey('iso') == false &&
+          entry.reusable!.values.isNotEmpty,
+      'history-exception',
+    );
+    await tap('openSettings');
+    await tap('activityRow');
+    await waitFor(() => key('retentionDetails').evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 550));
+    final run = key('run_${entry.id}');
+    await revealPreference(run);
+    await tap('batch-history', finder: run);
+    await waitFor(() => key('activityFields').evaluate().isNotEmpty);
+    await shot('history-values');
+    await tap('activityFields');
+    final varied = find.text('Varies by file');
+    await waitFor(() => varied.evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 500));
+    await Scrollable.ensureVisible(varied.evaluate().first, alignment: .45);
+    await shot('individual-iso');
+    await tap(
+      'collapse-history',
+      finder: find.text('${entry.fields.length} fields'),
+    );
+    await waitFor(() => varied.evaluate().isEmpty);
+    await tap('reuseRun');
+    await waitFor(() => key('reuseFiles').hitTestable().evaluate().isNotEmpty);
+    await shot('reuse-sheet');
+    check(
+      key('reusePhotos').hitTestable().evaluate().length == 1 &&
+          key('reuseCurrent').evaluate().isEmpty,
+      'history-choices',
+    );
+    await driver.tapAt(const Offset(24, 107));
+    await waitFor(() => key('reuseFiles').evaluate().isEmpty);
+    await tap('settingsDestinationBack');
+    await waitFor(() => key('retentionDetails').evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 550));
+    await tap('settingsDestinationBack');
+    await tap('settingsBackButton');
+    await waitFor(() => key('browseFiles').hitTestable().evaluate().isNotEmpty);
+    check(
+      c.selected == null &&
+          c.activity.entries.first.id == entry.id &&
+          c.unconfirmedSaves.isEmpty &&
+          !c.hasWorkToResume,
+      'history-preserved',
+    );
+  }
+
+  Future<void> setDefaultNames(NamingStyle choice) async {
+    await tap('openSettings');
+    await tap('editingDefaults');
+    await waitFor(() => key('defaultCamera').evaluate().isNotEmpty);
+    await driver.pump(const Duration(milliseconds: 550));
+    await revealPreference(key('defaultNames'));
     await tap('defaultNames');
     await chooseNaming(choice.label);
     await waitFor(() => c.preferences.names.style == choice);
@@ -1147,7 +1205,10 @@ class _Drive {
       await shot('$group-saved');
       await goHome();
       await shot('$group-home');
-      if (custom) await setDefaultNames(NamingStyle.camera);
+      if (custom) {
+        await inspectHistory();
+        await setDefaultNames(NamingStyle.camera);
+      }
     }
     check(
       archive.length == 10 &&

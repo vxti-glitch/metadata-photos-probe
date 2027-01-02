@@ -881,6 +881,11 @@ def verify(directory, job, summary, sha=None):
                     "check-separate-review",
                     "check-separate-exception",
                     "view-invalid-iso",
+                    "check-history-exception",
+                    "view-individual-iso",
+                    "view-reuse-sheet",
+                    "check-history-choices",
+                    "check-history-preserved",
                 }.issubset({row[1] for row in c["workflows"]["events"]})
                 and result["repeated"]["shifted"] == 4
                 and result["repeated"]["removed"] == 2
