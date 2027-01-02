@@ -6,10 +6,14 @@ import os
 import plistlib
 import re
 import subprocess
+import sys
 from pathlib import Path
 from zipfile import ZipFile
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sealed_return
+
 spec = importlib.util.spec_from_file_location(
     "release_package", root / "scripts/editor-package.py"
 )
@@ -214,6 +218,9 @@ def main():
         for exe in bins:
             key = "Payload/" + app.name + "/" + exe.relative_to(app).as_posix()
             check("packageMatches" + exe.name, package.read(key) == exe.read_bytes())
+    record["packageSHA256"] = sealed_return.digest(ipa)
+    record.update(sealed_return.return_if_requested(root, ipa))
+    check("packageStable", record["packageSHA256"] == sealed_return.digest(ipa))
 
 
 if __name__ == "__main__":

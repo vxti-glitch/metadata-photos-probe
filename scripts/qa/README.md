@@ -65,6 +65,12 @@ Everything runs Windows All first. Remote All starts only on local success for a
 
 Never put real account details, personal media, signing material or customer identifiers in QA code or fixtures. Only the selected JSON receipts and synthetic UI stills and movies belong in Actions artifacts. The archive, raw outputs, logs and test libraries stay off the public artifact list. The simulated licensing service is confined to test builds. A release structure check is independent of deployment or signing.
 
+### Private QA handoff
+
+Release jobs verify the package locally on the Mac. No app file is included in the QA report. An authorized owner can request one private test copy by adding a final commit trailer `QA-Return-To: <public recipient>` to the exact QA mode commit before starting verification. Use an age v1.4.0 hybrid public recipient, one line. Keep the private identity outside Git and Actions. Normal test runs, mode changes and repeat commits have no recipient.
+
+After the package inspection succeeds, the optional handoff checks the repository, push, runner, SHA and the pinned age download. Only the encrypted envelope is eligible for a separate one-day artifact. The owner should check the GitHub artifact digest, revision, run attempt, recipient and ciphertext hashes, decrypt locally, then match the length and SHA-256 from `release.json` before using a test copy. Treat the archive as unsigned for installation. No deployment takes place.
+
 The focused `Workspace` run adds serial Flutter host tests for save outcomes, pause boundaries, undo, update settings and the native channel contract before executing XCTest. The eight retry, undo and contrast captures are Flutter renders on macOS. They are separate from the UIKit map views and the recordings of the installed Simulator app. Only known cases are reported by ordinal. The local viewer maps them to source test names. The full Windows suite includes those tests independently.
 
 ## Reproduce, inspect and report

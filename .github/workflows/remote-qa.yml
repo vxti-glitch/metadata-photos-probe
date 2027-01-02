@@ -1,5 +1,5 @@
 name: Editor isolated QA
-run-name: "Editor QA · ${{ github.event.head_commit.message }}"
+run-name: "Editor QA · ${{ github.sha }}"
 on:
   push:
     branches: ['codex/metadata-editor-v2-remote-qa']
@@ -97,3 +97,12 @@ jobs:
             build/qa-public/clips/*.mp4
           if-no-files-found: error
           retention-days: 7
+      - name: Return requested encrypted test copy
+        if: success() && matrix.lane == 'release' && contains(github.event.head_commit.message, 'QA-Return-To:')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sealed-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: build/qa-transfer/verified.age
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1

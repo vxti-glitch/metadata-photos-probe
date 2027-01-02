@@ -31,6 +31,7 @@ import reader
 import receipts
 import remote
 import resources
+import sealed_return
 import upgrade
 from plan import matrix
 
@@ -986,6 +987,38 @@ class Isolation(Scratch):
             self.assertRaises(ValueError, matrix, m)
             self.assertRaises(ValueError, local.local_plan, m)
 
+    def test_private_return_is_opt_in_and_single_recipient(self):
+        key = "age1pq1" + "q" * 1952
+        suffix = "QA-Return-To: " + key
+        self.assertIsNone(sealed_return.recipient("Run all checks"))
+        self.assertEqual(sealed_return.recipient("Run\n\n" + suffix + "\n"), key)
+        for message in (
+            suffix + "\n" + suffix,
+            suffix + " more",
+            suffix + "\nextra",
+            "QA-Return-To: -R other",
+            "QA-Return-To: age1",
+        ):
+            with self.assertRaises(ValueError):
+                sealed_return.recipient(message)
+        self.assertFalse(remote.allowed("verified.age"))
+        self.assertFalse(remote.allowed("editor.ipa"))
+
+    def test_return_does_not_stage_plaintext_or_an_incomplete_file(self):
+        target = self.d / "verified.age"
+        source = self.d / "source"
+        source.write_bytes(b"test fixture")
+        for data in (b"", b"test fixture", b"X" * 128):
+
+            def invalid(command, **args):
+                Path(command[command.index("-o") + 1]).write_bytes(data)
+
+            with patch.object(sealed_return.subprocess, "run", side_effect=invalid):
+                with self.assertRaises(ValueError):
+                    sealed_return.seal(source, target, "recipient", "age")
+            self.assertFalse(target.exists())
+            self.assertEqual(source.read_bytes(), b"test fixture")
+
     def test_workflow_boundary(self):
         controller.check_workflows(local.ROOT)
         dest = self.d / ".github/workflows"
@@ -994,6 +1027,9 @@ class Isolation(Scratch):
         original = f.read_text(encoding="utf8")
         for before, after in (
             ("contents: read", "contents: write"),
+            ("build/qa-transfer/verified.age", "build/editor/*.ipa"),
+            ("build/qa-public/summary.json", "build/editor/*.ipa"),
+            ("retention-days: 1", "retention-days: 30"),
             ("ubuntu-latest", "self-hosted"),
             ("actions/checkout", "other/task"),
             ("persist-credentials: false", "persist-credentials: true"),
@@ -1802,10 +1838,12 @@ class Events(Scratch):
             published=False,
             signedForInstall=False,
             packageBytes=123,
+            packageSHA256="7" * 64,
         )
         local.save(self.d / "release.json", record)
         self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
         record["checks"] = dict.fromkeys(receipts.RELEASE_CHECKS, True)
+        record["checks"]["packageStable"] = True
         record.update(
             minimum_os="17.0",
             bundle_identifier="com.vxtiglitch.metadataeditor",
@@ -1822,6 +1860,8 @@ class Events(Scratch):
             {"binaries": {}},
             {"published": True},
             {"packageBytes": 0},
+            {"packageSHA256": "123"},
+            {"checks": record["checks"] | {"packageStable": False}},
         ):
             local.save(self.d / "release.json", record | change)
             self.assertRaises(ValueError, receipts.verify, self.d, job, stage)

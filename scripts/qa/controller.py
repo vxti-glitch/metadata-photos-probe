@@ -64,6 +64,45 @@ def check_workflows(root):
                         and step.get("with", {}).get("persist-credentials") != "false"
                     ):
                         raise ValueError("Checkout credential persistence is forbidden")
+            uploads = [
+                step
+                for job in y["jobs"].values()
+                for step in job["steps"]
+                if step.get("uses", "").startswith("actions/upload-artifact@")
+            ]
+            reports = {
+                f"build/qa-public/{k}.json"
+                for k in (
+                    "inventory",
+                    "summary",
+                    "tests",
+                    "coverage",
+                    "media",
+                    "checks",
+                    "metrics",
+                    "release",
+                    "visual",
+                )
+            } | {"build/qa-public/screens/*.png", "build/qa-public/clips/*.mp4"}
+            if (
+                len(uploads) != 2
+                or set(uploads[0]["with"]["path"].splitlines()) != reports
+            ):
+                raise ValueError("QA uploads must follow the report allowlist")
+            target = uploads[1]
+            if (
+                target.get("if")
+                != "success() && matrix.lane == 'release' && contains(github.event.head_commit.message, 'QA-Return-To:')"
+                or target["with"]
+                != {
+                    "name": "sealed-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}",
+                    "path": "build/qa-transfer/verified.age",
+                    "retention-days": "1",
+                    "compression-level": "0",
+                    "if-no-files-found": "error",
+                }
+            ):
+                raise ValueError("Only a requested, sealed QA package is eligible")
             content = (directory / name).read_text(encoding="utf8")
             if re.search(
                 r"\b(?:secrets|deployments|id-token)\b|github\.token|\b(?:git push|gh release)\b",

@@ -596,7 +596,9 @@ def verify(directory, job, summary, sha=None):
         expect(
             not release["published"]
             and not release["signedForInstall"]
-            and release["packageBytes"] > 0,
+            and release["packageBytes"] > 0
+            and re.fullmatch("[0-9a-f]{64}", release.get("packageSHA256", ""))
+            and release["checks"].get("packageStable") is True,
             "unexpected release",
         )
         expect(
