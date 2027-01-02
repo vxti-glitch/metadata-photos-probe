@@ -841,12 +841,37 @@ class _Drive {
   }
 
   Future<void> stageOneException() async {
-    final first = c.sessions.singleWhere((s) => s.displayName == 'Pair..A.png');
+    const fileName = 'Pair..A.png';
+    final imported = c.sessions
+        .where((s) => c.batchSelection.contains(s.id))
+        .toList();
+    check(
+      imported.length == 2 && imported.every((s) => s.displayName == fileName),
+      'duplicate-source',
+    );
+    final first = imported.singleWhere(
+      (s) => s.inspection.structure['width'] == '1125',
+    );
+    final position = c.batchSelection.toList().indexOf(first.id) + 1;
+    final label = '$position · $fileName';
+    check(
+      find
+                  .descendant(
+                    of: key('reviewFile-${first.id}'),
+                    matching: find.text(label),
+                  )
+                  .evaluate()
+                  .length ==
+              1 &&
+          find.text('${3 - position} · $fileName').evaluate().length == 1,
+      'separate-review',
+    );
     await tap('open-file', finder: key('reviewFile-${first.id}'));
     await driver.pump(const Duration(milliseconds: 500));
     await tap('customize', finder: key('editFile-${first.id}'));
     await waitFor(() => key('useExceptions').evaluate().isNotEmpty);
     await driver.pump(const Duration(milliseconds: 500));
+    check(find.text(label).evaluate().length == 1, 'separate-exception');
     final search = find.byWidgetPredicate(
       (w) => w is TextField && w.decoration?.hintText == 'Find a field',
     );

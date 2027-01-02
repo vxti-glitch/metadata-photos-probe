@@ -229,9 +229,11 @@ extension _ResultStage on _MetadataFormState {
           ),
         ),
     ];
+    final labels = controller.selectionLabels;
     Widget row(MediaSession session) => _batchResultRow(
       context,
       session,
+      labels[session.id] ?? session.displayName,
       queueById[session.id],
       readyIds.contains(session.id),
     );
@@ -267,6 +269,7 @@ extension _ResultStage on _MetadataFormState {
   Widget _batchResultRow(
     BuildContext context,
     MediaSession session,
+    String label,
     QueueItem? row,
     bool ready,
   ) {
@@ -313,7 +316,7 @@ extension _ResultStage on _MetadataFormState {
         child: Column(
           children: [
             ListTile(
-              title: Text(session.displayName),
+              title: Text(label),
               subtitle: Text(status),
               trailing: Icon(icon, color: tint),
             ),

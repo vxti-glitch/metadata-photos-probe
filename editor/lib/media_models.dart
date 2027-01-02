@@ -360,6 +360,32 @@ class StoredVersion {
   }
 }
 
+/// Position in the unfiltered list disambiguates imports without changing a
+/// source filename, a saved project, a recovery key or a reserved export name.
+Map<String, String> projectLabels(Iterable<MediaSession?> files) {
+  final sessions = files.toList(growable: false);
+  String key(String name) => name.trim().toLowerCase();
+  final seen = <String>{}, duplicates = <String>{};
+  for (final s in sessions.nonNulls) {
+    final name = key(s.displayName);
+    if (!seen.add(name)) duplicates.add(name);
+  }
+  // A file may itself be named "1 · a.jpg". If numbering only the
+  // duplicates would produce another ambiguity, number every row.
+  Map<String, String> names({required bool all}) => {
+    for (final (i, s) in sessions.indexed)
+      if (s != null)
+        s.id: all || duplicates.contains(key(s.displayName))
+            ? '${i + 1} · ${s.displayName}'
+            : s.displayName,
+  };
+  final labels = names(all: false);
+  return duplicates.isNotEmpty &&
+          labels.values.map(key).toSet().length != labels.length
+      ? names(all: true)
+      : labels;
+}
+
 class MediaSession {
   const MediaSession({
     required this.id,

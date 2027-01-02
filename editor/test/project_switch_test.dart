@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
+import 'package:metadata_editor/media_models.dart';
 import 'package:metadata_editor/metadata_form.dart';
+import 'package:metadata_editor/workspace/history_screen.dart';
 import 'package:metadata_editor/metadata_patch.dart';
 import 'package:metadata_editor/workspace/batch_screen.dart';
 
@@ -101,6 +103,109 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('duplicate imports keep file positions throughout a batch', (
+    t,
+  ) async {
+    await launch(t, index: 3);
+    c.batchSelection.addAll([sourceId, nextOutputId]);
+    c.startBatchEditing();
+    await t.pumpAndSettle();
+    final missing = <String>[];
+    Future<void> check(String stage) async {
+      await shot(t, 'duplicates-$stage');
+      for (final i in [1, 2]) {
+        if (find.text('$i · controlled.heic').evaluate().isEmpty) {
+          missing.add('$stage $i');
+        }
+      }
+    }
+
+    await tap(t, 'changeSources');
+    await check('selection');
+    await tap(t, 'applySelection');
+    await tap(t, 'primaryeditAction');
+    await check('review');
+    await tap(t, 'reviewFile-$nextOutputId');
+    await tap(t, 'editFile-$nextOutputId');
+    if (find.text('2 · controlled.heic').evaluate().isEmpty) {
+      missing.add('exception');
+    }
+    await shot(t, 'duplicates-custom');
+    await back(t);
+    await tap(t, 'primaryreviewAction');
+    expect(find.text('Batch results'), findsOneWidget);
+    await check('results');
+    expect(b.processes, 2);
+    expect(c.sessions.every((s) => s.displayName == 'controlled.heic'), isTrue);
+    expect(
+      c.sessions.map((s) => s.processing!.outputDisplayName).toSet(),
+      hasLength(2),
+    );
+    final context = t.element(find.byType(MetadataForm));
+    final nav = Navigator.of(context);
+    final open = BatchScreen.open(context, c);
+    await t.pumpAndSettle();
+    await check('recovery');
+    await back(t);
+    await open;
+    expect(c.activity.entries.single.files, hasLength(2));
+    final details = nav.push(
+      MaterialPageRoute<bool>(
+        builder: (_) =>
+            RunDetails(controller: c, id: c.activity.entries.single.id),
+      ),
+    );
+    await t.pumpAndSettle();
+    final list = find
+        .descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await t.scrollUntilVisible(
+      find.text('Files'),
+      220,
+      scrollable: list,
+      maxScrolls: 30,
+    );
+    await t.pumpAndSettle();
+    await Scrollable.ensureVisible(
+      t.element(find.text('Files').last),
+      alignment: .16,
+    );
+    await t.pumpAndSettle();
+    await check('history');
+    await back(t);
+    await details;
+    expect(missing, isEmpty);
+  });
+  test(
+    'case and ordinal lookalikes cannot alias a duplicate or a missing row',
+    () {
+      final f = fixture();
+      MediaSession named(String id, String name) => MediaSession(
+        id: id,
+        displayName: name,
+        origin: f.origin,
+        createdAt: f.createdAt,
+        inspection: f.inspection,
+        notes: const [],
+      );
+      final a = named(sourceId, 'a.jpg');
+      final b = named(nextOutputId, 'A.JPG');
+      final lookup = projectLabels([a, null, b, named(third, '1 · a.jpg')]);
+      expect(lookup, {
+        sourceId: '1 · a.jpg',
+        nextOutputId: '3 · A.JPG',
+        third: '4 · 1 · a.jpg',
+      });
+      expect(
+        projectLabels([a, b, named(third, 'safe.jpg')])[third],
+        'safe.jpg',
+      );
+      expect(projectLabels([null, b])[nextOutputId], 'A.JPG');
+    },
+  );
   Future<void> edit(WidgetTester t) async {
     c.select(c.sessions.first);
     await t.pumpAndSettle();
@@ -116,6 +221,50 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  for (final (index, dark, scale) in [
+    (0, true, 1.7),
+    (3, false, 1.0),
+    (10, true, 1.0),
+  ]) {
+    testWidgets(
+      'same-name local projects retain distinct deletion targets $index',
+      (t) async {
+        await launch(t, index: index, dark: dark, scale: scale);
+        await projects(t);
+        await tap(t, 'deleteLocalProject_$nextOutputId');
+        await shot(t, 'target-$index');
+        final confirmed = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.textContaining('2 · controlled.heic'),
+        );
+        final matched = confirmed.evaluate().length;
+        await back(t);
+        await shot(t, 'siblings-$index');
+        expect(b.deletedIds, isEmpty);
+        expect(matched, 1);
+        expect(find.text('1 · controlled.heic'), findsOneWidget);
+        expect(find.text('2 · controlled.heic'), findsOneWidget);
+        expect(find.byTooltip('Delete 2 · controlled.heic'), findsOneWidget);
+        await tap(t, 'deleteLocalProject_$nextOutputId');
+        await t.tap(find.text('Delete project'));
+        await t.pumpAndSettle();
+        expect(b.deletedIds, [nextOutputId]);
+        expect(c.sessions.single.id, sourceId);
+        expect(c.sessions.single.displayName, 'controlled.heic');
+        expect(find.byTooltip('Delete controlled.heic'), findsOneWidget);
+        await tap(t, 'deleteLocalProject_$sourceId');
+        expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.textContaining('controlled.heic'),
+          ),
+          findsOneWidget,
+        );
+        await back(t);
+        expect(b.deletedIds, [nextOutputId]);
+      },
+    );
+  }
   for (final (index, dark, scale) in [
     (0, true, 1.7),
     (3, false, 1.0),

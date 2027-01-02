@@ -20,7 +20,9 @@ class NamingScreen extends StatefulWidget {
     required this.controller,
     required this.current,
     this.setDefault = false,
+    this.labels,
   });
+  final Map<String, String>? labels;
   final bool setDefault;
   final List<MediaSession> sources;
   final NameOptions initial;
@@ -232,7 +234,7 @@ class _NamingScreenState extends State<NamingScreen> {
               if (preview.containsKey(s.id))
                 ListTile(
                   title: Text(preview[s.id]!),
-                  subtitle: Text(s.displayName),
+                  subtitle: Text(widget.labels?[s.id] ?? s.displayName),
                 ),
           ],
         ),

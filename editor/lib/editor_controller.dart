@@ -90,6 +90,12 @@ class EditorController extends ChangeNotifier {
   }
 
   final Set<String> batchSelection = {};
+
+  Map<String, String> get selectionLabels {
+    final media = {for (final s in _sessions) s.id: s};
+    return projectLabels(batchSelection.map((id) => media[id]));
+  }
+
   List<QueueItem> queue = [];
 
   // A rejected receipt must stay blocked when a job is skipped, another

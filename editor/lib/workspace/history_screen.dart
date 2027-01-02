@@ -292,11 +292,12 @@ class RunDetails extends StatelessWidget {
         final live = entry.id == c.activity.active;
         final names = {for (final f in metadataFields) f.key: f.label};
         final restorable = entry.reusable;
-        final labels = entry.files.map((f) => f.session).toSet();
+        final involved = entry.files.map((f) => f.session).toSet();
         final items = {
           for (final s in c.sessions)
-            if (labels.contains(s.id)) s.id: s,
+            if (involved.contains(s.id)) s.id: s,
         };
+        final labels = projectLabels(entry.files.map((f) => items[f.session]));
         return [
           if (c.pendingImport?.intent?.run == entry.id &&
               c.selected == null &&
@@ -380,6 +381,7 @@ class RunDetails extends StatelessWidget {
           for (final (index, file) in entry.files.indexed)
             _EntryItem(
               file: file,
+              label: labels[file.session],
               index: index,
               session: items[file.session],
               controller: c,
@@ -394,12 +396,14 @@ class RunDetails extends StatelessWidget {
 class _EntryItem extends StatelessWidget {
   const _EntryItem({
     required this.file,
+    required this.label,
     required this.session,
     required this.index,
     required this.controller,
     required this.live,
   });
   final RunFile file;
+  final String? label;
   final MediaSession? session;
   final int index;
   final EditorController controller;
@@ -438,7 +442,7 @@ class _EntryItem extends StatelessWidget {
         children: [
           ActionRow(
             icon: CupertinoIcons.doc,
-            title: s?.displayName ?? 'File ${index + 1}',
+            title: label ?? 'File ${index + 1}',
             detail: [
               status,
               for (final e in file.saves.entries)
@@ -504,6 +508,7 @@ class VersionsScreen extends StatelessWidget {
               if (only == null || only == v.id) (s, v),
         ];
         final locked = c.hasPendingDestination || c.hasWorkToResume;
+        final labels = projectLabels(c.sessions);
         return [
           Footnote(
             locked
@@ -520,7 +525,7 @@ class VersionsScreen extends StatelessWidget {
                   ActionRow(
                     key: Key('version_${v.id}'),
                     icon: CupertinoIcons.doc_on_doc,
-                    title: s.displayName,
+                    title: labels[s.id]!,
                     detail: _when(context, v.date),
                     onTap: !c.ready || locked || c.busy
                         ? null
@@ -529,7 +534,7 @@ class VersionsScreen extends StatelessWidget {
                             c,
                             title: 'Reopen earlier copy?',
                             body:
-                                'Checks the copy from ${_when(context, v.date)} and keeps your current copy under Earlier copies. Any reserved name for this file will be released.',
+                                '${labels[s.id]}\n\nChecks the copy from ${_when(context, v.date)} and keeps your current copy under Earlier copies. Any reserved name for this file will be released.',
                             action: 'Check and reopen',
                             onConfirm: () async {
                               await c.restoreVersion(s.id, v.id);

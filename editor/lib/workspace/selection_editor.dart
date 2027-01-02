@@ -9,8 +9,10 @@ class SelectionEditor extends StatefulWidget {
   const SelectionEditor({
     super.key,
     required this.files,
+    this.labels,
     required this.included,
   });
+  final Map<String, String>? labels;
   final List<MediaSession> files;
   final Set<String> included;
   @override
@@ -22,6 +24,7 @@ class _SelectionEditorState extends State<SelectionEditor> {
   String query = '';
   @override
   Widget build(BuildContext context) {
+    final labels = widget.labels ?? projectLabels(widget.files);
     final results = widget.files
         .where(
           (s) =>
@@ -126,7 +129,7 @@ class _SelectionEditorState extends State<SelectionEditor> {
                       width: 48,
                       borderRadius: BorderRadius.circular(9),
                     ),
-                    title: Text(s.displayName),
+                    title: Text(labels[s.id] ?? s.displayName),
                     subtitle: Text(
                       '${s.inspection.kind.label} · ${s.inspection.sizeLabel}',
                     ),

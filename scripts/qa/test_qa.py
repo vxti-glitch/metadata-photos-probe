@@ -370,7 +370,7 @@ class DriverEvents(unittest.TestCase):
             )
 
     def test_custom_pair_rejects_mixed_up_or_missing_overrides(self):
-        originals = {"custom/Pair..A.png": "a", "custom/Pair-B.png": "b"}
+        originals = {"custom/a/Pair..A.png": "a", "custom/b/Pair..A.png": "b"}
 
         def row(source, iso, *, lens=24, name=None):
             return dict(

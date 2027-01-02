@@ -517,6 +517,54 @@ class LocalProjectsSettingsPage extends StatelessWidget {
     onOpenEditor!();
   }
 
+  Widget _projects(BuildContext context) {
+    final sessions = controller.sessions;
+    final labels = projectLabels(sessions);
+    return SettingsGroup(
+      children: [
+        for (final session in sessions)
+          SettingsItem(
+            key: Key('localProject_${session.id}'),
+            title: labels[session.id]!,
+            subtitle: [
+              if (labels[session.id] != session.displayName)
+                '${MaterialLocalizations.of(context).formatCompactDate(session.createdAt.toLocal())} · ${session.inspection.sizeLabel}',
+              '${session.inspection.kind.label} · ${session.processing == null ? 'Original working copy' : 'Edited copy available. Check before exporting.'}',
+            ].join('\n'),
+            icon:
+                session.inspection.kind == MediaKind.mp4 ||
+                    session.inspection.kind == MediaKind.mov
+                ? Icons.movie_outlined
+                : Icons.image_outlined,
+            onTap: controller.busy || !controller.ready || onOpenEditor == null
+                ? null
+                : () => _openProject(context, id: session.id),
+            trailing: IconButton(
+              key: Key('deleteLocalProject_${session.id}'),
+              tooltip: 'Delete ${labels[session.id]}',
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                color: AppTheme.of(context).error,
+              ),
+              onPressed: controller.busy || !controller.ready
+                  ? null
+                  : () => confirmSettingsAction(
+                      context,
+                      controller,
+                      title: 'Delete Local Project?',
+                      body:
+                          '${labels[session.id]}\n\n'
+                          '${_belongsToEdit(session.id) ? 'The open edit will lose unsaved changes. ' : ''}'
+                          'Originals and exported copies stay unchanged.',
+                      action: 'Delete project',
+                      onConfirm: () => controller.delete(session),
+                    ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => SettingsDestination(
     title: 'Local projects',
@@ -536,46 +584,7 @@ class LocalProjectsSettingsPage extends StatelessWidget {
           ],
         )
       else
-        SettingsGroup(
-          children: [
-            for (final session in controller.sessions)
-              SettingsItem(
-                key: Key('localProject_${session.id}'),
-                title: session.displayName,
-                subtitle:
-                    '${session.inspection.kind.name.toUpperCase()} · ${session.processing == null ? 'Original working copy' : 'Edited copy available; review verification before export'}',
-                icon:
-                    session.inspection.kind == MediaKind.mp4 ||
-                        session.inspection.kind == MediaKind.mov
-                    ? Icons.movie_outlined
-                    : Icons.image_outlined,
-                onTap:
-                    controller.busy || !controller.ready || onOpenEditor == null
-                    ? null
-                    : () => _openProject(context, id: session.id),
-                trailing: IconButton(
-                  key: Key('deleteLocalProject_${session.id}'),
-                  tooltip: 'Delete local project',
-                  icon: Icon(
-                    Icons.delete_outline_rounded,
-                    color: AppTheme.of(context).error,
-                  ),
-                  onPressed: controller.busy || !controller.ready
-                      ? null
-                      : () => confirmSettingsAction(
-                          context,
-                          controller,
-                          title: 'Delete Local Project?',
-                          body: _belongsToEdit(session.id)
-                              ? 'Remove this project and its working copies? This discards unsaved changes in the open edit. Originals and exported copies stay unchanged.'
-                              : 'Remove this project and its private working copies. Originals and already exported copies stay unchanged.',
-                          action: 'Delete project',
-                          onConfirm: () => controller.delete(session),
-                        ),
-                ),
-              ),
-          ],
-        ),
+        _projects(context),
       SettingsGroup(
         children: [
           SettingsItem(

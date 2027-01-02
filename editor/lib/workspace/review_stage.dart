@@ -42,6 +42,7 @@ extension _ReviewStage on _MetadataFormState {
       context,
       MaterialPageRoute(
         builder: (_) => SelectionEditor(
+          labels: widget.controller.selectionLabels,
           files: files,
           included: _sources.map((s) => s.id).toSet(),
         ),
@@ -115,7 +116,7 @@ extension _ReviewStage on _MetadataFormState {
     ).applyTo(base, video: !item.inspection.kind.isImage);
   }
 
-  Future<void> _fileChanges(MediaSession session) async {
+  Future<void> _fileChanges(MediaSession session, String label) async {
     if (_updatingReview || widget.controller.busy) return;
     try {
       final shared = await _resolvePatches(sharedOnly: true);
@@ -124,6 +125,7 @@ extension _ReviewStage on _MetadataFormState {
         context,
         MaterialPageRoute(
           builder: (_) => OverrideEditor(
+            displayLabel: label,
             source: session,
             allowed: widget.controller.capabilities!.fieldsFor(
               session.inspection.kind,
@@ -198,6 +200,7 @@ extension _ReviewStage on _MetadataFormState {
   }
 
   Widget _reviewContent(BuildContext context) {
+    final labels = widget.controller.selectionLabels;
     final patches = _reviewedPatches!;
     final items = _sources.where((s) => patches.containsKey(s.id)).toList();
     final common = commonValues(
@@ -330,7 +333,14 @@ extension _ReviewStage on _MetadataFormState {
             'Open a file to adjust its values or choose a separate preset.',
           ),
         for (final item in items.take(_visibleReviews))
-          _reviewRow(item, patches[item.id]!, busy),
+          _reviewRow(
+            item,
+            patches[item.id]!,
+            busy,
+            widget.batch
+                ? labels[item.id] ?? item.displayName
+                : item.displayName,
+          ),
         if (items.length > _visibleReviews)
           TextButton(
             key: const Key('moreReviews'),
@@ -439,7 +449,12 @@ extension _ReviewStage on _MetadataFormState {
     );
   }
 
-  Widget _reviewRow(MediaSession item, MetadataPatch patch, bool busy) {
+  Widget _reviewRow(
+    MediaSession item,
+    MetadataPatch patch,
+    bool busy,
+    String label,
+  ) {
     final id = item.id;
     final original = _exceptions[id];
     final target = _reviewedNames[id];
@@ -479,10 +494,7 @@ extension _ReviewStage on _MetadataFormState {
                 borderRadius: BorderRadius.circular(9),
               )
             : null,
-        title: Text(
-          item.displayName,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
+        title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text(
           target == null
               ? 'No supported changes — skipped'
@@ -501,7 +513,7 @@ extension _ReviewStage on _MetadataFormState {
                         .where((p) => p.id == original!.presetId)
                         .firstOrNull
                         ?.name,
-              onTap: busy ? null : () => _fileChanges(item),
+              onTap: busy ? null : () => _fileChanges(item, label),
             ),
           ],
           if (deltas.isEmpty)

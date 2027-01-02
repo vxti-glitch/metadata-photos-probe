@@ -128,7 +128,8 @@ def corpus(root, *, total=50):
     # A real import with a deliberately invalid *output* basename, followed
     # by an ISO change on that source only. Keep raw data on the runner.
     (root / "custom").mkdir()
-    for src, target in [("blue.png", "Pair..A.png"), ("slim.png", "Pair-B.png")]:
+    for src, target in [("blue.png", "a/Pair..A.png"), ("slim.png", "b/Pair..A.png")]:
+        (root / "custom" / target).parent.mkdir()
         shutil.copyfile(root / src, root / "custom" / target)
         original["custom/" + target] = m.digest(root / "custom" / target)
     # Two independent time bases. The visible order is stable in the
@@ -598,7 +599,7 @@ def checked_shift(r, originals, tags):
 def check_custom_pair(multi, originals):
     rows = [r for r in multi if r["group"] == "custom"]
     left, right = (
-        originals["custom/" + name] for name in ("Pair..A.png", "Pair-B.png")
+        originals["custom/" + name] for name in ("a/Pair..A.png", "b/Pair..A.png")
     )
     require(
         left != right
@@ -672,7 +673,7 @@ def separate_batches(multi, originals, manifests, workspace, root):
     for r, a, b in inputs:
         clock = r["group"] == "clock"
         custom = r["group"] == "custom"
-        amended = custom and r["source"] == originals["custom/Pair..A.png"]
+        amended = custom and r["source"] == originals["custom/a/Pair..A.png"]
         profile = (
             checked_shift(r, originals, tags[a])
             if clock

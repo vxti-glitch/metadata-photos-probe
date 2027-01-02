@@ -102,6 +102,7 @@ class BatchScreen extends StatelessWidget {
       final c = controller, colors = AppTheme.of(context);
       final media = {for (final s in c.sessions) s.id: s};
       final rows = c.queue;
+      final labels = projectLabels(rows.map((item) => media[item.sessionId]));
       final ready = c.queueCompletedCount;
       final handoffs = _Handoff.fromQueue(c, media);
       final review = handoffs.values.any((h) => h.uncertain);
@@ -372,6 +373,7 @@ class BatchScreen extends StatelessWidget {
                                 item: item,
                                 source: media[item.sessionId],
                                 controller: c,
+                                displayLabel: labels[item.sessionId],
                                 expanded: true,
                               ),
                             ),
@@ -387,6 +389,7 @@ class BatchScreen extends StatelessWidget {
                                 item: item,
                                 source: media[item.sessionId],
                                 controller: c,
+                                displayLabel: labels[item.sessionId],
                                 handoff: handoffs[item.sessionId]?.label,
                                 uncertain:
                                     handoffs[item.sessionId]?.uncertain ??
@@ -657,13 +660,14 @@ class BatchFileRow extends StatelessWidget {
     required this.controller,
     this.expanded = false,
     this.handoff,
+    this.displayLabel,
     this.uncertain = false,
   });
   final QueueItem item;
   final MediaSession? source;
   final EditorController controller;
   final bool expanded;
-  final String? handoff;
+  final String? handoff, displayLabel;
   final bool uncertain;
 
   Future<void> _locate(BuildContext context) async {
@@ -736,7 +740,10 @@ class BatchFileRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    s?.displayName ?? item.reservedName ?? 'Missing original',
+                    displayLabel ??
+                        s?.displayName ??
+                        item.reservedName ??
+                        'Missing original',
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,

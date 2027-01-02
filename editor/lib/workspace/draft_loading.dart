@@ -149,6 +149,7 @@ extension _DraftLoading on _MetadataFormState {
       context,
       MaterialPageRoute(
         builder: (_) => NamingScreen(
+          labels: widget.batch ? widget.controller.selectionLabels : null,
           sources: _sources,
           initial: _nameOptions,
           controller: widget.controller,

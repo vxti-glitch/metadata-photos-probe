@@ -83,12 +83,14 @@ class OverrideEditor extends StatefulWidget {
   const OverrideEditor({
     super.key,
     required this.source,
+    this.displayLabel,
     required this.allowed,
     required this.shared,
     required this.initial,
     required this.presets,
     required this.resolvePreset,
   });
+  final String? displayLabel;
   final MediaSession source;
   final Set<String> allowed;
   final MetadataPatch shared;
@@ -376,7 +378,7 @@ class _OverrideEditorState extends State<OverrideEditor> {
                 width: 54,
                 borderRadius: BorderRadius.circular(10),
               ),
-              title: Text(widget.source.displayName),
+              title: Text(widget.displayLabel ?? widget.source.displayName),
               subtitle: const Text('Other files keep their changes.'),
             ),
             InsetGroup(
