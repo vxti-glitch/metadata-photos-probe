@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import local
+import pc_budget
 
 # One small substitution per experiment. Unchanged controls run before and after.
 CASES = [
@@ -184,11 +185,13 @@ def run(out):
             raise RuntimeError("offline resolution failed")
 
         def check(label, suites, expected=None):
+            pc_budget.ready("quick")
             events = out / (label + ".events")
             code = invoke(
                 label,
                 "test",
                 "--no-pub",
+                "--concurrency=1",
                 "--reporter",
                 "expanded",
                 "--file-reporter=json:" + str(events),
@@ -254,4 +257,5 @@ def run(out):
 
 
 if __name__ == "__main__":
+    pc_budget.start()
     sys.exit(0 if run(Path(sys.argv[1]).resolve()) else 1)

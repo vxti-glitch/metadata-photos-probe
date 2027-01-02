@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import local
+import pc_budget
 import receipts
 import remote
 import yaml
@@ -218,6 +219,7 @@ def extract(folder):
     count = 0
     for movie in sorted(folder.glob("qa-*/clips/*.mp4")):
         output = movie.parent.parent / "motion" / movie.stem
+        pc_budget.ready("frames")
         item = get_frames(movie, output)
         captured = load(movie.parent.parent / "visual.json")[movie.stem]
         if item["decoded"] != int(captured["nb_read_frames"]):
@@ -271,6 +273,7 @@ def cli():
             )
         )
         return 0
+    limits = pc_budget.start()
     base = options.evidence.resolve()
     if base.is_relative_to(ROOT) and not base.is_relative_to(ROOT / "build"):
         raise ValueError("Keep evidence outside tracked source")
@@ -297,6 +300,7 @@ def cli():
     print("Evidence", folder, flush=True)
     receipt = dict(
         start=now(),
+        pcBudget=limits,
         target=options.target,
         mode=mode,
         source=source,
@@ -335,7 +339,9 @@ def cli():
         ok = False
         error = error or type(err).__name__ + " " + str(err)[:230]
         traceback.print_exc()
-    receipt.update(finish=now(), passed=ok, complete=True, error=error)
+    receipt.update(
+        finish=now(), passed=ok, complete=True, error=error, pcEnd=pc_budget.sample()
+    )
     save(folder / "campaign.json", receipt)
     from report import build
 

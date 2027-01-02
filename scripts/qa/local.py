@@ -18,6 +18,7 @@ from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 
+import pc_budget
 from evidence import python_cases
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -421,6 +422,7 @@ class Windows:
                 list(map(str, command)),
                 cwd=cwd,
                 env=dict(self.env, **kwargs),
+                creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
                 stdout=f,
                 stderr=subprocess.STDOUT,
                 timeout=timeout,
@@ -442,6 +444,7 @@ class Windows:
                 *self.flutter,
                 "test",
                 "--no-pub",
+                "--concurrency=1",
                 "--coverage",
                 "--coverage-path",
                 cov,
@@ -593,6 +596,12 @@ class Windows:
             self.dart = sdk / "dart.bat"
         for name in self.jobs:
             stage = self.stages[name] = dict(passed=False)
+            try:
+                stage["pcStart"] = pc_budget.ready(name)
+            except (OSError, RuntimeError) as err:
+                stage["error"] = str(err)[:280]
+                save(self.receipt, self.report)
+                raise
             start = time.monotonic()
             try:
                 self.run_stage(name)
@@ -606,6 +615,7 @@ class Windows:
             ) as error:
                 stage["error"] = str(error)[:280]
             stage["seconds"] = round(time.monotonic() - start, 2)
+            stage["pcEnd"] = pc_budget.sample()
             save(self.receipt, self.report)
             print(
                 "Windows",

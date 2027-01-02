@@ -23,6 +23,7 @@ import frames
 import line_coverage
 import local
 import numpy as np
+import pc_budget
 import picker_outputs
 import reader
 import receipts
@@ -40,6 +41,45 @@ CHECK = dict(
     QA_MODE="Visual",
     QA_LANE="small",
 )
+
+
+class PcBudget(unittest.TestCase):
+    def test_busy_host_holds_flutter_then_proceeds_without_dropping_the_stage(self):
+        busy = dict(availableMiB=880, commitFreeMiB=8400)
+        starved = dict(availableMiB=5200, commitFreeMiB=750)
+        ready = dict(availableMiB=3600, commitFreeMiB=5200)
+        with (
+            patch.object(pc_budget, "sample", side_effect=[busy, starved, ready]),
+            patch.object(pc_budget.time, "sleep") as pause,
+        ):
+            result = pc_budget.ready("detail")
+            self.assertEqual(pause.call_count, 2)
+            self.assertEqual(result["availableMiB"], 3600)
+        with patch.object(pc_budget, "sample", return_value=busy):
+            with self.assertRaisesRegex(RuntimeError, "ordinary"):
+                pc_budget.ready("ordinary", limit=0)
+
+    def test_one_flutter_worker_with_coverage(self):
+        with TemporaryDirectory() as d:
+            session = local.Windows(Path(d), "Quick", {}, True)
+            session.stages["quick"] = {}
+            session.flutter = ["flutter"]
+            with (
+                patch.object(session, "invoke", return_value="") as runner,
+                patch.object(
+                    local,
+                    "flutter_cases",
+                    return_value=([("case.dart::ok", "passed")], True),
+                ),
+            ):
+                with self.assertRaisesRegex(ValueError, "Missing LCOV receipt"):
+                    session.flutter_test("quick", ["test/case.dart"])
+            args = runner.call_args.args[1]
+            self.assertIn("--coverage", args)
+            self.assertEqual(
+                [s for s in args if str(s).startswith("--concurrency")],
+                ["--concurrency=1"],
+            )
 
 
 class LineReports(unittest.TestCase):

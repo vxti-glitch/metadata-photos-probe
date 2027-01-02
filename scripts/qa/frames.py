@@ -32,6 +32,7 @@ def decode(path):
             or src.streams.video[0].codec_context.name != "h264"
         ):
             raise ValueError("Expected silent sanitized H.264 UI capture")
+        src.streams.video[0].thread_count = 1
         for n, frame in enumerate(src.decode(video=0)):
             if frame.is_corrupt or frame.pts is None:
                 raise ValueError("Unreadable UI frame")
@@ -179,6 +180,10 @@ def extract(file, output, step=1600, extra=None):
             "-nostdin",
             "-xerror",
             "-n",
+            "-filter_threads",
+            "1",
+            "-threads:v",
+            "1",
             "-protocol_whitelist",
             "file",
             "-i",
@@ -192,7 +197,7 @@ def extract(file, output, step=1600, extra=None):
             "-start_number",
             "0",
             "-threads:v",
-            "2",
+            "1",
             str(output / "take-%06d.png"),
         ]
         subprocess.run(command, timeout=300, check=True)

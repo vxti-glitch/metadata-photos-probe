@@ -475,6 +475,13 @@ def markdown(folder, r):
             for k, v in r["windows"].get("stages", {}).items()
         ],
     )
+    if c.get("pcBudget") and c.get("pcEnd", {}).get("cpuSeconds") is not None:
+        b, e = c["pcBudget"], c["pcEnd"]
+        report += (
+            f"\n\nThe Windows controller used {b['flutterWorkers']} Flutter worker with a {b['cpuLimitPercent']}% CPU ceiling. "
+            f"Through verification its process tree used {e['cpuSeconds']} CPU seconds and peaked at {e['peakCommitMiB']} MiB of committed memory. "
+            "This excludes Apple hosts and measures committed memory, which can exceed resident RAM."
+        )
     if r["documents"]:
         report += "\n\n## Supporting evidence\n\n" + " · ".join(
             f"[{text(k)}]({p})" for k, p in r["documents"].items()
