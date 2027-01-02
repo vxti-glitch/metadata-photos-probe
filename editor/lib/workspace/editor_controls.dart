@@ -90,7 +90,7 @@ extension _EditorControls on _MetadataFormState {
         else
           MainAction(
             key: const Key('processCopy'),
-            label: c.preferences.reviewFirst || _requiresFreshReview
+            label: _reviewBeforeProcessing
                 ? 'Review & process'
                 : widget.batch
                 ? 'Process ${_sources.length} ${_sources.length == 1 ? 'file' : 'files'}'

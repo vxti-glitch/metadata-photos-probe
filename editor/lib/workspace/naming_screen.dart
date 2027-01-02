@@ -10,7 +10,19 @@ import '../editor_controller.dart';
 import '../media_models.dart';
 import 'filenames.dart';
 
-typedef ReservedNames = ({NameOptions options, Map<String, String> names});
+typedef ReservedNames = ({
+  NameOptions options,
+  Map<String, String> names,
+  bool adjusted,
+});
+
+// Extensions are chosen by the media engine. Compare only the requested stem.
+bool reservedNamesAdjusted(
+  Map<String, String> stems,
+  Map<String, String> names,
+) => names.entries.any(
+  (e) => e.value.substring(0, e.value.lastIndexOf('.')) != stems[e.key],
+);
 
 class NamingScreen extends StatefulWidget {
   const NamingScreen({
@@ -104,7 +116,11 @@ class _NamingScreenState extends State<NamingScreen> {
       });
       return;
     }
-    Navigator.of(context).pop<ReservedNames>((options: value, names: names));
+    Navigator.of(context).pop<ReservedNames>((
+      options: value,
+      names: names,
+      adjusted: reservedNamesAdjusted(proposed, names),
+    ));
   }
 
   Widget field(String label, TextEditingController c, {bool numeric = false}) =>

@@ -303,6 +303,11 @@ extension _ReviewStage on _MetadataFormState {
           ),
         if (_defaultIssue != null)
           Text(_defaultIssue!, style: TextStyle(color: c.warning)),
+        if (_nameAdjusted)
+          Text(
+            _MetadataFormState._adjustedNameMessage,
+            style: TextStyle(color: c.warning),
+          ),
         if (_pendingUnsupported)
           const Footnote(
             'Some edits are unavailable in this selection. Expand a file to see which fields will be skipped.',

@@ -219,12 +219,7 @@ extension _CommitDraft on _MetadataFormState {
       final edits = _reviewedPatches!;
       // Only proceed without a second tap if every input is eligible.
       if (widget.controller.hasWorkToResume ||
-          widget.controller.preferences.reviewFirst ||
-          _requiresFreshReview ||
-          _catalogUnavailable ||
-          _locationReview ||
-          _defaultIssue != null ||
-          _presetId != null ||
+          _reviewBeforeProcessing ||
           edits.values.any((e) => e.values.isEmpty && e.removals.isEmpty) ||
           _hasCompetingMetadata ||
           _hasTimedMetadata ||
@@ -255,6 +250,7 @@ extension _CommitDraft on _MetadataFormState {
     }
     _reviewVersions = null;
     _requiresFreshReview = true;
+    _nameAdjusted = false;
     _reviewedPatches = null;
     _reviewedDraftSignature = null;
     _draftNames = _reviewedNames = const {};
@@ -345,6 +341,12 @@ extension _CommitDraft on _MetadataFormState {
       }
       if (!await _refreshCapacity(signature) || !mounted) return;
       _updateDraft(() {
+        if (names.entries.any(
+          (e) =>
+              _draftNames.containsKey(e.key) && _draftNames[e.key] != e.value,
+        )) {
+          _nameAdjusted = true;
+        }
         _reviewedNames = Map.unmodifiable(names);
         _reviewedPatches = Map.unmodifiable(patches);
         _reviewedDraftSignature = _draftSignature();
@@ -448,6 +450,7 @@ extension _CommitDraft on _MetadataFormState {
         _reviewedPatches = null;
         _reviewedDraftSignature = null;
         _draftNames = _reviewedNames = const {};
+        _nameAdjusted = false;
         _history.clear();
         _renameCount = 0;
       }

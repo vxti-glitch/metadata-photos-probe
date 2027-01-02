@@ -184,7 +184,7 @@ class EditorController extends ChangeNotifier {
   EditorPreferences preferences = const EditorPreferences();
   bool checkForUpdates = false;
   DateTime? _lastUpdateCheck;
-  bool _checkingUpdate = false;
+  ({Object id, bool automatic})? _updateRequest;
   PublishedBuild? release;
   String? _dismissedUpdate;
   final List<String> recentFailures = [];
@@ -1019,6 +1019,8 @@ class EditorController extends ChangeNotifier {
     // A retry may be reloading an entirely different journal. Do not let a
     // failed recovery write the previous session's values into this one.
     capabilities = null;
+    _updateRequest = null;
+    release = null;
     _stateRestored = false;
     _stateWriteBlocked = true;
     final appearanceRevision = _appearanceRevision;

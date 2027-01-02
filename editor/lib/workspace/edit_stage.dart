@@ -82,6 +82,8 @@ extension _EditStage on _MetadataFormState {
           const Footnote(_MetadataFormState._catalogMessage),
         if (_locationReview) const Footnote(_MetadataFormState._keptLocation),
         if (_defaultIssue != null) Footnote(_defaultIssue!),
+        if (_nameAdjusted)
+          const Footnote(_MetadataFormState._adjustedNameMessage),
         if (_presetId != null && _presetId == controller.defaultPreset?.id)
           Footnote('Default preset · ${controller.defaultPreset!.name}'),
         if (sources.isNotEmpty)

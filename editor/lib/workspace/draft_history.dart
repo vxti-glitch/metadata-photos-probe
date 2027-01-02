@@ -4,6 +4,9 @@ part of '../metadata_form.dart';
 typedef _Snapshot = ({
   String signature,
   String? presetId,
+  String? appliedSignature,
+  String? defaultIssue,
+  bool nameAdjusted,
   NameOptions nameOptions,
   Map<String, String> names,
   String? nameFailure,
@@ -30,6 +33,9 @@ extension _History on _MetadataFormState {
   _Snapshot _snapshot() => (
     signature: _draftSignature(),
     presetId: _presetId,
+    appliedSignature: _appliedSignature,
+    defaultIssue: _defaultIssue,
+    nameAdjusted: _nameAdjusted,
     nameOptions: _nameOptions,
     names: _draftNames,
     nameFailure: _nameFailure,
@@ -96,9 +102,9 @@ extension _History on _MetadataFormState {
       _draftNames = _reviewedNames = Map.unmodifiable(names);
       _renameCount = s.renameCount;
       _nameFailure = s.nameFailure;
-      if (!mapEquals(names, s.names)) {
-        _defaultIssue = 'A name is already in use. Review the adjusted filenames before continuing.';
-      }
+      _defaultIssue = s.defaultIssue;
+      _appliedSignature = s.appliedSignature;
+      _nameAdjusted = s.nameAdjusted || !mapEquals(names, s.names);
       for (final e in s.text.entries) {
         inputs[e.key]!.text = e.value;
       }

@@ -135,6 +135,17 @@ class _MetadataFormState extends State<MetadataForm>
   static const _catalogMessage =
       'The camera catalog is unavailable. Check these edits or reopen the file to retry.';
   String? _defaultIssue;
+  bool _nameAdjusted = false;
+  static const _adjustedNameMessage =
+      'A name is already in use. Review the adjusted filenames before continuing.';
+  bool get _reviewBeforeProcessing =>
+      widget.controller.preferences.reviewFirst ||
+      _requiresFreshReview ||
+      _catalogUnavailable ||
+      _locationReview ||
+      _defaultIssue != null ||
+      _nameAdjusted ||
+      _presetId != null;
   static const _keptLocation =
       'Location could not be removed automatically. These copies may still include a location. Check before sharing.';
   String? _nameFailure;

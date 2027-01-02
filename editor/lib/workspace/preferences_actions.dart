@@ -58,6 +58,8 @@ extension PreferenceActions on EditorController {
       lastCheck: _lastUpdateCheck,
       dismissed: _dismissedUpdate,
     );
+    // Discard any in-flight response that predates this reset.
+    _updateRequest = null;
     preferences = const EditorPreferences();
     appearance = 'system';
     automaticSave = true;
@@ -88,6 +90,7 @@ extension PreferenceActions on EditorController {
       disabledWorkflows = prior.workflows;
       rethrow;
     }
+    release = null;
     notice = 'Preferences reset. Your projects and presets are unchanged.';
   });
 }

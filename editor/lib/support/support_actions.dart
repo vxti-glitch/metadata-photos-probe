@@ -10,7 +10,7 @@ extension SupportActions on EditorController {
     }
   }
 
-  bool get checkingUpdate => _checkingUpdate;
+  bool get checkingUpdate => _updateRequest != null;
   bool get showUpdate =>
       checkForUpdates &&
       release?.newer == true &&
@@ -18,7 +18,7 @@ extension SupportActions on EditorController {
 
   Future<void> findUpdates({bool automatic = false}) async {
     final service = bridge;
-    if (_disposed || !ready || _checkingUpdate || service is! SupportService) {
+    if (_disposed || !ready || checkingUpdate || service is! SupportService) {
       return;
     }
     final now = DateTime.now();
@@ -30,29 +30,31 @@ extension SupportActions on EditorController {
                 now.difference(last) < const Duration(days: 1)))) {
       return;
     }
-    _checkingUpdate = true;
+    // A reset, reload or opt-out may detach this request and start another.
+    final request = (id: Object(), automatic: automatic);
+    _updateRequest = request;
     _emit();
+    PublishedBuild result;
     try {
-      final result = await (service as SupportService).checkUpdates();
-      if (!_disposed && (!automatic || checkForUpdates)) release = result;
+      result = await (service as SupportService).checkUpdates();
     } catch (_) {
-      if (!_disposed) release = PublishedBuild.unavailable;
-    } finally {
-      _checkingUpdate = false;
-      if (!_disposed) {
-        _lastUpdateCheck = now;
-        // No collision with an in-flight journal operation. Its next
-        // checkpoint also carries the timestamp.
-        if (ready && !busy && checkForUpdates) {
-          try {
-            await _persist();
-          } catch (_) {
-            /* The persistence warning is visible in Settings. */
-          }
+      result = PublishedBuild.unavailable;
+    }
+    if (_disposed || _updateRequest != request) return;
+    _updateRequest = null;
+    if (!automatic || checkForUpdates) {
+      release = result;
+      _lastUpdateCheck = now;
+      // A concurrent operation carries the timestamp on its next checkpoint.
+      if (ready && !busy && checkForUpdates) {
+        try {
+          await _persist();
+        } catch (_) {
+          /* The persistence warning is visible in Settings. */
         }
-        _emit();
       }
     }
+    _emit();
   }
 
   Future<void> updateNotifications(bool enabled) async {
@@ -64,6 +66,9 @@ extension SupportActions on EditorController {
       } catch (_) {
         checkForUpdates = old;
         rethrow;
+      }
+      if (!enabled && _updateRequest?.automatic == true) {
+        _updateRequest = null;
       }
     });
     if (enabled && checkForUpdates) await findUpdates(automatic: true);

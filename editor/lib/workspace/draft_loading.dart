@@ -161,6 +161,7 @@ extension _DraftLoading on _MetadataFormState {
     _updateDraft(() {
       _draftNames = _reviewedNames = Map.unmodifiable(result.names);
       _nameOptions = result.options;
+      _nameAdjusted = result.adjusted;
       _renameCount++;
       _nameFailure = null;
       _reviewedPatches = null;
@@ -187,6 +188,7 @@ extension _DraftLoading on _MetadataFormState {
       } on FormatException catch (e) {
         _updateDraft(() {
           _nameFailure = e.message;
+          _nameAdjusted = false;
           _draftNames = _reviewedNames = const {};
           formError = e.message;
         });
@@ -204,6 +206,7 @@ extension _DraftLoading on _MetadataFormState {
       _nameFailure = stems != null && names.isEmpty
           ? 'Choose a different filename pattern before processing.'
           : null;
+      _nameAdjusted = stems != null && reservedNamesAdjusted(stems, names);
       _draftNames = _reviewedNames = Map.unmodifiable(names);
     });
   }
