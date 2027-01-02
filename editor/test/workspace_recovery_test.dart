@@ -65,6 +65,13 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
     return super.saveEditorState(state);
   }
 
+  MediaSession receiptSource(int index, Processing? output) =>
+      source(index, output, kind);
+  MediaInspection receiptInspection(
+    MediaSession original,
+    MetadataPatch edit,
+  ) => original.inspection;
+
   @override
   Future<MediaSession> executePlan({
     required String sessionId,
@@ -99,13 +106,13 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
     }
     if (metadataLease != null) await metadataLease!.future;
     final n = int.parse(sessionId.split('-').last);
-    final media = source(n, null, kind);
+    final media = receiptSource(n, null);
     final output = Processing(
       id: newPlanId(),
       createdAt: DateTime.utc(2026),
       patch: const CameraPatch(make: '', model: ''),
       metadataPatch: returnedPatch ?? patch,
-      inspection: media.inspection,
+      inspection: receiptInspection(media, returnedPatch ?? patch),
       integrity: const IntegrityReport(IntegrityStatus.verified, [
         IntegrityCheck('Media', 'passed', 'Same bytes.'),
       ], []),
@@ -113,7 +120,7 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
       outputDisplayName: expectedName,
       outputDigest: hashFor(n + 105),
     );
-    final result = source(n, output, kind);
+    final result = receiptSource(n, output);
     sessions = [for (final s in sessions) s.id == result.id ? result : s];
     reservedOutputNames.remove(sessionId);
     if (lostReply.contains(sessionId)) {

@@ -206,6 +206,10 @@ class SelectionCard extends StatelessWidget {
                                 .textTheme
                                 .bodyMedium
                                 ?.fontFamily,
+                            fontFamilyFallback: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.fontFamilyFallback,
                             color: Colors.white,
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,

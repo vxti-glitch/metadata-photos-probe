@@ -270,6 +270,11 @@ Future<void> loadCaptureFonts({bool windows = false}) async {
         'Microsoft YaHei': [
           "${Platform.environment['WINDIR']!}/Fonts/msyh.ttc",
         ],
+      if (File("${Platform.environment['WINDIR']!}/Fonts/seguiemj.ttf")
+          .existsSync())
+        'Segoe UI Emoji': [
+          "${Platform.environment['WINDIR']!}/Fonts/seguiemj.ttf",
+        ],
       'monospace': ["${Platform.environment['WINDIR']!}/Fonts/consola.ttf"],
     },
     'MaterialIcons': ['$base/materialicons-regular.otf'],

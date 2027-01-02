@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/media_models.dart';
+import 'package:metadata_editor/metadata_patch.dart';
 
 import 'precision_recovery.dart' show JsonJournal;
 import '../workspace_recovery_test.dart' show source;
@@ -113,13 +114,38 @@ Future<void> press(WidgetTester t, String key) async {
   await t.pumpAndSettle();
 }
 
-MediaSession session(int index, MediaKind kind) {
+// Only a layout fixture. The native suites verify actual file contents.
+class _LayoutJournal extends JsonJournal {
+  _LayoutJournal(MediaKind kind) : super(0, kind);
+  @override
+  MediaSession receiptSource(int index, Processing? output) =>
+      session(index, kind, output);
+  @override
+  MediaInspection receiptInspection(MediaSession original, MetadataPatch edit) {
+    final scan = original.inspection;
+    return MediaInspection(
+      kind: kind,
+      byteCount: scan.byteCount,
+      structure: scan.structure,
+      metadata: {
+        for (final e in scan.metadata.entries)
+          if (!edit.removals.contains(e.key)) e.key: e.value,
+        for (final e in edit.values.entries) e.key: e.value.toString(),
+      },
+      notes: const [],
+      location: const {'state': 'notFound'},
+    );
+  }
+}
+
+MediaSession session(int index, MediaKind kind, [Processing? result]) {
   final s = source(index, null, kind);
   return MediaSession(
     id: s.id,
     displayName: 'Åstrøm 東京 图像 № $index ${'Lab ' * 16}.${kind.name}',
     origin: 'Files',
     createdAt: s.createdAt,
+    processing: result,
     sourceDigest: s.sourceDigest,
     notes: s.notes,
     inspection: MediaInspection(
@@ -155,7 +181,7 @@ void main() {
           index: index,
         );
         final kind = MediaKind.values[index % 5];
-        final b = JsonJournal(0, kind)..batchImportResult = [session(1, kind)];
+        final b = _LayoutJournal(kind)..batchImportResult = [session(1, kind)];
         final c = EditorController(b);
         addTearDown(c.dispose);
         final boundary = GlobalKey();
@@ -173,7 +199,25 @@ void main() {
         await t.pumpWidget(
           RepaintBoundary(
             key: boundary,
-            child: MetadataEditorApp(controller: c),
+            child: MetadataEditorApp(
+              controller: c,
+              applicationBuilder: (context, child) => Builder(
+                builder: (context) {
+                  final theme = Theme.of(context);
+                  return Theme(
+                    data: theme.copyWith(
+                      textTheme: theme.textTheme.apply(
+                        fontFamilyFallback: const [
+                          'Microsoft YaHei',
+                          'Segoe UI Emoji',
+                        ],
+                      ),
+                    ),
+                    child: child!,
+                  );
+                },
+              ),
+            ),
           ),
         );
         await shot('home');
@@ -187,6 +231,13 @@ void main() {
         await tap('importFiles');
         expect(c.sessions.single.inspection.kind, kind);
         await shot('edit');
+        final filename = t.renderObject<RenderParagraph>(
+          find.text(c.sessions.single.displayName).first,
+        );
+        expect(
+          filename.text.style?.fontFamilyFallback,
+          contains('Microsoft YaHei'),
+        );
         await tap('openSettings');
         await shot('settings');
         await tap('appearanceRow');
@@ -209,6 +260,11 @@ void main() {
           c.selected?.processing?.metadataPatch?.values['make'],
           isNotNull,
         );
+        expect(
+          c.selected!.processing!.inspection.metadata['make'],
+          c.selected!.processing!.metadataPatch!.values['make'],
+        );
+        expect(c.selected!.displayName, contains('東京 图像'));
         await tap('exportFiles');
         expect(b.exports, 1, reason: c.error);
         expect(c.error, isNull);
