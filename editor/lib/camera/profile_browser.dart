@@ -85,6 +85,27 @@ class ProfileBrowser extends StatefulWidget {
 class _ProfileBrowserState extends State<ProfileBrowser> {
   static const _categories = {'All', 'Favorites', 'Recent', 'Personal'};
   final filters = ScrollController();
+  final selectedLabel = GlobalKey();
+
+  void selectFilter(String value) {
+    setState(() => filter = value);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !filters.hasClients || filter != value) return;
+      final target = selectedLabel.currentContext?.findRenderObject();
+      if (target == null) return;
+      // Center the label in the horizontal strip only. Keep focus on the
+      // same chip while its checkmark animates and leave the list in place.
+      filters.position.ensureVisible(
+        target,
+        alignment: .5,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
   String query = '', filter = 'All';
   final search = TextEditingController();
   bool busy = false;
@@ -158,11 +179,8 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
   Future<void> add(List<CameraProfile> models) async {
     if (await save(library.add(models))) {
       search.clear();
-      if (filters.hasClients) filters.jumpTo(0);
-      setState(() {
-        filter = 'Personal';
-        query = '';
-      });
+      query = '';
+      selectFilter('Personal');
     }
   }
 
@@ -239,8 +257,7 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
           if (await save(library.remove(p.id)) &&
               filter == 'brand:${p.brand}' &&
               !entries.any((camera) => camera.brand == p.brand)) {
-            if (filters.hasClients) filters.jumpTo(0);
-            setState(() => filter = 'All');
+            selectFilter('All');
           }
         }
     }
@@ -461,11 +478,22 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
                   children: [
                     for (final f in choices.entries)
                       Padding(
+                        key: ValueKey(f.key),
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
-                          label: Text(f.value),
+                          label: ConstrainedBox(
+                            key: filter == f.key ? selectedLabel : null,
+                            constraints: BoxConstraints(
+                              maxWidth: (screenWidth - 116).clamp(60.0, 360.0),
+                            ),
+                            child: Text(
+                              f.value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                           selected: filter == f.key,
-                          onSelected: (_) => setState(() => filter = f.key),
+                          onSelected: (_) => selectFilter(f.key),
                         ),
                       ),
                   ],
@@ -507,7 +535,7 @@ class _ProfileBrowserState extends State<ProfileBrowser> {
                         title: Text(p.model),
                         subtitle: Text(
                           [
-                            if (star) '★',
+                            if (star) 'Favorite',
                             if (p.isCustom) 'Personal',
                             if (library.primary == p.id) 'Default',
                             '${p.cameras.length} ${p.cameras.length == 1 ? 'lens' : 'lenses'}',

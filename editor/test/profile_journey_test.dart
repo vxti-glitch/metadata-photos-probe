@@ -37,9 +37,12 @@ class _CameraLab extends FakeMediaBridge implements DocumentExchange {
   }
 }
 
-final _capture =
-    Platform.isWindows &&
-    Platform.environment.containsKey('EDITOR_QA_PROFILES');
+final _captures =
+    Platform.environment['EDITOR_QA_PROFILES'] ??
+    (Platform.environment.containsKey('EDITOR_QA_OUTPUT')
+        ? '${Platform.environment['EDITOR_QA_OUTPUT']}/profile-editor'
+        : null);
+final _capture = Platform.isWindows && _captures != null;
 
 class _Browser {
   _Browser(this.t);
@@ -106,8 +109,7 @@ class _Browser {
       await t.runAsync(() async {
         final img = await node.toImage(pixelRatio: 2);
         final png = (await img.toByteData(format: ui.ImageByteFormat.png))!;
-        final dir = Directory(Platform.environment['EDITOR_QA_PROFILES']!)
-          ..createSync(recursive: true);
+        final dir = Directory(_captures!)..createSync(recursive: true);
         await File('${dir.path}/$look-$name.png')
             .writeAsBytes(png.buffer.asUint8List());
         img.dispose();
@@ -198,6 +200,24 @@ class _Browser {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  Finder chip(String title) => find.widgetWithText(ChoiceChip, title);
+  void onScreen(WidgetTester t, String title) {
+    final active = chip(title);
+    final rect = t.getRect(active);
+    final viewport = t.getRect(find.byType(CustomScrollView).first);
+    expect(t.widget<ChoiceChip>(active).selected, isTrue);
+    expect(
+      rect.left,
+      greaterThanOrEqualTo(viewport.left),
+      reason: '$title: $rect',
+    );
+    expect(
+      rect.right,
+      lessThanOrEqualTo(viewport.right),
+      reason: '$title: $rect',
+    );
+  }
+
   late List<CameraProfile> models;
   setUpAll(() async {
     if (_capture) await art.loadAssets();
@@ -206,6 +226,128 @@ void main() {
   for (final compact in [true, false]) {
     for (final night in [true, false]) {
       final suffix = 'compact=$compact dark=$night';
+      testWidgets(
+        'A favorite camera is labeled in words with its other states $suffix',
+        (t) async {
+          final b = _Browser(t);
+          final p = customCamera({
+            ...models
+                .firstWhere((item) => item.model == 'iPhone 14 Pro Max')
+                .portable(),
+            'brand': 'Lab',
+            'model': 'Studio Kit',
+          });
+          await b.open(
+            models,
+            night: night,
+            compact: compact,
+            initial: CameraLibrary(custom: [p])
+                .star(p.id)
+                .visit(p.id)
+                .setDefault(p, p.cameras.first),
+          );
+          await b.tap(chip('Recent'));
+          final row = find.widgetWithText(ListTile, p.model);
+          await b.see(row);
+          await b.capture('favorite');
+          expect(
+            (t.widget<ListTile>(row).subtitle! as Text).data,
+            'Favorite · Personal · Default · 4 lenses',
+          );
+          await b.option(p.model, 'Unfavorite');
+          await b.capture('unfavorite');
+          expect(
+            (t.widget<ListTile>(row).subtitle! as Text).data,
+            'Personal · Default · 4 lenses',
+          );
+          expect(b.c.cameras.favorites, isEmpty);
+          expect(b.c.cameras.primary, p.id);
+          await b.tap(chip('Favorites'));
+          expect(row, findsNothing);
+          expect(find.textContaining('No matching models'), findsOneWidget);
+        },
+      );
+      testWidgets(
+        'New personal camera stays visible with its selected filter $suffix',
+        (t) async {
+          final b = _Browser(t);
+          await b.open(models, compact: compact, night: night);
+          await b.manage('Create profile');
+          await b.write('Manufacturer', 'Test');
+          await b.write('Model', 'Kit');
+          await b.write('Lens description', 'Wide lens');
+          await b.tap(find.text('Save profile'));
+          await b.capture('added-filter');
+          expect(find.widgetWithText(ListTile, 'Kit'), findsOneWidget);
+          onScreen(t, 'Personal');
+          await b.tap(chip('All'));
+          onScreen(t, 'All');
+        },
+      );
+      testWidgets(
+        'Category and maker filters reveal the entire selection $suffix',
+        (t) async {
+          final b = _Browser(t);
+          await b.open(models, compact: compact, night: night);
+          for (final label in [
+            'Recent',
+            'Apple',
+            'Sony',
+            'Personal',
+            'Favorites',
+            'All',
+          ]) {
+            await b.tap(chip(label));
+            await b.capture('selected-$label');
+            onScreen(t, label);
+          }
+        },
+      );
+      testWidgets(
+        'Missing lens description identifies the camera affected $suffix',
+        (t) async {
+          final b = _Browser(t);
+          await b.open(models, compact: compact, night: night);
+          await b.manage('Create profile');
+          await b.write('Manufacturer', 'Test');
+          await b.write('Model', 'Kit');
+          await b.write('Lens description', 'Wide lens');
+          await b.tap(find.text('Add another lens'));
+          await b.tap(find.text('Save profile'));
+          await b.capture('missing-lens');
+          expect(
+            find.text('Camera 2 needs a lens description.'),
+            findsOneWidget,
+          );
+          expect(find.text('Save profile').hitTestable(), findsOneWidget);
+          expect(b.c.cameras.custom, isEmpty);
+          final last = b.field('Lens description').last;
+          await b.see(last, up: true);
+          await t.showKeyboard(last);
+          addTearDown(t.view.resetViewInsets);
+          t.view.viewInsets = FakeViewPadding(bottom: compact ? 262 : 292);
+          await t.pumpAndSettle();
+          await b.see(last, up: true);
+          await t.enterText(last, 'Long lens');
+          await b.capture('corrected-description');
+          expect(find.text('Camera 2 needs a lens description.'), findsNothing);
+          expect(
+            t.getRect(last).bottom,
+            lessThanOrEqualTo(compact ? 306 : 552),
+          );
+          t.view.resetViewInsets();
+          FocusManager.instance.primaryFocus?.unfocus();
+          await t.pumpAndSettle();
+          await b.tap(find.text('Save profile'));
+          expect(find.byType(ProfileEditor), findsNothing);
+          final p = b.c.cameras.custom.single;
+          expect(p.cameras.map((lens) => lens.fields['lensModel']), [
+            'Wide lens',
+            'Long lens',
+          ]);
+          onScreen(t, 'Personal');
+        },
+      );
       testWidgets(
         'Profile keeps entered fields after keyboard dismissal and scrolling $suffix',
         (t) async {
@@ -258,6 +400,53 @@ void main() {
     }
   }
   testWidgets(
+    'Empty manufacturer, model and camera name keep the original draft',
+    (t) async {
+      final b = _Browser(t);
+      await b.open(models, night: true);
+      await b.manage('Create profile');
+      await b.tap(find.text('Save profile'));
+      expect(find.text('Enter a manufacturer.'), findsOneWidget);
+      await b.write('Manufacturer', 'Lab', up: true);
+      await b.tap(find.text('Save profile'));
+      expect(find.text('Enter a model.'), findsOneWidget);
+      await b.write('Model', 'Kit', up: true);
+      await b.write('Camera name', '  ');
+      await b.tap(find.text('Save profile'));
+      expect(find.text('Camera 1 needs a name.'), findsOneWidget);
+      await b.write('Camera name', 'Kit main', up: true);
+      await b.tap(find.text('Save profile'));
+      expect(find.text('Camera 1 needs a lens description.'), findsOneWidget);
+      expect(b.c.cameras.custom, isEmpty);
+      await b.write('Lens description', 'Main lens', up: true);
+      await b.tap(find.text('Save profile'));
+      final p = b.c.cameras.custom.single;
+      expect(
+        (p.brand, p.model, p.cameras.single.name),
+        ('Lab', 'Kit', 'Kit main'),
+      );
+    },
+  );
+  testWidgets(
+    'Long manufacturer keeps a usable selected filter on a narrow screen',
+    (t) async {
+      final b = _Browser(t);
+      final maker = 'Studio' * 16;
+      final p = customCamera({
+        ...models.first.portable(),
+        'brand': maker,
+        'model': 'Full name',
+      });
+      await b.open(models, compact: true, initial: CameraLibrary(custom: [p]));
+      await b.see(chip(maker));
+      await b.capture('manufacturer');
+      await b.tap(chip(maker));
+      await b.capture('long-filter');
+      onScreen(t, maker);
+      expect(find.widgetWithText(ListTile, p.model), findsOneWidget);
+    },
+  );
+  testWidgets(
     'Profile creation validates numeric input and save persists partial optics',
     (t) async {
       final b = _Browser(t);
@@ -266,6 +455,7 @@ void main() {
       await b.manage('Create profile');
       await b.write('Manufacturer', 'Lab');
       await b.write('Model', 'Field Camera 7');
+      await b.write('Lens maker, if different', 'Optics Lab');
       await b.write('Lens description', 'Lab 28 mm');
       await b.write('Aperture (ƒ-number)', 'NaN');
       await b.tap(find.text('Save profile'));
@@ -281,13 +471,16 @@ void main() {
       final p = b.c.cameras.custom.single;
       expect(p.model, 'Field Camera 7');
       expect(p.make, 'Lab');
+      expect(p.lensMake, 'Optics Lab');
       expect(p.cameras.single.fields, {
         'lensModel': 'Lab 28 mm',
         'fNumber': 2.4,
       });
       await b.option(p.model, 'Add to favorites');
       await b.option(p.model, 'Export profile');
-      expect(CameraLibrary.read(b.bridge.document!).single.model, p.model);
+      final exported = CameraLibrary.read(b.bridge.document!).single;
+      expect(exported.model, p.model);
+      expect(exported.lensMake, p.lensMake);
       await b.option(p.model, 'Remove profile');
       await b.capture('confirm');
       await b.tap(find.text('Cancel'));
@@ -309,7 +502,6 @@ void main() {
       expect(b.bridge.document!['profiles'], hasLength(1));
     },
   );
-  Finder chip(String title) => find.widgetWithText(ChoiceChip, title);
   testWidgets(
     'Profile filters preserve recent order, allow removing a default and never confuse a brand with a category',
     (t) async {
@@ -339,6 +531,7 @@ void main() {
       expect(find.widgetWithText(ListTile, first.model), findsNothing);
       await b.tap(chip('Recent'));
       await b.capture('recent');
+      expect(find.text('Favorite · 4 lenses'), findsOneWidget);
       expect(
         t
             .widgetList<ListTile>(find.byType(ListTile))

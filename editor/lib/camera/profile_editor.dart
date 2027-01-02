@@ -35,16 +35,24 @@ class _LensDraft {
     return n;
   }
 
-  Map<String, Object?> encode() => {
-    'name': name,
-    'position': position,
-    'fields': <String, Object>{
-      'lensModel': model.trim(),
-      if (focal.trim().isNotEmpty) 'focalLength': _read(focal),
-      if (equivalent.trim().isNotEmpty) 'focalLength35mm': _read(equivalent),
-      if (aperture.trim().isNotEmpty) 'fNumber': _read(aperture),
-    },
-  };
+  Map<String, Object?> encode(int number) {
+    if (name.trim().isEmpty) {
+      throw FormatException('Camera $number needs a name.');
+    }
+    if (model.trim().isEmpty) {
+      throw FormatException('Camera $number needs a lens description.');
+    }
+    return {
+      'name': name,
+      'position': position,
+      'fields': <String, Object>{
+        'lensModel': model.trim(),
+        if (focal.trim().isNotEmpty) 'focalLength': _read(focal),
+        if (equivalent.trim().isNotEmpty) 'focalLength35mm': _read(equivalent),
+        if (aperture.trim().isNotEmpty) 'fNumber': _read(aperture),
+      },
+    };
+  }
 }
 
 class _ProfileEditorState extends State<ProfileEditor> {
@@ -54,6 +62,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
       lensMake = widget.initial?.lensMake ?? '';
   late final lenses =
       widget.initial?.cameras.map(_LensDraft.new).toList() ?? [_LensDraft()];
+  final actions = GlobalKey();
   String? error;
   static const positions = {
     'main': 'Main Camera',
@@ -65,17 +74,32 @@ class _ProfileEditorState extends State<ProfileEditor> {
     'fixed': 'Fixed lens',
   };
   void finish() {
+    FocusScope.of(context).unfocus();
     try {
+      if (brand.trim().isEmpty) {
+        throw const FormatException('Enter a manufacturer.');
+      }
+      if (model.trim().isEmpty) {
+        throw const FormatException('Enter a model.');
+      }
       final profile = customCamera({
         'brand': brand,
         'model': model,
         'make': make.trim().isEmpty ? brand : make,
         'lensMake': lensMake.trim().isEmpty ? brand : lensMake,
-        'cameras': [for (final lens in lenses) lens.encode()],
+        'cameras': [
+          for (final (index, lens) in lenses.indexed) lens.encode(index + 1),
+        ],
       });
       Navigator.pop(context, profile);
     } on FormatException catch (e) {
       setState(() => error = e.message);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = actions.currentContext;
+        if (target != null && error != null) {
+          Scrollable.ensureVisible(target, alignment: 1);
+        }
+      });
     }
   }
 
@@ -92,7 +116,10 @@ class _ProfileEditorState extends State<ProfileEditor> {
     final input = TextFormField(
       key: key,
       initialValue: value,
-      onChanged: update,
+      onChanged: (text) {
+        update(text);
+        if (error != null) setState(() => error = null);
+      },
       maxLength: number ? 14 : 96,
       autocorrect: false,
       textInputAction: TextInputAction.next,
@@ -142,7 +169,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
     ),
     body: SafeArea(
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
         children: [
           const SectionLabel('Device'),
           // Re-read the draft when ListView remounts an off-screen group.
@@ -176,7 +203,10 @@ class _ProfileEditorState extends State<ProfileEditor> {
                         if (lenses.length > 1)
                           IconButton(
                             tooltip: 'Remove this lens',
-                            onPressed: () => setState(() => lenses.remove(l)),
+                            onPressed: () => setState(() {
+                              error = null;
+                              lenses.remove(l);
+                            }),
                             icon: const Icon(CupertinoIcons.minus_circle),
                           ),
                       ],
@@ -206,6 +236,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
                               onChanged: (value) {
                                 if (value != null) {
                                   setState(() {
+                                    error = null;
                                     if (!l.nameEdited) {
                                       l.name = positions[value]!;
                                     }
@@ -251,27 +282,35 @@ class _ProfileEditorState extends State<ProfileEditor> {
                 final next = positions.keys.firstWhere(
                   (id) => !lenses.any((l) => l.position == id),
                 );
-                setState(
-                  () => lenses.add(
+                setState(() {
+                  error = null;
+                  lenses.add(
                     _LensDraft()
                       ..position = next
                       ..name = positions[next]!,
-                  ),
-                );
+                  );
+                });
               },
               icon: const Icon(CupertinoIcons.plus),
               label: const Text('Add another lens'),
             ),
-          if (error != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error!,
-                style: TextStyle(color: AppTheme.of(context).error),
-              ),
-            ),
-          const SizedBox(height: 14),
-          MainAction(label: 'Save profile', onPressed: finish),
+          Column(
+            key: actions,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (error != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error!,
+                    style: TextStyle(color: AppTheme.of(context).error),
+                  ),
+                ),
+              const SizedBox(height: 14),
+              MainAction(label: 'Save profile', onPressed: finish),
+              const SizedBox(height: 14),
+            ],
+          ),
         ],
       ),
     ),
