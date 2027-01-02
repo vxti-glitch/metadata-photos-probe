@@ -729,6 +729,10 @@ class _Drive {
       await retry();
       await blocked(3, 'ERR_PROCESSING', 'source-changed');
       check(!c.error!.contains(name), 'current-reason');
+      check(
+        find.text('Edit failed.').hitTestable().evaluate().length == 1,
+        'brief-cause',
+      );
     } finally {
       if (original.existsSync()) {
         await original.rename(file('substituted').path);

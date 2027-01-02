@@ -953,6 +953,7 @@ def verify(directory, job, summary, sha=None):
                     "check-still-taken",
                     "check-source-changed",
                     "check-current-reason",
+                    "check-brief-cause",
                     "check-single-recovered",
                     "view-name-taken",
                     "view-still-taken",

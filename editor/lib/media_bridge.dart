@@ -944,7 +944,7 @@ String simplifyUserError(String message) {
 
   if (trimmed.toLowerCase().contains('processing failed') ||
       trimmed.toLowerCase().contains('could not finish creating')) {
-    return 'The media engine could not finish this operation. The original is unchanged. Retry with the original file, or review the error code and Details report.';
+    return 'Edit failed.';
   }
 
   // Storage / quota

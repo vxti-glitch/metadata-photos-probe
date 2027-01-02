@@ -90,7 +90,9 @@ class DurableLab extends FakeMediaBridge implements JobExecutor {
       if (code != null) {
         throw PlatformException(
           code: code,
-          message: 'This copy needs another check.',
+          message: code == 'processing'
+              ? 'Native media processing failed. Retry with the original file. No new output is available.'
+              : 'This copy needs another check.',
         );
       }
       throw const FormatException('Fixture failure.');

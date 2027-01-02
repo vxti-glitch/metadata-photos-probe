@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
@@ -75,6 +76,12 @@ void main() {
         b.rejectedCode = 'processing';
         await press(t, 'retrySingleEdit');
         await shot('changed');
+        final summary = find.text('Edit failed.');
+        expect(summary.hitTestable(), findsOneWidget);
+        expect(
+          t.renderObject<RenderParagraph>(summary).didExceedMaxLines,
+          isFalse,
+        );
         expect(c.queue.single.attempt, 3);
         expect(c.lastErrorCode, 'ERR_PROCESSING');
         expect(c.error, isNotNull);
