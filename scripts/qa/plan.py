@@ -38,6 +38,14 @@ def series_checks(events, screens=None):
     return expected.issubset(screens)
 
 
+DISPLAYS = {
+    "small": ["dark", "accessibility-medium"],
+    "standard": ["light", "large"],
+    "pro": ["light", "extra-extra-extra-large"],
+    "max": ["dark", "accessibility-large"],
+}
+
+
 def matrix(mode):
     if mode == "Relaunch":
         return {
@@ -49,6 +57,7 @@ def matrix(mode):
                     "Upgrade",
                     "Presentation",
                     "Portrait",
+                    "Layout",
                 )
                 for j in matrix(task)["include"]
             ]

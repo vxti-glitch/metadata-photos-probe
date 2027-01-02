@@ -19,12 +19,13 @@ enum SimulatorSupport {
 @MainActor
 enum SimulatorProvider {
     // Observe the UIKit and Flutter launch transition on the disposable device.
-    // Store only elapsed milliseconds and view presence flags in Caches.
+    // Record elapsed times, view state and two bounded presentation traits.
     static func observeLaunch() {
         guard ProcessInfo.processInfo.arguments.contains("--qa-clock") else { return }
         let start = ProcessInfo.processInfo.systemUptime
         Task { @MainActor in
             var samples: [[Int]] = []
+            var appearance: [String] = []
             for _ in 0..<600 {
                 let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
                 guard let controller = windows.compactMap({ $0.rootViewController as? FlutterViewController }).first else {
@@ -43,13 +44,25 @@ enum SimulatorProvider {
                 if samples.last.map({ Array($0.dropFirst()) }) != state {
                     samples.append([t] + state)
                 }
-                if controller.isDisplayingFlutterUI && state.last == 0 { break }
+                if controller.isDisplayingFlutterUI && state.last == 0 {
+                    let traits = controller.traitCollection
+                    let styles: [UIUserInterfaceStyle: String] = [.dark: "dark", .light: "light"]
+                    let levels: [UIContentSizeCategory: String] = [
+                        .accessibilityMedium: "accessibility-medium", .large: "large",
+                        .extraExtraExtraLarge: "extra-extra-extra-large", .accessibilityLarge: "accessibility-large"
+                    ]
+                    appearance = [styles[traits.userInterfaceStyle] ?? "other", levels[traits.preferredContentSizeCategory] ?? "other"]
+                    break
+                }
                 try? await Task.sleep(nanoseconds: 16_000_000)
             }
             let fm = FileManager.default
             guard let root = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
                   let data = try? JSONSerialization.data(withJSONObject: samples) else { return }
             try? data.write(to: root.appendingPathComponent("editor-launch-clock.json"), options: .atomic)
+            if let data = try? JSONEncoder().encode(appearance) {
+                try? data.write(to: root.appendingPathComponent("editor-display.json"), options: .atomic)
+            }
         }
     }
 

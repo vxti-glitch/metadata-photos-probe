@@ -57,7 +57,7 @@ def screen(device):
         return painted(dest.read_bytes())
 
 
-def wait(device, seconds=300):
+def wait(device, seconds=300, *, samples=2):
     if not re.fullmatch("[A-Fa-f0-9-]{36}", device):
         raise ValueError("Expected simulator UDID")
     until = time.monotonic() + seconds
@@ -68,7 +68,7 @@ def wait(device, seconds=300):
             consecutive = consecutive + 1 if screen(device) else 0
             if not consecutive:
                 errors["undrawn"] += 1
-            if consecutive == 2:
+            if consecutive == samples:
                 print(f"QA_CHECK springboard-painted-after-{sum(errors.values())}")
                 return
         except subprocess.TimeoutExpired:
@@ -93,28 +93,52 @@ def wait(device, seconds=300):
     raise TimeoutError("Simulator did not finish drawing the Home screen")
 
 
+def restart_before_launch(device, reason):
+    if (
+        os.environ.get("EDITOR_CI_HOST") != "github-hosted"
+        or os.environ.get("GITHUB_ACTIONS") != "true"
+        or os.environ.get("GITHUB_REF")
+        != "refs/heads/codex/metadata-editor-v2-remote-qa"
+        or os.environ.get("EDITOR_REMOTE_QA") != "1"
+        or not re.fullmatch("[A-Fa-f0-9-]{36}", device)
+    ):
+        raise TimeoutError("Recovery is limited to the disposable simulator")
+    print("QA_LIMIT " + reason)
+    # Only before seeding or launching the app. Never erase.
+    for args, timeout in [
+        (["shutdown", device], 90),
+        (["bootstatus", device, "-b"], 300),
+    ]:
+        subprocess.run(["xcrun", "simctl", *args], check=True, timeout=timeout)
+    wait(device, seconds=360)
+
+
 def ensure(device):
     try:
         wait(device, seconds=225)
     except TimeoutError:
-        if (
-            os.environ.get("EDITOR_CI_HOST") != "github-hosted"
-            or os.environ.get("GITHUB_ACTIONS") != "true"
-            or os.environ.get("GITHUB_REF")
-            != "refs/heads/codex/metadata-editor-v2-remote-qa"
-            or os.environ.get("EDITOR_REMOTE_QA") != "1"
-            or not re.fullmatch("[A-Fa-f0-9-]{36}", device)
-        ):
-            raise
-        # Only before seeding, only the selected hosted simulator. Never erase.
-        print("QA_LIMIT slow-springboard-restart")
-        for args, timeout in [
-            (["shutdown", device], 90),
-            (["bootstatus", device, "-b"], 300),
-        ]:
-            subprocess.run(["xcrun", "simctl", *args], check=True, timeout=timeout)
-        wait(device, seconds=360)
+        restart_before_launch(device, "slow-springboard-restart")
+
+
+def display_ready(device):
+    if os.environ.get("QA_MODE") != "Visual" or not re.fullmatch(
+        "[A-Fa-f0-9-]{36}", device
+    ):
+        raise ValueError("Only a visual simulator may use the display check")
+    # Changing text size can restart SpringBoard *after* bootstatus passed.
+    # A long spinner also preceded two cases of a stuck portrait viewport.
+    # Recover only before recording and before the first launch. The app
+    # must still show the requested traits and complete every rotation.
+    time.sleep(4)
+    try:
+        wait(device, seconds=45, samples=3)
+    except TimeoutError:
+        restart_before_launch(device, "display-springboard-restart")
+    print("QA_CHECK display-ready")
 
 
 if __name__ == "__main__":
-    ensure(sys.argv[1])
+    if sys.argv[2:] == ["display"]:
+        display_ready(sys.argv[1])
+    else:
+        ensure(sys.argv[1])

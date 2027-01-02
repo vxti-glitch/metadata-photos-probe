@@ -551,6 +551,7 @@ class DriverEvents(unittest.TestCase):
                 ("macos-15", "upgrade"),
                 ("macos-15", "presentation"),
                 ("macos-26", "presentation"),
+                ("macos-15", "small"),
             ],
         )
         for job in lanes:
@@ -1952,14 +1953,27 @@ class Events(Scratch):
             self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
 
     def test_visual_missing_or_empty_result(self):
+        from PIL import Image
+
+        audits = ["gate", "home", "sheet", "settings", "defaults"]
+        rotations = ["defaults-wide", "end", "landscape", "sheet-portrait"]
+        wide = ["defaults-wide", "end-wide", "landscape", "sheet-wide"]
+        screens = [
+            "layout-" + name
+            for name in [*audits, *wide, "changed", "end", "sheet-portrait"]
+        ]
         job = matrix("Visual")["include"][0]
         stage = dict(phases=dict.fromkeys(receipts.required(job)[0], {}))
         local.save(
             self.d / "tests.json",
             {
+                "display-ready": evidence.parse("QA_CHECK display-ready"),
                 "capture-layout": evidence.parse("QA_CHECK first-frame 5"),
                 "layout": evidence.parse(
-                    "Test Case '-[RunnerUITests.Layout testNavigation]' passed (1.2 seconds)"
+                    "Test Case '-[RunnerUITests.Layout testNavigation]' passed (1.2 seconds)\n"
+                    + "".join(f"QA_CHECK audited-{s}\n" for s in audits)
+                    + "".join(f"QA_CHECK rotated-{s}\n" for s in rotations)
+                    + "QA_JOURNEY accessible-navigation\n"
                 ),
             },
         )
@@ -1970,6 +1984,7 @@ class Events(Scratch):
                 runtime="26.2",
                 model="iPhone SE",
                 rangesStored=True,
+                display=["dark", "accessibility-medium"],
                 launchViews=[
                     [10, 1, 1, 1, 1, 0, 1],
                     [20, 1, 1, 0, 0, 0, 1],
@@ -1979,10 +1994,12 @@ class Events(Scratch):
         )
         for sub in ["screens", "clips"]:
             (self.d / sub).mkdir()
-        (self.d / "screens/layout-home.png").write_bytes(b"presence")
+        for name in screens:
+            size = (146, 95) if name[7:] in wide else (95, 146)
+            Image.new("RGB", size, "black").save(self.d / "screens" / (name + ".png"))
         (self.d / "clips/layout.mp4").write_bytes(b"presence")
         recording = dict(
-            screens=["layout-home"],
+            screens=screens,
             errors=[],
             capturedFrames=100,
             nb_read_frames="100",
@@ -2010,6 +2027,18 @@ class Events(Scratch):
         self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
         local.save(self.d / "tests.json", raw)
         metrics = local.load(self.d / "metrics.json")
+        local.save(self.d / "metrics.json", metrics | dict(display=["light", "large"]))
+        self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
+        local.save(self.d / "metrics.json", metrics)
+        landscape = self.d / "screens/layout-landscape.png"
+        original = landscape.read_bytes()
+        landscape.write_bytes((self.d / "screens/layout-home.png").read_bytes())
+        self.assertRaisesRegex(
+            ValueError, "inconsistent viewport", receipts.verify, self.d, job, stage
+        )
+        landscape.write_bytes(original)
+        with self.assertRaises(ValueError):
+            receipts.display_receipt(self.d, "small", metrics, raw, screens[:-1])
         local.save(self.d / "metrics.json", metrics | dict(rangesStored=False))
         self.assertRaises(ValueError, receipts.verify, self.d, job, stage)
         for bad in (
@@ -2105,6 +2134,43 @@ class Events(Scratch):
         self.assertFalse(frames.blank_spans(series[2:]))
         self.assertFalse(frames.blank_spans([series[1], row(2, 11, 0.94), series[4]]))
         self.assertFalse(frames.blank_spans([series[4], row(2, 0.2, 0.995), series[4]]))
+
+    def test_post_scale_stability_before_first_launch(self):
+        import ready
+
+        d = "1" * 36
+        with (
+            patch.object(ready.os, "environ", {"QA_MODE": "Visual"}),
+            patch.object(ready.time, "sleep"),
+            patch.object(
+                ready, "screen", side_effect=[True, True, False, True, True, True]
+            ) as screen,
+            patch.object(ready.subprocess, "run") as run,
+        ):
+            ready.display_ready(d)
+            self.assertEqual(screen.call_count, 6)
+            run.assert_not_called()
+        env = dict(
+            QA_MODE="Visual",
+            EDITOR_CI_HOST="github-hosted",
+            GITHUB_ACTIONS="true",
+            GITHUB_REF=controller.REF,
+            EDITOR_REMOTE_QA="1",
+        )
+        with (
+            patch.object(ready.os, "environ", env),
+            patch.object(ready.time, "sleep"),
+            patch.object(ready, "wait", side_effect=[TimeoutError, None]) as wait,
+            patch.object(ready.subprocess, "run") as run,
+        ):
+            ready.display_ready(d)
+            self.assertEqual(wait.call_count, 2)
+            self.assertEqual(
+                [x.args[0][2] for x in run.call_args_list], ["shutdown", "bootstatus"]
+            )
+            env["QA_MODE"] = "Driven"
+            self.assertRaises(ValueError, ready.display_ready, d)
+            self.assertEqual(run.call_count, 2)
 
     def test_springboard_requires_drawn_icons(self):
         import io

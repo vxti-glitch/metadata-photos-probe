@@ -162,6 +162,7 @@ if [[ "$QA_MODE" == Visual ]]; then
   esac
   phase appearance xcrun simctl ui "$device" appearance "$style"
   phase text-scale xcrun simctl ui "$device" content_size "$level"
+  phase display-ready python3 "$qa_path/ready.py" "$device" display
   ui_run layout LayoutTests testRotationAndAccessibility
   container="$(xcrun simctl get_app_container "$device" "$qa_app" data)"
   if [[ "$container" == */CoreSimulator/Devices/*/data/Containers/Data/Application/* ]]; then

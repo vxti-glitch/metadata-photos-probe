@@ -6,6 +6,8 @@ import re
 import sqlite3
 from pathlib import Path
 
+from plan import DISPLAYS
+
 private = Path(os.environ["QA_PRIVATE"])
 source = Path(os.environ["QA_LAB"])
 
@@ -74,6 +76,11 @@ if os.environ.get("QA_VIEW_CLOCK"):
     ):
         raise ValueError("Unexpected launch measurements")
     summary["launchViews"] = samples
+    display = txt(Path(os.environ["QA_VIEW_CLOCK"]).with_name("editor-display.json"))
+    traits = json.loads(display) if display else []
+    if traits not in list(DISPLAYS.values()):
+        raise ValueError("Unexpected simulator appearance or text size")
+    summary["display"] = traits
     library = Path(os.environ["QA_VIEW_CLOCK"]).parents[1]
     db = library / "Application Support/MediaWorkspace2/workspace-v2.sqlite"
     summary["rangesStored"] = False

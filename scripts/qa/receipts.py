@@ -8,7 +8,7 @@ from collections import Counter
 import line_coverage
 from capture_clock import verify_clock
 from local import committed_source, coverage, flutter_cases, load, local_plan
-from plan import matrix, series_checks
+from plan import DISPLAYS, matrix, series_checks
 from remote import MAX_CAPACITY_ATTEMPTS, allowed, recheck
 
 UI = {
@@ -368,7 +368,7 @@ def required(job):
             stages.update("capture-" + k for k in captures)
             counts.update({k: 1 for k in captures})
         if mode == "Visual":
-            stages.update(["text-scale", "appearance"])
+            stages.update(["text-scale", "appearance", "display-ready"])
         if mode == "Keychain":
             counts["license"] = 31
         if mode == "Reconnect":
@@ -489,6 +489,40 @@ def photos_card(markers, host):
         and matches.isdisjoint({"info-missing", "info-technical"})
         and ("info-hevc" in matches) == (host == "macos-15")
     )
+
+
+def display_receipt(directory, lane, metrics, tests, screens):
+    from PIL import Image
+
+    expect(
+        metrics.get("display") == DISPLAYS[lane]
+        and ["CHECK", "display-ready"]
+        in tests.get("display-ready", {}).get("markers", []),
+        "wrong Dynamic Type or interface style",
+    )
+    markers = tests["layout"]["markers"]
+    audits = ("gate", "home", "sheet", "settings", "defaults")
+    rotations = ("defaults-wide", "end", "landscape", "sheet-portrait")
+    expect(
+        all(["CHECK", "audited-" + s] in markers for s in audits)
+        and all(["CHECK", "rotated-" + s] in markers for s in rotations)
+        and ["JOURNEY", "accessible-navigation"] in markers,
+        "audit or rotation omitted",
+    )
+    wide = ("defaults-wide", "end-wide", "landscape", "sheet-wide")
+    size = None
+    for view in (*audits, "changed", "end", "sheet-portrait", *wide):
+        stem = "layout-" + view
+        expect(stem in screens, "missing display proof " + view)
+        with Image.open(directory / "screens" / (stem + ".png")) as capture:
+            dims = capture.size
+            expect(capture.format == "PNG", "display capture format")
+            capture.verify()
+        size = size or dims
+        expect(
+            size[1] > size[0] and dims == (size[::-1] if view in wide else size),
+            "inconsistent viewport " + view,
+        )
 
 
 def verify(directory, job, summary, sha=None):
@@ -779,6 +813,9 @@ def verify(directory, job, summary, sha=None):
             "Photos information and resource readback",
         )
     if mode == "Visual":
+        display_receipt(
+            directory, lane, metrics, tests, read("visual")["layout"]["screens"]
+        )
         expect(metrics.get("rangesStored") is True, "switch persisted after one tap")
         trace = metrics.get("launchViews", [])
         expect(
