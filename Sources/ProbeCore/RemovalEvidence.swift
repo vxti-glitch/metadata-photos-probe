@@ -126,7 +126,49 @@ struct RemovalEvidence {
         }
     }
 
-    private func metadata(_ bytes: Data, _ area: Range<Int>) throws {
+    /// In a direct mdia/meta box only selected values may disappear. Build
+    /// the expected bytes from the source with the independent reader. Keep
+    /// the full key table, flags, namespaces, ordering and every other record.
+    func expectedMediaBox(_ bytes: Data, body: Range<Int>, retiring: Set<String>) throws -> Data? {
+        guard !retiring.isEmpty else { return nil }
+        let layout = try metadataLayout(bytes, body)
+        guard layout.handler == "mdta", let names = layout.names else { return nil }
+        guard layout.items.count == 1, let list = layout.items.first else { throw invalid }
+        var start = list.lowerBound
+        var surviving = Data()
+        var changed = false
+        try eachBox(bytes, list) { id, record in
+            guard id > 0, Int(id) <= names.count else { throw invalid }
+            if retiring.contains(names[Int(id) - 1]) {
+                changed = true
+            } else {
+                surviving.append(bytes[start..<record.upperBound])
+            }
+            start = record.upperBound
+        }
+        guard changed else { return nil }
+        // The writer emits ordinary 32-bit sizes for rewritten parents.
+        // Both the original header and the smaller copy fit the 16 MiB limit.
+        func header(_ tag: String, length: Int) -> Data {
+            var size = UInt32(length + 8).bigEndian
+            return withUnsafeBytes(of: &size) { Data($0) } + Data(tag.utf8)
+        }
+        var cursor = layout.start
+        var expected = Data(bytes[body.lowerBound..<cursor])
+        try eachBox(bytes, layout.start..<body.upperBound) { _, child in
+            if child == list {
+                expected.append(header("ilst", length: surviving.count))
+                expected.append(surviving)
+            } else {
+                expected.append(bytes[cursor..<child.upperBound])
+            }
+            cursor = child.upperBound
+        }
+        return header("meta", length: expected.count) + expected
+    }
+
+    private func metadataLayout(_ bytes: Data, _ area: Range<Int>) throws
+        -> (start: Int, handler: String?, names: [String]?, items: [Range<Int>]) {
         guard area.count >= 4 else { throw invalid }
         let start = area.lowerBound + (word(bytes, area.lowerBound) == 0 ? 4 : 0)
         var items = [Range<Int>]()
@@ -155,6 +197,11 @@ struct RemovalEvidence {
             }
         }
         if handler == "mdta", names == nil { throw invalid }
+        return (start, handler, names, items)
+    }
+
+    private func metadata(_ bytes: Data, _ area: Range<Int>) throws {
+        let (_, handler, names, items) = try metadataLayout(bytes, area)
         for range in items {
             try eachBox(bytes, range) { id, body in
                 if let names, id > 0, Int(id) <= names.count {

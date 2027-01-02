@@ -85,16 +85,19 @@ public enum VideoMetadataWriter {
         let movieValues = try VideoMetadataFields.values(patch, existing: existing, track: false)
         let trackValues = try VideoMetadataFields.values(patch, existing: existing, track: true)
         let setsMovieValue = movieValues.values.contains { $0 != nil }
-        // Removals apply to every mdta store, even if a recorder placed the
-        // key at the wrong scope. A Set still goes to its defined scope only.
-        var removals = Set(patch.removals.compactMap {
+        // Retire superseded camera aliases even where a recorder copied the
+        // same field to other scopes. Keep independent track titles and credits.
+        let camera = Set(["make", "model"]).union(VideoMetadataFields.trackKeys.keys)
+        let retiredFields = Set(patch.removals).union(camera.intersection(patch.targetedKeys))
+        var retire = Set(retiredFields.compactMap {
             VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0]
-        }).union(patch.removals.contains("latitude") ? [VideoMetadataFields.locationKey] : [])
-        // A new aperture supersedes the old editor's alias, including in
-        // non-video scopes. Leave both spellings untouched on unrelated edits.
-        if patch.targetedKeys.contains("fNumber") { removals.insert(VideoMetadataFields.legacyIris) }
+        })
+        if retiredFields.contains("fNumber") { retire.insert(VideoMetadataFields.legacyIris) }
+        if !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys) {
+            retire.insert(VideoMetadataFields.locationKey)
+        }
         var movieEdits = movieValues
-        for key in removals { movieEdits[key] = .some(nil) }
+        for key in retire where !movieValues.keys.contains(key) { movieEdits[key] = .some(nil) }
         let directMetadata = children.filter {
             $0.type == VideoBMFF.code("meta") && (try? VideoBMFF.handler($0)) == VideoBMFF.code("mdta")
         }
@@ -129,7 +132,7 @@ public enum VideoMetadataWriter {
                 }
             } else if child.type == VideoBMFF.code("trak") {
                 rebuilt.append(try VideoBMFF.editTrack(child, patch: patch, values: trackValues,
-                    locationValues: movieValues.filter { $0.key == VideoMetadataFields.locationKey }, removals: removals))
+                    locationValues: movieValues.filter { $0.key == VideoMetadataFields.locationKey }, retire: retire))
             } else if child.type == VideoBMFF.code("mvhd") {
                 rebuilt.append(try VideoBMFF.editDates(child, patch: patch, create: "movieCreateDate", modify: "movieModifyDate"))
                 if normalizeCamera, hasUdtaMdtaMeta, let metadata = movieMetadata.first {
@@ -714,9 +717,9 @@ private enum VideoBMFF {
         }
         return try atom(item.type, payload)
     }
-    static func editTrack(_ item: Atom, patch: MetadataPatch, values: [String: String?], locationValues: [String: String?], removals: Set<String>) throws -> Data {
+    static func editTrack(_ item: Atom, patch: MetadataPatch, values: [String: String?], locationValues: [String: String?], retire: Set<String>) throws -> Data {
         let changesLocation = !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys)
-        guard !values.isEmpty || !patch.removals.isEmpty || changesLocation || !patch.targetedKeys.isDisjoint(with: Set(["trackCreateDate", "trackModifyDate", "mediaCreateDate", "mediaModifyDate"])) else { return item.raw }
+        guard !values.isEmpty || !retire.isEmpty || !patch.removals.isEmpty || !patch.targetedKeys.isDisjoint(with: Set(["trackCreateDate", "trackModifyDate", "mediaCreateDate", "mediaModifyDate"])) else { return item.raw }
         let children = try atoms(item.payload), mdia = try atoms(unique(children, "mdia").payload)
         let mediaType = try u32(unique(mdia, "hdlr").payload, 8)
         if changesLocation, [code("meta"), code("mdta")].contains(mediaType) {
@@ -724,14 +727,10 @@ private enum VideoBMFF {
         }
         let video = mediaType == code("vide")
         var scopedValues = video ? values.merging(locationValues, uniquingKeysWith: { _, new in new }) : [:]
-        for key in removals { scopedValues[key] = .some(nil) }
-        // Location is published at movie and video-track scope only. Retire
-        // alternate points in media boxes or audio tracks while keeping siblings.
-        var deletes = Dictionary(uniqueKeysWithValues: removals.map { ($0, Optional<String>.none) })
-        if changesLocation {
-            deletes[VideoMetadataFields.locationKey] = .some(nil)
-            if !video { scopedValues[VideoMetadataFields.locationKey] = .some(nil) }
-        }
+        // Only the video tracks receive selected lens and location values.
+        // Audio and media headers cannot retain a rival camera value.
+        for key in retire where !scopedValues.keys.contains(key) { scopedValues[key] = .some(nil) }
+        let deletes = Dictionary(uniqueKeysWithValues: retire.map { ($0, Optional<String>.none) })
         var body = Data(), count = 0
         for child in children {
             if child.type == code("tkhd") { body.append(try editDates(child, patch: patch, create: "trackCreateDate", modify: "trackModifyDate")) }
@@ -890,6 +889,7 @@ private enum VideoBMFF {
         guard cursor == keys.count else { throw ProbeError.malformed("Metadata keys have trailing data") }
         var items = try atoms(unique(parts.children, "ilst").payload)
         guard items.allSatisfy({ $0.type > 0 && $0.type <= UInt32(count) }) else { throw ProbeError.malformed("Metadata item key index invalid") }
+        let initialItemCount = items.count
         for key in values.keys.sorted() {
             let value = values[key]!
             let matches = definitions.indices.filter { definitions[$0].namespace == code("mdta") && definitions[$0].value == Data(key.utf8) }
@@ -916,12 +916,13 @@ private enum VideoBMFF {
                 }
             } else { items.append(try atoms(atom(keyIndex, valueAtom))[0]) }
         }
+        if !unversioned, items.count == initialItemCount, values.values.allSatisfy({ $0 == nil }) { return meta.raw }
         guard definitions.count <= 4096 else { throw ProbeError.unsupported("Metadata key count exceeds budget") }
         var keyBody = number(0) + number(UInt32(definitions.count))
         for definition in definitions { keyBody.append(number(UInt32(definition.value.count + 8)) + number(definition.namespace) + definition.value) }
         var body = unversioned ? Data() : parts.prefix
         for child in parts.children {
-            if child.type == code("keys") { body.append(try atom("keys", keyBody)) }
+            if child.type == code("keys") { body.append(definitions.count == count ? child.raw : try atom("keys", keyBody)) }
             else if child.type == code("ilst") { body.append(try atom("ilst", items.reduce(into: Data()) { $0.append($1.raw) })) }
             else { body.append(child.raw) }
         }

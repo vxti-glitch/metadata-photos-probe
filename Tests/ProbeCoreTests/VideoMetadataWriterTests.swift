@@ -771,7 +771,7 @@ final class VideoMetadataWriterTests: XCTestCase {
     func testMovieSetRetiresCompetingValuesAcrossTrackAndMediaStores() async throws {
         let metadata = try layoutFixtureMetadata()
         let legacy = countedTag(0xa96d6f64, "Old Legacy Model")
-        let keep = countedTag(0xa9637079, "Keep copyright")
+        let keep = countedTag(0xa9637079, "Keep copyright") + countedTag(0xa96e616d, "Track title")
         let source = directory.appendingPathComponent("scoped-set-in.mov")
         let output = directory.appendingPathComponent("scoped-set-out.mov")
         let selected = MetadataPatch(values: ["model": .string("Selected model")])
@@ -938,6 +938,7 @@ final class VideoMetadataWriterTests: XCTestCase {
                 .filter { $0.name == "movie playback tables" }.map(\.status)
         }
         XCTAssertEqual(try proof(source, MetadataPatch()), [.passed])
+        XCTAssertEqual(try proof(source, remove), [.failed])
         XCTAssertEqual(try proof(output, remove), [.passed])
         XCTAssertEqual(try proof(output, MetadataPatch()), [.failed])
         XCTAssertEqual(try proof(output, MetadataPatch(removals: ["make"])), [.failed])
@@ -946,6 +947,16 @@ final class VideoMetadataWriterTests: XCTestCase {
         altered[field.lowerBound] ^= 1
         try altered.write(to: damaged)
         XCTAssertEqual(try proof(damaged, remove), [.failed])
+        let replace = MetadataPatch(values: ["model": .string("Another model")])
+        let changed = directory.appendingPathComponent("media-proof-set.mov")
+        _ = try await VideoMetadataWriter.write(source: source, output: changed, patch: replace)
+        XCTAssertEqual(try proof(changed, replace), [.passed])
+        XCTAssertEqual(try VideoMetadataWriter.inspect(changed)["model"], "Another model")
+        let title = MetadataPatch(values: ["title": .string("A film")])
+        let other = directory.appendingPathComponent("media-proof-title.mov")
+        _ = try await VideoMetadataWriter.write(source: source, output: other, patch: title)
+        XCTAssertEqual(try proof(other, title), [.passed])
+        XCTAssertNotNil(try Data(contentsOf: other).range(of: originalMetadata))
         XCTAssertEqual(try WholeFileDigest.sha256(source), before)
     }
 

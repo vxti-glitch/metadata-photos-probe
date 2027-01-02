@@ -12,7 +12,17 @@ struct MoviePlaybackEvidence: Equatable {
     let dates: [String: [UInt64]]
 
     static func checks(source: URL, copy: URL, patch: MetadataPatch) throws -> [IntegrityCheck] {
-        let before = try read(source)
+        // Movie-level edits can retire competing records inside mdia/meta.
+        // Apply that expectation to the source alone. A missing removal,
+        // added field, or change to another item must still fail comparison.
+        let fields = Set(patch.removals).union(patch.targetedKeys.intersection(
+            Set(VideoMetadataFields.trackKeys.keys).union(["make", "model"])))
+        var retired = Set(fields.compactMap { VideoMetadataFields.keys[$0] ?? VideoMetadataFields.trackKeys[$0] })
+        if fields.contains("fNumber") { retired.insert(VideoMetadataFields.legacyIris) }
+        if !patch.targetedKeys.isDisjoint(with: VideoMetadataFields.gpsKeys) {
+            retired.insert(VideoMetadataFields.locationKey)
+        }
+        let before = try read(source, retiring: retired)
         let after = try read(copy)
         let intact = before.dataRanges == after.dataRanges && before.dataHashes == after.dataHashes
         var result = [
@@ -64,7 +74,7 @@ struct MoviePlaybackEvidence: Equatable {
         return result
     }
 
-    private static func read(_ file: URL) throws -> Self {
+    private static func read(_ file: URL, retiring: Set<String> = []) throws -> Self {
         let inventory = try BoxInventory.read(file)
         let boxes = Array(zip(inventory.types, inventory.payloadRanges))
         let dataRanges = boxes.filter { $0.0 == "mdat" }.map { $0.1 }
@@ -88,7 +98,7 @@ struct MoviePlaybackEvidence: Equatable {
             }
             return bytes
         }
-        var proof = Presentation()
+        var proof = Presentation(retiring: retiring)
         let brands = try body("ftyp")
         proof.add(brands)
         let movie = try body("moov")
@@ -104,6 +114,7 @@ struct MoviePlaybackEvidence: Equatable {
     /// framing so changing a parent or a track boundary changes the proof.
     private struct Presentation {
         enum Scope: UInt8 { case movie, track, media }
+        let retiring: Set<String>
         var dates: [String: [UInt64]] = [:]
         var digest = SHA256()
         var count = 0
@@ -146,6 +157,17 @@ struct MoviePlaybackEvidence: Equatable {
                     headers += 1
                     add(Data(type.utf8))
                     try addHeader(bytes.subdata(in: range), scope: scope)
+                case (.media, "meta") where !retiring.isEmpty:
+                    let reader = RemovalEvidence(MetadataPatch())
+                    let expected: Data?
+                    do {
+                        expected = try reader.expectedMediaBox(bytes, body: range, retiring: retiring)
+                    } catch ProbeError.unsupported {
+                        // If no independent interpretation is available,
+                        // require the entire original box byte-for-byte.
+                        expected = nil
+                    }
+                    add(expected ?? bytes[cursor..<end])
                 case (_, "udta"), (.movie, "meta"), (.track, "meta"):
                     // Editable metadata is compared by the field-specific readers.
                     break
