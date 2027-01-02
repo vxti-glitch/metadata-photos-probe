@@ -114,6 +114,39 @@ Future<void> press(WidgetTester t, String key) async {
   await t.pumpAndSettle();
 }
 
+// These captures run outside the iOS font cascade.
+Widget captureTextTheme(BuildContext context, Widget? child) => Builder(
+  builder: (context) {
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        textTheme: theme.textTheme.apply(
+          fontFamilyFallback: const ['Microsoft YaHei', 'Segoe UI Emoji'],
+        ),
+      ),
+      child: child!,
+    );
+  },
+);
+
+// Populate a synthetic receipt independently of the editor display. Only
+// the native fixture suites count as evidence of real writes or readback.
+MediaInspection exampleInspection(MediaSession original, MetadataPatch edit) {
+  final scan = original.inspection;
+  return MediaInspection(
+    kind: scan.kind,
+    byteCount: scan.byteCount,
+    structure: scan.structure,
+    metadata: {
+      for (final e in scan.metadata.entries)
+        if (!edit.removals.contains(e.key)) e.key: e.value,
+      for (final e in edit.values.entries) e.key: e.value.toString(),
+    },
+    notes: const [],
+    location: const {'state': 'notFound'},
+  );
+}
+
 // Only a layout fixture. The native suites verify actual file contents.
 class _LayoutJournal extends JsonJournal {
   _LayoutJournal(MediaKind kind) : super(0, kind);
@@ -121,21 +154,10 @@ class _LayoutJournal extends JsonJournal {
   MediaSession receiptSource(int index, Processing? output) =>
       session(index, kind, output);
   @override
-  MediaInspection receiptInspection(MediaSession original, MetadataPatch edit) {
-    final scan = original.inspection;
-    return MediaInspection(
-      kind: kind,
-      byteCount: scan.byteCount,
-      structure: scan.structure,
-      metadata: {
-        for (final e in scan.metadata.entries)
-          if (!edit.removals.contains(e.key)) e.key: e.value,
-        for (final e in edit.values.entries) e.key: e.value.toString(),
-      },
-      notes: const [],
-      location: const {'state': 'notFound'},
-    );
-  }
+  MediaInspection receiptInspection(
+    MediaSession original,
+    MetadataPatch edit,
+  ) => exampleInspection(original, edit);
 }
 
 MediaSession session(int index, MediaKind kind, [Processing? result]) {
@@ -201,22 +223,7 @@ void main() {
             key: boundary,
             child: MetadataEditorApp(
               controller: c,
-              applicationBuilder: (context, child) => Builder(
-                builder: (context) {
-                  final theme = Theme.of(context);
-                  return Theme(
-                    data: theme.copyWith(
-                      textTheme: theme.textTheme.apply(
-                        fontFamilyFallback: const [
-                          'Microsoft YaHei',
-                          'Segoe UI Emoji',
-                        ],
-                      ),
-                    ),
-                    child: child!,
-                  );
-                },
-              ),
+              applicationBuilder: captureTextTheme,
             ),
           ),
         );

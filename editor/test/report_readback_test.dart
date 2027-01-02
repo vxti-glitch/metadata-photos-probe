@@ -14,7 +14,7 @@ import 'package:metadata_editor/workspace/post_review.dart';
 import 'package:metadata_editor/workspace/storage.dart';
 
 import 'history_test.dart' show HistoryLab;
-import 'qa/matrix.dart' show configure, displays, frame;
+import 'qa/matrix.dart' show configure, displays, frame, exampleInspection;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' as lab;
 
@@ -80,7 +80,9 @@ void main() {
       createdAt: DateTime.utc(2026),
       patch: const CameraPatch(make: '', model: ''),
       metadataPatch: lab.patch,
-      inspection: src.inspection,
+      inspection: result == IntegrityStatus.mismatch
+          ? src.inspection
+          : exampleInspection(src, lab.patch),
       integrity: IntegrityReport(
         result,
         [
@@ -141,6 +143,10 @@ void main() {
       );
       await t.pumpAndSettle();
       await shot(t, 'receipt-${kind.name}');
+      if (kind == IntegrityStatus.verified) {
+        expect(find.textContaining('320'), findsOneWidget);
+        expect(find.text('Not reported in copy'), findsNothing);
+      }
       await press(t, switch (kind) {
         IntegrityStatus.verified => 'Verification passed',
         IntegrityStatus.warning => 'Check other file details',
@@ -178,8 +184,10 @@ void main() {
       await reveal(t, find.text('Read the copy again'));
       expect(find.textContaining('Private file'), findsNothing);
       await shot(t, 'readback-retry');
+      expect(find.textContaining('320'), findsOneWidget);
       await press(t, 'Read the copy again');
       expect(b.attempts, 2);
+      expect(find.textContaining('320'), findsOneWidget);
       await reveal(t, find.byType(TextField));
       expect(find.textContaining('Personal text'), findsOneWidget);
       await shot(t, 'readback-tags');

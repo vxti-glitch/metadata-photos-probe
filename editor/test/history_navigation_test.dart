@@ -18,12 +18,17 @@ import 'package:metadata_editor/workspace/save_screen.dart';
 import 'package:metadata_editor/workspace/storage.dart';
 
 import 'history_test.dart' show HistoryLab;
-import 'qa/matrix.dart' show configure, displays, frame;
+import 'qa/matrix.dart' show configure, displays, frame, exampleInspection;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'workspace_recovery_test.dart' show source, open, plan, patch, idFor;
 
 class _Copies extends HistoryLab {
   _Copies() : super(1);
+  @override
+  MediaInspection receiptInspection(
+    MediaSession original,
+    MetadataPatch edit,
+  ) => exampleInspection(original, edit);
   final inspections = <(String, String)>[];
   Completer<void>? waitFor;
   Completer<BatchImport>? lateSelection;
@@ -505,6 +510,8 @@ void main() {
         expect(store.calls, [idFor(1), idFor(1)]);
         expect(store.inspections.single, (idFor(1), firstCopy));
         await snap(t, 'reopened-$waiting');
+        expect(find.textContaining('320'), findsOneWidget);
+        expect(find.text('Not reported in copy'), findsNothing);
         expect(t.takeException(), isNull);
       },
     );

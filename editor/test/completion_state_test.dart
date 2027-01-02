@@ -10,14 +10,21 @@ import 'package:metadata_editor/workspace/delivery.dart';
 import 'package:metadata_editor/workspace/batch_screen.dart';
 
 import 'package:metadata_editor/media_models.dart';
+import 'package:metadata_editor/metadata_patch.dart';
 
 import 'fake_media_bridge.dart' show fixture;
 import 'delivery_test.dart' show DeliveryLab;
 import 'workspace_recovery_test.dart' as lab;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
-import 'qa/matrix.dart' show frame, configure, displays, press;
+import 'qa/matrix.dart'
+    show frame, configure, displays, press, exampleInspection;
 
 class _FinalRead extends DeliveryLab {
+  @override
+  MediaInspection receiptInspection(
+    MediaSession original,
+    MetadataPatch edit,
+  ) => exampleInspection(original, edit);
   final hold = Completer<void>();
   final reached = Completer<void>();
   @override
@@ -160,6 +167,16 @@ void main() {
         api.hold.complete();
         await t.pumpAndSettle();
         await snap('ready');
+        for (final copy in c.completedCopies) {
+          final result = copy.processing!;
+          for (final field in result.metadataPatch!.values.entries) {
+            expect(
+              result.inspection.metadata[field.key],
+              field.value.toString(),
+              reason: field.key,
+            );
+          }
+        }
         expect(c.error, isNull);
         expect(c.queueCompletedCount, count);
         expect(c.busy, isFalse);

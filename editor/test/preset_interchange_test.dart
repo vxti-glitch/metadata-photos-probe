@@ -13,7 +13,7 @@ import 'package:metadata_editor/workspace/documents.dart';
 import 'package:metadata_editor/workspace/presets.dart';
 
 import 'fake_media_bridge.dart';
-import 'qa/matrix.dart' show frame;
+import 'qa/matrix.dart' show frame, captureTextTheme;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 
 class _Deferred extends FakeMediaBridge {
@@ -121,7 +121,10 @@ class _Shelf {
     await t.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: MetadataEditorApp(controller: c),
+        child: MetadataEditorApp(
+          controller: c,
+          applicationBuilder: _capture ? captureTextTheme : null,
+        ),
       ),
     );
     await t.pumpAndSettle();
@@ -620,6 +623,16 @@ void main() {
       await shelf.edit(sourceId, 'Favorite');
       await shelf.hit(find.widgetWithText(FilterChip, 'イベント'));
       expect(find.byKey(const Key('settingsPreset_$outputId')), findsNothing);
+      if (_capture) {
+        final label = find.descendant(
+          of: find.byType(FilterChip),
+          matching: find.text('イベント'),
+        );
+        expect(
+          Theme.of(t.element(label)).textTheme.bodyMedium?.fontFamilyFallback,
+          contains('Microsoft YaHei'),
+        );
+      }
       await shelf.snap('folder');
       await shelf.hit(find.widgetWithText(FilterChip, 'イベント'));
       await shelf.text('Favorites');
