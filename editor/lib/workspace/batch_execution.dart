@@ -169,9 +169,11 @@ extension _BatchExecution on EditorController {
           );
         }
 
-        for (final item in List<QueueItem>.of(queue)) {
+        final admitted = queue.where((q) => ids.contains(q.sessionId)).toList();
+        _remainingAttempt = admitted;
+        for (final (index, item) in admitted.indexed) {
           if (!_current(generation) || _pauseRequested) break;
-          if (!ids.contains(item.sessionId)) continue;
+          _remainingAttempt = admitted.skip(index + 1);
           // A failed write refreshes the whole list. A missing sibling
           // still occupies its reviewed position in the progress count.
           if (!item.canRetry &&
@@ -307,9 +309,9 @@ extension _BatchExecution on EditorController {
               _rememberIssue('ERR_WORKSPACE_READ', error);
             }
             if (item.canRetry && item.attemptsExhausted) item.requireReview();
-            if (preferences.pauseOnError &&
-                ids.length > 1 &&
-                queueWaitingCount > 0) {
+            // Retried siblings stay failed until their turn. Only the
+            // remaining jobs in this attempt determine whether to pause.
+            if (preferences.pauseOnError && _hasUnstartedWork) {
               _pauseRequested = true;
             }
           }
@@ -336,12 +338,11 @@ extension _BatchExecution on EditorController {
           isBatchMode = wasBatchMode;
           _normalizeBatchState();
           if (queue.isNotEmpty && queue.every((q) => q.finished)) _feedback();
-          if (_pauseRequested && queueWaitingCount > 0) {
-            notice =
-                _pauseMessage ??
-                (queueAttentionCount > 0
-                    ? 'Batch paused. Review the files that need attention.'
-                    : 'Batch paused. Resume when ready.');
+          if (_pauseRequested && _hasUnstartedWork) {
+            final reason = _pauseMessage ?? 'Batch paused.';
+            notice = queueAttentionCount > 0
+                ? '$reason Review the files that need attention.'
+                : '$reason Resume when ready.';
           } else if (retry &&
               !wasBatchMode &&
               queueTotal == 1 &&
@@ -375,6 +376,7 @@ extension _BatchExecution on EditorController {
           }
         }
       } finally {
+        _remainingAttempt = null;
         _attemptTotal = 0;
         _attempted = 0;
         _pauseMessage = null;

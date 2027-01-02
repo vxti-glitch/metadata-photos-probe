@@ -155,8 +155,15 @@ class EditorController extends ChangeNotifier {
   bool get _multipleJobs => _attemptTotal > 1;
   String? _pauseMessage;
   bool _pauseRequested = false;
+  // The run can be a subset of the saved queue. A refresh can invalidate
+  // one of these sources, so consult the live rows at each pause boundary.
+  Iterable<QueueItem>? _remainingAttempt;
+  bool get _hasUnstartedWork =>
+      _remainingAttempt?.any((q) => q.canResume || q.canRetry) ?? _multipleJobs;
   bool get canPause =>
       _batchRunning &&
+      _multipleJobs &&
+      _hasUnstartedWork &&
       !_pauseRequested &&
       !cancellationRequested &&
       !finalizing;
@@ -926,7 +933,9 @@ class EditorController extends ChangeNotifier {
             try {
               await _persist();
             } catch (_) {
-              notice = 'Check the destination. Activity could not be saved.';
+              // The destination and local activity are separate commits.
+              final outcome = notice ?? 'Check the destination.';
+              notice = '$outcome Activity could not be saved.';
             }
           } else if (!_disposed) {
             activity = activity.sync(queue, receipts);
@@ -1410,8 +1419,8 @@ class EditorController extends ChangeNotifier {
     // Preserve explicit pauses and describe the transition the person saw.
     if (_pauseRequested && (_pauseMessage == null || memoryPressure)) return;
     _pauseMessage = memoryPressure
-        ? 'Batch paused to free memory. Resume when ready.'
-        : 'Batch paused in the background. Resume when ready.';
+        ? 'Batch paused to free memory.'
+        : 'Batch paused in the background.';
     pauseAfterCurrent();
   }
 

@@ -152,6 +152,11 @@ class AppTheme {
         style: FilledButton.styleFrom(
           backgroundColor: colors.button,
           foregroundColor: Colors.white,
+          disabledBackgroundColor: colors.raised,
+          disabledForegroundColor: colors.muted,
+          // Switch fill and ink together when an action becomes available.
+          // A fading label can disappear against an already-blue fill.
+          animationDuration: Duration.zero,
         ),
       ),
       cardTheme: CardThemeData(

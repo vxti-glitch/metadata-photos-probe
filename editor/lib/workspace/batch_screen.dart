@@ -156,6 +156,11 @@ class BatchScreen extends StatelessWidget {
           : ready > 0
           ? 'saveReady'
           : 'closeQueue';
+      final showPause =
+          working &&
+          !c.finalizing &&
+          !c.cancellationRequested &&
+          (c.canPause || c.pauseRequested);
       final label = working && c.cancellationRequested
           ? 'Stopping…'
           : working && c.finalizing
@@ -163,7 +168,11 @@ class BatchScreen extends StatelessWidget {
           : working
           ? c.pauseRequested
                 ? 'Pausing after this file'
-                : 'Pause after this file'
+                : c.canPause
+                ? 'Pause after this file'
+                : c.queueRunningCount == 1
+                ? 'Processing last file…'
+                : c.progressLabel
           : waiting > 0
           ? 'Resume $waiting ${waiting == 1 ? 'file' : 'files'}'
           : failed > 0
@@ -411,12 +420,20 @@ class BatchScreen extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           MainAction(
-                            key: Key(working ? 'pauseBatch' : key),
+                            key: Key(
+                              working
+                                  ? (showPause
+                                        ? 'pauseBatch'
+                                        : 'processingBatch')
+                                  : key,
+                            ),
                             label: label,
                             icon: working && c.cancellationRequested
                                 ? CupertinoIcons.stop
                                 : working
-                                ? CupertinoIcons.pause
+                                ? (showPause
+                                      ? CupertinoIcons.pause
+                                      : CupertinoIcons.hourglass)
                                 : waiting > 0
                                 ? CupertinoIcons.play
                                 : failed > 0
