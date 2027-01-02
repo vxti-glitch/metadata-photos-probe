@@ -46,6 +46,24 @@ class _DelayedReply extends NativeMediaBridge {
   int? stopAt;
   Future<void> Function()? onHeld;
   Future<void> Function(String id, String name)? beforeNext;
+  bool detachedInNative = false;
+
+  @override
+  Future<MediaSession> restoreVersion(
+    String sessionId,
+    String processingId,
+  ) async {
+    final switched = await super.restoreVersion(sessionId, processingId);
+    final beforeReply = await loadEditorState();
+    final jobs = beforeReply['queue'];
+    detachedInNative =
+        beforeReply['schemaVersion'] == 1 &&
+        beforeReply['activeRun'] == null &&
+        jobs is List &&
+        jobs.isEmpty;
+    return switched;
+  }
+
   @override
   Future<MediaSession> executePlan({
     required String sessionId,
@@ -610,6 +628,10 @@ class _Drive {
     await tap('versionDetails');
     final earlier = key('version_${prior.id}');
     await waitFor(() => earlier.evaluate().isNotEmpty);
+    check(
+      c.queue.single.processingId == next.id && c.activity.active != null,
+      'active-before-switch',
+    );
     await shot('versions');
     await tap('previous-version', finder: earlier);
     await shot('confirm-version');
@@ -619,6 +641,7 @@ class _Drive {
     );
     await shot('checked-version');
     final restored = project();
+    check((c.bridge as _DelayedReply).detachedInNative, 'atomic-switch');
     check(
       restored.processing?.id == prior.id &&
           restored.processing?.outputDigest == prior.outputDigest &&

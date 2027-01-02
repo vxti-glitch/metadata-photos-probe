@@ -586,7 +586,7 @@ actor NativeSessionStore {
         next.processing = verified
         next.reservedOutputDisplayName = nil
         // Commit only the verified switch. Keep the current edit as a recoverable version.
-        try persistSession(next, at: index)
+        try persistSession(next, at: index, switchingVersion: true)
         qualifiedComparisons[QualificationKey(session: id, processing: outputID)] = verified.integrity
         return next
     }
@@ -947,7 +947,7 @@ actor NativeSessionStore {
         loaded = true
     }
 
-    private func persistSession(_ item: NativeSession, at index: Int,
+    private func persistSession(_ item: NativeSession, at index: Int, switchingVersion: Bool = false,
                                 staging: [WorkspaceCleanup] = [], accepting: WorkspaceCleanup? = nil) throws {
         var next = sessions
         if index == next.count {
@@ -958,7 +958,8 @@ actor NativeSessionStore {
             next[index] = item
         }
         try commit(next, changed: manifestOrderCommitted ? index : nil,
-                   staging: staging, accepting: accepting, retiring: [], clearing: false)
+                   staging: staging, accepting: accepting, retiring: [], clearing: false,
+                   switched: switchingVersion ? item.id : nil)
     }
 
     func persist(_ replacement: [NativeSession], staging: [WorkspaceCleanup] = [],
@@ -969,7 +970,7 @@ actor NativeSessionStore {
     }
 
     private func commit(_ replacement: [NativeSession], changed: Int?, staging: [WorkspaceCleanup],
-                        accepting: WorkspaceCleanup?, retiring: [NativeSession], clearing: Bool) throws {
+                        accepting: WorkspaceCleanup?, retiring: [NativeSession], clearing: Bool, switched: UUID? = nil) throws {
         guard replacement.count <= Self.maximumSessions else { throw NativeMediaError.storage }
         if let ledger {
             let rows = try WorkspaceMigration.entries(changed.map { [replacement[$0]] } ?? replacement)
@@ -981,6 +982,7 @@ actor NativeSessionStore {
                 }
                 for task in staging { try ledger.stageCleanup(task) }
                 if let accepting { try ledger.remove(.control, accepting.key) }
+                if let switched { try ledger.detachFinishedRun(containing: switched) }
                 if clearing || !retiring.isEmpty { try ledger.retire(retiring, all: clearing) }
                 let retained = Set(replacement.flatMap { $0.history + ($0.processing.map { [$0] } ?? []) }.map(\.id))
                 for removed in sessions.flatMap({ $0.history + ($0.processing.map { [$0] } ?? []) }) where !retained.contains(removed.id) {

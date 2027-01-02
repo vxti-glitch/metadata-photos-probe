@@ -84,42 +84,109 @@ extension ActivityActions on EditorController {
     stagePreset(preset: SavedPreset(newPlanId(), 'Earlier settings', recipe));
   }
 
-  Future<void> restoreVersion(String session, String output) =>
-      _run(EditorOperation.restoring, (generation) async {
-        final api = bridge;
-        final existing = _sessions.where((s) => s.id == session).firstOrNull;
-        if (api is! VersionStore ||
-            existing == null ||
-            _heldReceipts.contains(output) ||
-            hasPendingDestination ||
-            hasWorkToResume) {
-          throw const FormatException(
-            'Check your saves and finish your current changes first.',
-          );
-        }
-        final revived = await (api as VersionStore).restoreVersion(
-          session,
-          output,
+  bool earlierCopyBlocked(String output) => _heldReceipts.contains(output);
+
+  // The switch may have committed even if the platform reply was lost.
+  // Honour only its exact, verified result and the matching empty job log.
+  // Normal reconciliation holds any other changed receipt for review.
+  Future<List<MediaSession>> _refreshSessions(
+    ({String session, String output})? request,
+  ) async {
+    if (request == null) return bridge.listSessions();
+    try {
+      final current = await bridge.listSessions();
+      if (_disposed ||
+          hasWorkToResume ||
+          !queue.any((row) => row.sessionId == request.session)) {
+        return current;
+      }
+      final before = _sessions
+          .where((s) => s.id == request.session)
+          .firstOrNull;
+      final after = current.where((s) => s.id == request.session).firstOrNull;
+      if (before == null ||
+          after == null ||
+          before.sourceDigest == null ||
+          before.sourceDigest != after.sourceDigest ||
+          before.inspection.kind != after.inspection.kind ||
+          !before.previous.any((v) => v.id == request.output) ||
+          (before.processing != null &&
+              !after.previous.any((v) => v.id == before.processing!.id)) ||
+          after.processing?.id != request.output ||
+          after.processing?.needsRecheck != false ||
+          after.processing?.outputDigest == null ||
+          earlierCopyBlocked(request.output) ||
+          !readyToSave(after)) {
+        return current;
+      }
+      final state = await bridge.loadEditorState();
+      final jobs = state['queue'];
+      if (!_disposed &&
+          state['schemaVersion'] == 1 &&
+          state['activeRun'] == null &&
+          jobs is List &&
+          jobs.isEmpty) {
+        activity = activity.sync(queue, receipts).detach();
+        queue = [];
+        _reviewedNames.remove(request.session);
+      }
+      return current;
+    } catch (_) {
+      // A deferred settings/error write must never restore the pre-switch
+      // queue over a newer native journal while startup is unavailable.
+      _stateWriteBlocked = true;
+      rethrow;
+    }
+  }
+
+  Future<void> restoreVersion(String session, String output) => _run(
+    EditorOperation.restoring,
+    (generation) async {
+      final api = bridge;
+      final existing = _sessions.where((s) => s.id == session).firstOrNull;
+      if (api is! VersionStore ||
+          existing == null ||
+          earlierCopyBlocked(output) ||
+          hasPendingDestination ||
+          hasWorkToResume) {
+        throw const FormatException(
+          'Check your saves and finish your current changes first.',
         );
-        if (!_current(generation)) return;
-        if (!readyToSave(revived) ||
-            revived.processing?.needsRecheck != false ||
-            revived.processing?.outputDigest == null ||
-            revived.inspection.kind != existing.inspection.kind ||
-            revived.id != session ||
-            revived.processing?.id != output ||
-            revived.sourceDigest == null ||
-            revived.sourceDigest != existing.sourceDigest) {
-          throw const FormatException('The earlier copy could not be checked.');
-        }
-        if (queue.any((q) => q.sessionId == session)) {
-          activity = activity.sync(queue, receipts).detach();
-          queue = [];
-        }
-        _rememberInPlace(revived);
-        acknowledgedProcessingId = null;
-        await _readDeliveries();
+      }
+      // Startup may have verified an interrupted write without rewriting
+      // the saved job. Make that repair durable before native detachment.
+      if (queue.any((q) => q.recoveredCommit) ||
+          _isolatedJobs.isNotEmpty ||
+          statePersistenceError != null) {
         await _persist();
-        notice = 'Earlier copy checked. Review it before saving.';
-      }, reconcileOnFailure: true);
+        if (!_current(generation)) return;
+      }
+      final revived = await (api as VersionStore).restoreVersion(
+        session,
+        output,
+      );
+      if (!_current(generation)) return;
+      if (!readyToSave(revived) ||
+          revived.processing?.needsRecheck != false ||
+          revived.processing?.outputDigest == null ||
+          revived.inspection.kind != existing.inspection.kind ||
+          revived.id != session ||
+          revived.processing?.id != output ||
+          revived.sourceDigest == null ||
+          revived.sourceDigest != existing.sourceDigest) {
+        throw const FormatException('The earlier copy could not be checked.');
+      }
+      if (queue.any((q) => q.sessionId == session)) {
+        activity = activity.sync(queue, receipts).detach();
+        queue = [];
+      }
+      _rememberInPlace(revived);
+      acknowledgedProcessingId = null;
+      await _readDeliveries();
+      await _persist();
+      notice = 'Earlier copy checked. Review it before saving.';
+    },
+    reconcileOnFailure: true,
+    switchRequest: (session: session, output: output),
+  );
 }

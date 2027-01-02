@@ -778,6 +778,7 @@ class EditorController extends ChangeNotifier {
     bool needsReady = true,
     bool reconcileOnFailure = false,
     MediaSession? legacyEdit,
+    ({String session, String output})? switchRequest,
   }) async {
     if (busy || _disposed || (needsReady && !ready)) return;
     final generation = ++_generation;
@@ -804,7 +805,7 @@ class EditorController extends ChangeNotifier {
         if (reconcileOnFailure) {
           acknowledgedProcessingId = null;
           try {
-            final recovered = await bridge.listSessions();
+            final recovered = await _refreshSessions(switchRequest);
             if (_current(generation)) {
               _sessions = recovered;
               if (legacyEdit != null) {
@@ -837,7 +838,7 @@ class EditorController extends ChangeNotifier {
           notice = 'Location selection canceled.';
         } else if (generation != _generation && ready) {
           try {
-            final recovered = await bridge.listSessions();
+            final recovered = await _refreshSessions(switchRequest);
             if (!_disposed) {
               _sessions = recovered;
               final selectedId = selected?.id;

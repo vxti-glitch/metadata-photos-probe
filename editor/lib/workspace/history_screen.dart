@@ -614,6 +614,8 @@ class VersionsScreen extends StatelessWidget {
                 ? 'Resolve unconfirmed saves and finish active work before switching copies.'
                 : choices.isEmpty
                 ? 'There are no earlier copies to open.'
+                : choices.every((choice) => c.earlierCopyBlocked(choice.$2.id))
+                ? 'These copies are unavailable. Your original is unchanged.'
                 : 'Review an earlier copy after checking it. Your current edit stays available here. Nothing is sent to Photos or Files.',
           ),
           for (final (s, v) in choices)
@@ -625,8 +627,14 @@ class VersionsScreen extends StatelessWidget {
                     key: Key('version_${v.id}'),
                     icon: CupertinoIcons.doc_on_doc,
                     title: labels[s.id]!,
-                    detail: _when(context, v.date),
-                    onTap: !c.ready || locked || c.busy
+                    detail: c.earlierCopyBlocked(v.id)
+                        ? "${_when(context, v.date)}\nCouldn't verify this copy. Edit the original again."
+                        : _when(context, v.date),
+                    onTap:
+                        !c.ready ||
+                            locked ||
+                            c.busy ||
+                            c.earlierCopyBlocked(v.id)
                         ? null
                         : () => confirmSettingsAction(
                             context,

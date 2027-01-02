@@ -276,6 +276,32 @@ final class WorkspaceLedger {
         return count
     }
 
+    // The manifest switch and job detachment share one transaction. Flutter
+    // can lose the channel reply after a successful native commit.
+    func detachFinishedRun(containing session: UUID) throws {
+        let rows = try entries(.jobs)
+        var linked = false, unfinished = false
+        var finished: [String] = []
+        for row in rows {
+            // Keep isolated records intact for the editor's recovery view.
+            guard let job = (try? JSONSerialization.jsonObject(with: row.bytes)) as? [String: Any],
+                  let raw = job["sessionId"] as? String, let id = UUID(uuidString: raw) else { continue }
+            if id == session { linked = true }
+            switch job["status"] as? String {
+            case "completed", "skipped": finished.append(row.key)
+            default: unfinished = true
+            }
+        }
+        guard linked else { return }
+        guard !unfinished else { throw NativeMediaError.busy }
+        guard let bytes = try read(.settings, "editor"),
+              var settings = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              NativeSessionStore.isVersionOne(settings["schemaVersion"]) else { throw NativeMediaError.storage }
+        settings.removeValue(forKey: "activeRun")
+        for key in finished { try remove(.jobs, key) }
+        try set(.settings, "editor", Self.encode(settings))
+    }
+
     func writeEditor(_ state: [String: Any]) throws {
         try NativeSessionStore.validateEditorState(state)
         guard NativeSessionStore.isVersionOne(state["schemaVersion"]),

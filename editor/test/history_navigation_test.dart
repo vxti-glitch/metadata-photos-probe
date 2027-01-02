@@ -78,6 +78,7 @@ void main() {
   Future<void> history(
     WidgetTester t, {
     bool two = false,
+    bool held = false,
     bool waiting = false,
     bool dark = false,
     int display = 4,
@@ -121,6 +122,14 @@ void main() {
     if (waiting) {
       store.drop = true;
       await base.deliverCopies(Destination.photos, base.completedCopies);
+    }
+    if (held) {
+      store.editorState = {
+        ...store.editorState,
+        'heldReceipts': {
+          idFor(1): [firstCopy],
+        },
+      };
     }
     c = await open(store);
     c.select(null);
@@ -425,6 +434,33 @@ void main() {
       expect(store.calls, [idFor(1)]);
     },
   );
+
+  for (final index in [0, 4]) {
+    testWidgets(
+      'A blocked earlier copy explains its disabled action at width $index',
+      (t) async {
+        await history(
+          t,
+          two: true,
+          held: true,
+          dark: index == 0,
+          display: index,
+          scale: index == 0 ? 1.7 : 1,
+        );
+        final latest = c.sessions.single.processing!.id;
+        await press(t, 'versionDetails');
+        await snap(t, 'held-$index');
+        await press(t, 'version_$firstCopy');
+        expect(find.text('Reopen earlier copy?'), findsNothing);
+        expect(
+          find.textContaining("Couldn't verify this copy"),
+          findsOneWidget,
+        );
+        expect(c.sessions.single.processing!.id, latest);
+        expect(store.inspections, isEmpty);
+      },
+    );
+  }
 
   for (final waiting in [false, true]) {
     testWidgets(
