@@ -33,7 +33,6 @@ def decode(path):
         ):
             raise ValueError("Expected silent sanitized H.264 UI capture")
         src.streams.video[0].thread_count = 1
-        src.streams.video[0].thread_count = 2
         for n, frame in enumerate(src.decode(video=0)):
             if frame.is_corrupt or frame.pts is None:
                 raise ValueError("Unreadable UI frame")
@@ -187,10 +186,6 @@ def extract(file, output, step=1600, extra=None):
             "1",
             "-protocol_whitelist",
             "file",
-            "-threads:v",
-            "2",
-            "-filter_threads",
-            "1",
             "-i",
             str(file),
             "-/filter:v",
