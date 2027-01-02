@@ -39,9 +39,27 @@ CASES = (
         f"handoff_contrast_test.dart::Filled actions stay legible during delivery dark {d} (variant: TargetPlatform.iOS)"
         for d in ("false", "true")
     ),
+    *(
+        f"journal_boundaries_test.dart::Rejected {action} stays rolled back after an unrelated save and restart"
+        for action in ("preference", "workflow", "updates")
+    ),
+    *(
+        f"journal_boundaries_test.dart::After opt-out discard an automatic update response, failure {v}"
+        for v in ("true", "false")
+    ),
+    "journal_boundaries_test.dart::An interrupted update request stays retryable and a saved dismissal is per build",
+    "journal_boundaries_test.dart::A startup and database failure stay separate in the shared report",
+    "journal_boundaries_test.dart::A preset clock window survives JSON while an unreviewed nested field stops import",
+    *(
+        f"undo_review_test.dart::Undo preset restores the review gate for {v}"
+        for v in ("missing camera", "incompatible default")
+    ),
+    "undo_review_test.dart::Adjusted names require review until the exact other reservation is restored",
 )
 SIZES = {
     "last-retry-1": (563, 1001),
+    "undo-camera": (590, 1278),
+    "undo-default": (590, 1278),
     "last-retry-11": (1278, 590),
     **{
         f"contrast-{theme}-{state}": (563, 1001) for theme in (2, 3) for state in (0, 1)

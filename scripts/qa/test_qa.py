@@ -50,8 +50,8 @@ class HostedRetry(unittest.TestCase):
         rows = [(k, "passed") for k in retry.CASES]
         with patch("builtins.print") as log:
             retry.verify(rows[::-1], True)
-            self.assertEqual(len(rows), 19)
-            self.assertEqual(log.call_count, 19)
+            self.assertEqual(len(rows), 30)
+            self.assertEqual(log.call_count, 30)
             for corrupt in (
                 rows[:-1],
                 rows + [rows[0]],
@@ -62,7 +62,7 @@ class HostedRetry(unittest.TestCase):
             for verdict in ("failed", "skipped"):
                 with self.assertRaises(ValueError):
                     retry.verify([*rows[:-1], (rows[-1][0], verdict)], True)
-                log.assert_called_with("QA_MISS retry-case-18")
+                log.assert_called_with("QA_MISS retry-case-29")
             with self.assertRaises(ValueError):
                 retry.verify(rows, False)
             self.assertNotIn("undisclosed", str(log.call_args_list))
