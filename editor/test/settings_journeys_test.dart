@@ -21,7 +21,8 @@ import 'package:metadata_editor/workspace/delivery.dart';
 
 import 'license_gate_test.dart' show active, FakeLicenseBridge;
 import 'qa/matrix.dart' show configure, displays, frame;
-import 'qa/visual_windows.dart' show prepareEditorAssets;
+import 'qa/visual_windows.dart'
+    show checkLens, loadLensFrames, prepareEditorAssets;
 import 'support_test.dart' show SupportLab;
 
 class _SettingsLab extends SupportLab {
@@ -94,7 +95,16 @@ void main() {
   }
 
   Future<void> shot(WidgetTester t, String name) async {
-    if (dump) await frame(t, root, name, folder: 'choices');
+    if (dump) {
+      if (find.byKey(const Key('lensGuide')).evaluate().isNotEmpty) {
+        await t.runAsync(
+          () => loadLensFrames(t.element(find.byKey(const Key('lensGuide')))),
+        );
+        await t.pumpAndSettle();
+        checkLens(t, 594);
+      }
+      await frame(t, root, name, folder: 'choices');
+    }
     expect(t.takeException(), isNull);
   }
 

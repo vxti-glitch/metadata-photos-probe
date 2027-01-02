@@ -476,34 +476,43 @@ class LensArt extends StatelessWidget {
               );
             }
             final size = w * d;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                Image.asset(
-                  'assets/guide-${front ? 'front' : 'rear'}-hd.png',
-                  fit: BoxFit.contain,
-                  cacheWidth: large ? 1650 : 594,
-                  filterQuality: FilterQuality.high,
-                  errorBuilder: (_, _, _) =>
-                      const Icon(CupertinoIcons.camera, size: 52),
-                ),
-                Positioned(
-                  left: x * w - size / 2,
-                  top: y * box.maxHeight - size / 2,
-                  width: size,
-                  height: size,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: const Color(0xff61c9ff),
-                        width: large ? 3 : 2,
+            final fallback = Icon(
+              CupertinoIcons.camera,
+              size: large ? 52 : 36,
+              color: AppTheme.of(context).muted,
+            );
+            return Image.asset(
+              'assets/guide-${front ? 'front' : 'rear'}-hd.png',
+              fit: BoxFit.contain,
+              cacheWidth: large ? 1650 : 594,
+              filterQuality: FilterQuality.high,
+              errorBuilder: (_, _, _) => fallback,
+              frameBuilder: (context, image, frame, _) {
+                // The marker only has meaning on the decoded lens image.
+                if (frame == null) return fallback;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    image,
+                    Positioned(
+                      left: x * w - size / 2,
+                      top: y * box.maxHeight - size / 2,
+                      width: size,
+                      height: size,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xff61c9ff),
+                            width: large ? 3 : 2,
+                          ),
+                          color: Colors.transparent,
+                        ),
                       ),
-                      color: Colors.transparent,
                     ),
-                  ),
-                ),
-              ],
+                  ],
+                );
+              },
             );
           },
         ),
