@@ -313,6 +313,77 @@ void main() {
     });
   }
 
+  for (final onlySpacing in [true, false]) {
+    testWidgets(
+      'Only shared values enter a saved batch preset with ${onlySpacing ? "spacing" : "one exception"}',
+      (t) async {
+        await mount(t, [
+          input(sourceId),
+          input(second),
+        ], width: onlySpacing ? 320 : 390);
+        await key(t, 'manualEditing');
+        if (onlySpacing) await space(t);
+        await key(t, 'primaryeditAction');
+        if (!onlySpacing) {
+          await key(t, 'reviewFile-$second');
+          await key(t, 'restore-$second-iso');
+        }
+        await key(t, 'reviewSavePreset');
+        expect(find.textContaining('shared edits only'), findsOneWidget);
+        await snap(t, onlySpacing ? 'preset-spacing' : 'preset-exception');
+        await namePreset(t, 'Shared only', exact: true);
+        final saved = c.presets.last;
+        expect(saved.recipe, isNull);
+        expect(saved.patch.values, contains('iso'));
+        await key(t, 'primaryreviewAction');
+        expect(bridge.processes, 2, reason: c.error);
+        expect(saved.patch.values, output(sourceId).values);
+        final other = output(second);
+        if (onlySpacing) {
+          expect(
+            other.values['dateTimeOriginal'],
+            offsetDateStamp(
+              saved.patch.values['dateTimeOriginal']! as String,
+              const Duration(seconds: 10),
+            ),
+          );
+        } else {
+          expect(other.values, isNot(contains('iso')));
+          expect(other.removals, isNot(contains('iso')));
+        }
+      },
+    );
+  }
+  testWidgets(
+    'Removing the only exception returns the whole batch to one plan',
+    (t) async {
+      await mount(t, [input(sourceId), input(second)], width: 320);
+      await key(t, 'primaryeditAction');
+      await key(t, 'reviewFile-$second');
+      await key(t, 'restore-$second-iso');
+      await key(t, 'returnToEdit');
+      expect(find.text('1 file customized'), findsOneWidget);
+      await key(t, 'manualEditing');
+      await key(t, 'privacyScrubFromManual');
+      await key(t, 'category-Exposure and optics');
+      await key(t, 'applyPrivacyScrub');
+      await show(t, by('mediaInfo'));
+      expect(find.text('One shared metadata plan'), findsOneWidget);
+      await snap(t, 'last-exception');
+      await key(t, 'primaryeditAction');
+      await key(t, 'reviewSavePreset');
+      expect(find.textContaining('shared edits only'), findsNothing);
+      await touch(t, find.text('Cancel'));
+      await key(t, 'primaryreviewAction');
+      expect(bridge.processes, 2, reason: c.error);
+      for (final id in [sourceId, second]) {
+        expect(output(id).values, isNot(contains('iso')));
+        expect(output(id).removals, contains('iso'));
+      }
+      expect(output(sourceId).values, output(second).values);
+      expect(output(sourceId).removals, output(second).removals);
+    },
+  );
   testWidgets('Capture shared scope with per-file edits and timing', (t) async {
     await mount(t, [
       for (final id in [sourceId, second])
