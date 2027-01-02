@@ -13,12 +13,12 @@ import 'support_test.dart' show SupportLab, sample;
 import 'workspace_recovery_test.dart' show open, patch, idFor;
 
 class _UpdateLab extends SupportLab {
-  final checks = <Completer<PublishedBuild>>[];
+  final pendingVersions = <Completer<PublishedBuild>>[];
 
   @override
   Future<PublishedBuild> checkUpdates() {
     final next = Completer<PublishedBuild>();
-    checks.add(next);
+    pendingVersions.add(next);
     return next.future;
   }
 }
@@ -73,13 +73,15 @@ void main() {
         final c = await open(b);
         final pending = c.updateNotifications(true);
         await Future<void>.delayed(Duration.zero);
-        expect(b.checks, hasLength(1));
+        expect(b.pendingVersions, hasLength(1));
         await c.updateNotifications(false);
         expect(c.checkForUpdates, isFalse);
         if (lateFailure) {
-          b.checks.single.completeError(const FormatException('offline'));
+          b.pendingVersions.single.completeError(
+            const FormatException('offline'),
+          );
         } else {
-          b.checks.single.complete(
+          b.pendingVersions.single.complete(
             PublishedBuild.read({'state': 'published', 'tag': '2.0.1+30'}),
           );
         }
@@ -91,8 +93,8 @@ void main() {
         expect(b.editorState.containsKey('updateChecked'), isFalse);
         final next = c.updateNotifications(true);
         await Future<void>.delayed(Duration.zero);
-        expect(b.checks, hasLength(2));
-        b.checks.last.complete(
+        expect(b.pendingVersions, hasLength(2));
+        b.pendingVersions.last.complete(
           PublishedBuild.read({
             'state': 'published',
             'tag': PublishedBuild.installed,
@@ -110,11 +112,11 @@ void main() {
     final c = await open(b);
     final pending = c.updateNotifications(true);
     await Future<void>.delayed(Duration.zero);
-    b.checks.single.completeError(const FormatException('offline'));
+    b.pendingVersions.single.completeError(const FormatException('offline'));
     await pending;
     expect(c.release, PublishedBuild.unavailable);
     final retry = c.findUpdates();
-    b.checks.last.complete(
+    b.pendingVersions.last.complete(
       PublishedBuild.read({'state': 'published', 'tag': '2.0.1+30'}),
     );
     await retry;
@@ -126,7 +128,7 @@ void main() {
     b.stateSaveError = null;
     final d = await open(b);
     final checked = d.findUpdates();
-    b.checks.last.complete(
+    b.pendingVersions.last.complete(
       PublishedBuild.read({'state': 'published', 'tag': '2.0.1+30'}),
     );
     await checked;
@@ -134,7 +136,7 @@ void main() {
     await d.hideUpdate();
     expect(b.editorState['dismissedUpdate'], '2.0.1+30');
     final newer = d.findUpdates();
-    b.checks.last.complete(
+    b.pendingVersions.last.complete(
       PublishedBuild.read({'state': 'published', 'tag': '2.0.1+31'}),
     );
     await newer;
