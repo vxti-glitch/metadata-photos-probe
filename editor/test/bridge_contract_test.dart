@@ -68,7 +68,7 @@ void main() {
                   'kind': 'files',
                   'state': 'seen',
                   'time': '2026-01-01T00:00:01Z',
-                  if (receipt != null) 'receipt': receipt,
+                  'receipt': ?receipt,
                 },
               ],
             },

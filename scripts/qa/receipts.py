@@ -345,7 +345,7 @@ def required(job):
             ).split()
         )
         if mode == "Workspace":
-            return stages | {"workspace", "map-panels"}, {"workspace": 49}
+            return stages | {"workspace", "map-panels"}, {"workspace": 52}
         captures = UI[mode].split()
         stages.update("screens-" + name for name in captures)
         if mode in ("Driven", "Performance", "Workflows"):
@@ -383,7 +383,7 @@ def required(job):
             stages.update(
                 "map-panels code-coverage seed comparator providers reset full-reset verify-documents verify-photos results".split()
             )
-            counts["native-tests"] = 160
+            counts["native-tests"] = 164
     if lane == "native" or mode == "Simulator":
         stages.update(NATIVE.split())
         counts["engine"] = 205
@@ -521,6 +521,7 @@ def verify(directory, job, summary, sha=None):
                 "testEditingOrClearingAQueryCancelsItsPendingResult",
                 "testLargestTextLeavesRoomForAnInteractiveMap",
                 "testProductionReaderEnforcesBothAnnouncedAndStreamedBounds",
+                "testStorageAndInspectionFailuresKeepTheirRecoveryActions",
                 "testPublicServiceReaderDistinguishesBadDataFromReachability",
                 "testRedirectHandlerDeclinesEvenAnHTTPSDestination",
                 "testSavedVerificationReportsCachedThroughOutageThenRecovers",
@@ -537,6 +538,15 @@ def verify(directory, job, summary, sha=None):
         from map_stills import EXPECTED
 
         phase = "workspace" if mode == "Workspace" else "native-tests"
+        expect(
+            {
+                "testMapBridgeAcceptsOnlyACompleteNumericPointOrExplicitlyEmptySelection",
+                "testLegacyDeliveryNeedsExplicitNullAndCannotConfirmAnotherAttempt",
+                "testPriorCheckDecisionCannotResolveANewerSaveOfTheSameCopy",
+            }
+            <= {c["test"] for c in tests[phase]["tests"]},
+            "missing receipt identity or map argument checks",
+        )
         expect(
             any(
                 c["test"]

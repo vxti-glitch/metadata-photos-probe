@@ -135,6 +135,10 @@ final class EditorFlowTests: XCTestCase {
                     XCTAssertEqual(call.arguments as? Int, 63)
                     print("EDITOR_CHANNELS_OK invalid=63 diagnostics=1 marker=1 observations=2")
                     reply(nil)
+                case "checkedHandoffs":
+                    XCTAssertEqual(call.arguments as? Int, 17)
+                    print("EDITOR_INPUTS_OK rejected=17")
+                    reply(nil)
                 case "checkedStorage":
                     XCTAssertEqual(call.arguments as? Int, plans.count - 1)
                     print("EDITOR_CLEANUP_OK inspection=2")

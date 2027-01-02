@@ -1407,6 +1407,29 @@ class Events(Scratch):
                     f.write_text(delta)
                     local.coverage([f])
 
+    def test_analyzer_keeps_only_known_source_locations_and_rule_names(self):
+        body = (
+            "   info • private detail • test/bridge_contract_test.dart:70:9 • use_null_aware_elements\n"
+            "\x1b[31merror\x1b[0m - hidden - lib\\media_bridge.dart:1:3 - undefined_method\n"
+            "warning • hidden • /private/confidential.dart:3:9 • warning_rule\n"
+            "error • hidden • lib/../confidential.dart:3:9 • hidden\n"
+            "info • hidden • test/unknown_private_name.dart:3:9 • hidden\n"
+            "warning • hidden • lib/media_bridge.dart:1:2 • extra detail\n"
+        )
+        result = evidence.parse(body, analyze=True)
+        self.assertEqual(
+            result["locations"],
+            [
+                "test/bridge_contract_test.dart:70:9 info use_null_aware_elements",
+                "lib/media_bridge.dart:1:3 error undefined_method",
+            ],
+        )
+        self.assertEqual(result["diagnostics"], {"analyzer": 2})
+        self.assertNotIn("hidden", str(result))
+        self.assertNotIn("private", str(result))
+        self.assertNotIn("analyzer", evidence.parse(body)["diagnostics"])
+        self.assertEqual(len(evidence.analyzer_notes(body * 32)), 30)
+
     def test_lcov_union(self):
         folder = self.d / "lib"
         folder.mkdir()

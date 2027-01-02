@@ -65,7 +65,29 @@ def python_cases(data):
             yield h[1], hit[1]
 
 
-def parse(data):
+def analyzer_notes(data):
+    """Keep rule and source location, never the diagnostic message or an external path."""
+    notes = []
+    for line in data.splitlines():
+        parts = re.split(r" [•-] ", re.sub(r"\x1b\[[0-9;]*m", "", line).strip())
+        if len(parts) < 4 or parts[0] not in ("info", "warning", "error"):
+            continue
+        source = re.fullmatch(
+            r"((?:lib|test)/(?:[\w-]+/)*[\w-]+\.dart):(\d{1,7}):(\d{1,7})",
+            parts[-2].replace("\\", "/"),
+        )
+        if (
+            source
+            and re.fullmatch(r"[a-z][a-z_0-9]{0,79}", parts[-1])
+            and (ROOT / "editor" / source[1]).is_file()
+        ):
+            notes.append(f"{source[0]} {parts[0]} {parts[-1]}")
+            if len(notes) == 30:
+                break
+    return notes
+
+
+def parse(data, *, analyze=False):
     tests = [
         {"class": cls, "test": name, "status": verdict, "seconds": float(secs)}
         for cls, name, verdict, secs in CASE.findall(data)
@@ -73,8 +95,10 @@ def parse(data):
     signals = {
         name: len(re.findall(pattern, data, re.M)) for name, pattern in ISSUES.items()
     }
-    diagnosis = []
-    for line in data.splitlines():
+    diagnosis = analyzer_notes(data) if analyze else []
+    if diagnosis:
+        signals["analyzer"] = len(diagnosis)
+    for line in [] if analyze else data.splitlines():
         match = REF.search(line)
         if not match or not re.search(
             r"error:|(^\s+File )|failed|XCTFail|warning:", line
@@ -195,7 +219,7 @@ def emit():
         for log in sorted(folder.glob("*.log")):
             if not re.fullmatch("[a-zA-Z0-9-]+", log.stem):
                 continue
-            parsed = parse(read(log))
+            parsed = parse(read(log), analyze=log.stem.endswith("analyze"))
             results[log.stem] = parsed
             details = (
                 parsed["counts"] or parsed.get("flutter") or parsed.get("pythonPassed")
@@ -212,6 +236,7 @@ def emit():
                 failures.append(log.stem)
             if set(parsed["diagnostics"]) & {
                 "asan",
+                "analyzer",
                 "tsan",
                 "ubsan",
                 "dart",

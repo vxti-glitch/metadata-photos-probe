@@ -122,6 +122,7 @@ def main():
         "SimulatorSupport",
         "metadata-editor-ios-v2.1.0+321",
         "EDITOR_CHANNELS_OK",
+        "EDITOR_INPUTS_OK",
         "EDITOR_TAGS_OK",
         "EDITOR_CLEANUP_OK",
         "--qa-reset",

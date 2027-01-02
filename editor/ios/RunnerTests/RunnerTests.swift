@@ -1529,6 +1529,25 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(files, [imported.sourceName], "Failed output staging was retained")
   }
 
+  func testStorageAndInspectionFailuresKeepTheirRecoveryActions() throws {
+    for issue in [ReadOnlyIssue.count, .unreadable, .protected, .missingPair] {
+      let mapped = NativeMediaBridge.flutterError(issue)
+      XCTAssertEqual(mapped.code, "inspection")
+      XCTAssertEqual(mapped.message, issue.message)
+      XCTAssertFalse(issue.message.isEmpty)
+    }
+    let startup = NativeMediaBridge.startupError(NSError(
+      domain: NSCocoaErrorDomain, code: NSFileReadUnknownError,
+      userInfo: [NSFilePathErrorKey: "private-sample"]
+    ))
+    XCTAssertEqual(startup.code, "workspace_read")
+    XCTAssertNil(startup.details)
+    XCTAssertFalse((startup.message ?? "").contains("private-sample"))
+    let cleanup = NativeMediaBridge.flutterError(CleanupFailure.pending)
+    XCTAssertEqual(cleanup.code, "cleanup_pending")
+    XCTAssertTrue((cleanup.message ?? "").contains("Storage"))
+  }
+
   func testErrorTaxonomyDoesNotExposePrivateErrorContent() throws {
     let privateDetail = "file:///private/media/Private Clip.mp4 GPS=10.123,20.456"
     let failures: [(Error, String)] = [

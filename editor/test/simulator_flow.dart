@@ -265,6 +265,81 @@ class _Flow {
     }
   }
 
+  Future<void> verifyRejectedRequests() async {
+    const wire = MethodChannel(AppBrand.bridgeChannel);
+    const unknown = '00000000-0000-4000-8000-000000000001';
+    const output = '00000000-0000-4000-8000-000000000002';
+    const copy = {
+      'sessionId': unknown,
+      'processingId': output,
+      'acknowledgeIncomplete': true,
+    };
+    var rejected = 0;
+    Future<void> reject(
+      String name,
+      Map<String, Object?> body, [
+      String code = 'invalid_argument',
+    ]) async {
+      try {
+        await wire
+            .invokeMethod<Object?>(name, body)
+            .timeout(const Duration(seconds: 8));
+        throw StateError('Unexpected success on $name');
+      } on PlatformException catch (error) {
+        require(error.code == code, 'Wrong error on $name: ${error.code}');
+        rejected++;
+      }
+    }
+
+    for (final name in ['verifyOriginal', 'exportPreset', 'deleteSession']) {
+      await reject(name, {});
+    }
+    await reject('openUrl', {'url': ''});
+    for (final point in [(true, 0), (91, 0), (0, -181), (null, 0)]) {
+      await reject('openLocationPicker', {
+        'latitude': point.$1,
+        'longitude': point.$2,
+        'appearance': 'system',
+      });
+    }
+    for (final attempt in [
+      <String, Object?>{},
+      {'receipt': 'invalid'},
+      {'receipt': null},
+    ]) {
+      await reject('workspace.resolveDelivery', {
+        'version': 2,
+        'processingId': output,
+        'kind': 'files',
+        'decision': 'seen',
+        ...attempt,
+      });
+    }
+    await reject('process', {
+      'sessionId': unknown,
+      'patch': {'make': 'Apple', 'model': 'Test'},
+    }, 'not_found');
+    await reject('processMetadata', {
+      'sessionId': unknown,
+      'patch': {
+        'values': {'make': 'Apple'},
+        'removals': <String>[],
+      },
+    }, 'not_found');
+    for (final name in ['exportFiles', 'shareFiles']) {
+      await reject(name, copy, 'not_found');
+      await reject('${name}Batch', {
+        'items': [copy],
+      }, 'not_found');
+    }
+    final sessions = await wire.invokeListMethod<Object?>('listSessions');
+    require(
+      sessions != null && sessions.isEmpty,
+      'Rejected request changed workspace',
+    );
+    await _control.invokeMethod<void>('checkedHandoffs', rejected);
+  }
+
   Future<void> validateWorkspaceChannels() async {
     final api = c.bridge as NativeMediaBridge;
     const wire = MethodChannel(AppBrand.bridgeChannel);
@@ -309,6 +384,7 @@ class _Flow {
         }
       }
     }
+    await verifyRejectedRequests();
     await step('disposable diagnostics');
     final checks = await api.runDiagnostics();
     for (final key in [
