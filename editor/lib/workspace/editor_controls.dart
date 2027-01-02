@@ -256,11 +256,11 @@ extension _EditorControls on _MetadataFormState {
         c.recordError(c.error!, code: 'ERR_EXPORT_UNREADY');
         return;
       }
-      final ids = <String>{
-        if (accepted &&
-            (widget.batch ? _acknowledgeBatchExport : c.acknowledged))
-          for (final item in items) item.processing!.id,
-      };
+      final ids = widget.batch
+          ? (accepted ? _acceptedLimits(items) : <String>{})
+          : <String>{
+              if (accepted && c.acknowledged) items.single.processing!.id,
+            };
       if (options) {
         await SaveScreen.open(context, c, items, start: target, accepted: ids);
       } else {
@@ -276,6 +276,7 @@ extension _EditorControls on _MetadataFormState {
           widget.session;
       final output = current.processing;
       final showOptions = needsOptions([current], preferred);
+      final recheck = showOptions && output?.needsRecheck == true;
       final isNew = output != null && _resultIsCurrent(current);
       final canExport =
           isNew &&
@@ -293,9 +294,13 @@ extension _EditorControls on _MetadataFormState {
               ? () => handoff([current], preferred, options: true)
               : () => handoff([current], preferred),
           icon: Icon(
-            showOptions ? preferred.symbol : Icons.folder_shared_outlined,
+            recheck
+                ? CupertinoIcons.checkmark_shield
+                : showOptions
+                ? preferred.symbol
+                : Icons.folder_shared_outlined,
           ),
-          label: Text(preferred.verb),
+          label: Text(recheck ? 'Check copy' : preferred.verb),
         ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -340,14 +345,18 @@ extension _EditorControls on _MetadataFormState {
     }
     final outputs = _newBatchOutputs();
     final showOptions = needsOptions(outputs, preferred);
+    final recheck =
+        showOptions && outputs.any((s) => s.processing!.needsRecheck);
     final count = outputs.length;
     final copies = count == 1 ? '1 copy' : '$count copies';
-    final canExport =
+    // Save options checks pending copies in a separate step. A warning on
+    // another file blocks delivery, never the inspection of its siblings.
+    final canProceed =
         outputs.isNotEmpty &&
         outputs.every(
           (session) =>
               !session.processing!.integrity.hasMismatch &&
-              ((showOptions && session.processing!.needsRecheck) ||
+              (recheck ||
                   !session.processing!.integrity.needsAcknowledgment ||
                   _acknowledgeBatchExport),
         ) &&
@@ -355,16 +364,22 @@ extension _EditorControls on _MetadataFormState {
     return [
       FilledButton.icon(
         key: const Key('exportReadyBatchCopies'),
-        onPressed: canExport
+        onPressed: canProceed
             ? showOptions
                   ? () => handoff(outputs, preferred, options: true)
                   : () => handoff(outputs, preferred)
             : null,
         icon: Icon(
-          showOptions ? preferred.symbol : Icons.folder_shared_outlined,
+          recheck
+              ? CupertinoIcons.checkmark_shield
+              : showOptions
+              ? preferred.symbol
+              : Icons.folder_shared_outlined,
         ),
         label: Text(
-          showOptions
+          recheck
+              ? (count == 1 ? 'Check copy' : 'Check copies')
+              : showOptions
               ? preferred.verb
               : count == 0
               ? 'Export processed copies'
@@ -377,7 +392,7 @@ extension _EditorControls on _MetadataFormState {
         spacing: 4,
         runSpacing: 0,
         children: [
-          if (!canExport &&
+          if (!canProceed &&
               !_acknowledgeBatchExport &&
               outputs.any(
                 (s) =>
@@ -389,7 +404,7 @@ extension _EditorControls on _MetadataFormState {
           else
             TextButton.icon(
               key: const Key('shareReadyBatchCopies'),
-              onPressed: canExport
+              onPressed: canProceed
                   ? needsOptions(outputs, secondary)
                         ? () => handoff(outputs, secondary, options: true)
                         : () => handoff(outputs, secondary)

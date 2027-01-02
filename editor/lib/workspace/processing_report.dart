@@ -8,7 +8,8 @@ extension _ProcessingReport on _MetadataFormState {
       (widget.batch || !widget.controller.isBatchMode) &&
       !widget.controller.busy &&
       widget.controller.ready &&
-      widget.controller.selected?.processing?.id == report.id;
+      // A recheck may replace the report for this same output ID.
+      identical(widget.controller.selected?.processing, report);
 
   Widget _buildProcessingResults(BuildContext context, Processing output) {
     final controller = widget.controller;

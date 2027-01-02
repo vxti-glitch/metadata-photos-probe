@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:metadata_editor/app_theme.dart';
+import 'package:metadata_editor/components/controls.dart';
+import 'package:metadata_editor/editor_app.dart';
 import 'package:metadata_editor/editor_controller.dart';
 import 'package:metadata_editor/metadata_form.dart';
 import 'package:metadata_editor/media_models.dart';
@@ -11,6 +13,7 @@ import 'package:metadata_editor/media_models.dart';
 import 'qa/matrix.dart' show configure, displays, frame, press;
 import 'qa/visual_windows.dart' show prepareEditorAssets;
 import 'qa/precision_recovery.dart';
+import 'recovered_delivery_test.dart' show RestoredDelivery, recovered;
 import 'workspace_recovery_test.dart' as lab;
 
 class _Captures extends JsonJournal {
@@ -39,7 +42,12 @@ void main() {
   final render =
       Platform.isWindows &&
       Platform.environment.containsKey('EDITOR_QA_OUTPUT');
-  Future<void> mount(WidgetTester t, EditorController c, GlobalKey key) async {
+  Future<void> mount(
+    WidgetTester t,
+    EditorController c,
+    GlobalKey key, {
+    bool batch = true,
+  }) async {
     await t.pumpWidget(
       RepaintBoundary(
         key: key,
@@ -52,7 +60,7 @@ void main() {
               child: MetadataForm(
                 controller: c,
                 session: c.selected!,
-                batch: true,
+                batch: batch,
                 fillAvailableSpace: true,
               ),
             ),
@@ -62,8 +70,343 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    expect(find.text('Batch results'), findsOneWidget);
+    expect(find.text(batch ? 'Batch results' : 'Saved copy'), findsOneWidget);
   }
+
+  Future<(RestoredDelivery, EditorController)> resume(
+    WidgetTester t,
+    GlobalKey key, {
+    bool mixed = false,
+    int index = 3,
+  }) async {
+    configure(
+      t,
+      displays[index],
+      dark: index != 1,
+      scale: index == 0 ? 1.8 : 1,
+      reduce: true,
+      bold: index == 0,
+      index: index,
+    );
+    final b = RestoredDelivery(3);
+    // Cold results have a persisted report, but no current read of the media.
+    // Keep a third edit unfinished so the actual Settings action is available.
+    b.sessions = [
+      recovered(1, cold: true, incomplete: true),
+      recovered(2, cold: true),
+      lab.source(3),
+    ];
+    final rows = b.editorState['queue'] as List;
+    rows.last = QueueItem(
+      lab.idFor(3),
+      lab.patch,
+      status: 'failed',
+      attempt: 1,
+      sourceDigest: lab.hashFor(3),
+      planId: lab.idFor(503),
+      reservedName: 'IMG_1003.HEIC',
+      message: 'Retry this edit.',
+    ).toMap();
+    final c = await lab.open(b);
+    expect(c.hasWorkToResume, isTrue);
+    expect(c.completedCopies, hasLength(2));
+    expect(b.checks, isEmpty);
+    if (mixed) {
+      b.limited = 1;
+      await c.checkRecoveredCopies([c.sessions.first]);
+      expect(c.error, isNull);
+      expect(c.sessions.first.processing!.needsRecheck, isFalse);
+    }
+    c.resumeStoredBatch();
+    await mount(t, c, key);
+    return (b, c);
+  }
+
+  testWidgets('Recovered results check a single copy before offering export', (
+    t,
+  ) async {
+    final key = GlobalKey();
+    configure(
+      t,
+      displays[1],
+      dark: true,
+      scale: 1,
+      reduce: true,
+      bold: false,
+      index: 1,
+    );
+    final b = RestoredDelivery(1)..limited = 1;
+    final c = await lab.open(b);
+    c.select(c.sessions.single);
+    await mount(t, c, key, batch: false);
+    if (render) await frame(t, key, 'single', folder: 'scope');
+    expect(find.text('Check copy'), findsOneWidget);
+    expect(find.byKey(const Key('acknowledge')), findsNothing);
+    expect(b.checks, isEmpty);
+    await press(t, 'exportFiles');
+    await press(t, 'deliverSelection');
+    expect(c.error, isNull);
+    expect(b.checks, [lab.idFor(1)]);
+    expect(b.requested, isEmpty);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Check copy'), findsNothing);
+    final ack = find.byKey(const Key('acknowledge'));
+    expect(t.widget<CheckboxListTile>(ack).value, isFalse);
+    expect(
+      t.widget<FilledButton>(find.byKey(const Key('exportFiles'))).onPressed,
+      isNull,
+    );
+    await press(t, 'acknowledge');
+    expect(c.canExport, isTrue);
+    expect(b.requested, isEmpty);
+  });
+
+  testWidgets('Recovered results ignore consent from a retired single report', (
+    t,
+  ) async {
+    final key = GlobalKey();
+    final b = RestoredDelivery(1)..limited = 1;
+    final c = await lab.open(b);
+    await c.checkRecoveredCopies([c.sessions.single]);
+    expect(c.sessions.single.processing!.integrity.needsAcknowledgment, isTrue);
+    c.select(c.sessions.single);
+    await mount(t, c, key, batch: false);
+    final ack = find.byKey(const Key('acknowledge'));
+    final old = t.widget<CheckboxListTile>(ack).onChanged!;
+    final before = c.selected!.processing!;
+    b.warning = 'Additional tag unavailable.';
+    b.sessions = [recovered(1, cold: true)];
+    await c.initialize();
+    await c.checkRecoveredCopies([c.sessions.single]);
+    c.select(c.sessions.single);
+    await t.pumpAndSettle();
+    expect(c.selected!.processing!.id, before.id);
+    expect(c.selected!.processing!.integrity.limitations, [b.warning]);
+    expect(before.integrity.limitations, isNot(contains(b.warning)));
+    old(true);
+    await t.pumpAndSettle();
+    expect(c.acknowledged, isFalse);
+    expect(c.canExport, isFalse);
+    expect(b.requested, isEmpty);
+    await press(t, 'acknowledge');
+    expect(c.canExport, isTrue);
+  });
+
+  testWidgets(
+    'Reopen 50 files through Settings without saving or losing progress',
+    (t) async {
+      configure(
+        t,
+        displays[3],
+        dark: false,
+        scale: 1,
+        reduce: false,
+        bold: false,
+        index: 3,
+      );
+      final key = GlobalKey();
+      final b = RestoredDelivery(4, running: 4)..limited = 4;
+      for (var i = 5; i <= 50; i++) {
+        b.sessions.add(lab.source(i));
+        (b.editorState['queue'] as List).add(
+          QueueItem(
+            lab.idFor(i),
+            lab.patch,
+            sourceDigest: lab.hashFor(i),
+            planId: lab.idFor(500 + i),
+            reservedName: 'IMG_${1000 + i}.HEIC',
+          ).toMap(),
+        );
+      }
+      final c = EditorController(b);
+      addTearDown(c.dispose);
+      await t.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: MetadataEditorApp(controller: c),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(c.error, isNull);
+      expect(c.queueWaitingCount, 46);
+      expect(c.queueCompletedCount, 4);
+      expect(b.checks, [lab.idFor(4)]);
+      await press(t, 'openSettings');
+      await press(t, 'localProjectsRow');
+      if (render) await frame(t, key, 'projects-resume', folder: 'scope');
+      expect(
+        find.byKey(const Key('resumeStoredBatch')).hitTestable(),
+        findsOneWidget,
+      );
+      await press(t, 'resumeStoredBatch');
+      if (render) await frame(t, key, 'restart', folder: 'scope');
+      expect(find.text('Check copies'), findsOneWidget);
+      expect(find.textContaining('Check before saving'), findsWidgets);
+      expect(
+        c.completedCopies.where((s) => s.processing!.needsRecheck),
+        hasLength(3),
+      );
+      expect(
+        t
+            .widget<FilledButton>(
+              find.byKey(const Key('exportReadyBatchCopies')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await press(t, 'exportReadyBatchCopies');
+      expect(find.text('Check selected copies'), findsOneWidget);
+      b.limited = 2;
+      await press(t, 'deliverSelection');
+      expect(c.error, isNull);
+      if (render) await frame(t, key, 'rechecked', folder: 'scope');
+      expect(
+        t
+            .widget<MainAction>(find.byKey(const Key('deliverSelection')))
+            .onPressed,
+        isNull,
+      );
+      expect(c.receipts, isEmpty);
+      expect(
+        c.completedCopies.every((s) => !s.processing!.needsRecheck),
+        isTrue,
+      );
+      expect(b.checks, [4, 1, 2, 3].map(lab.idFor));
+      expect(b.requested, isEmpty);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Check copies'), findsNothing);
+      expect(
+        t
+            .widget<CheckboxListTile>(
+              find.byKey(const Key('acknowledgeBatchExport')),
+            )
+            .value,
+        isFalse,
+      );
+      await press(t, 'backToHome');
+      await press(t, 'resumeHome');
+      expect(find.byKey(const Key('resumeWaiting')), findsOneWidget);
+      expect(c.queueWaitingCount, 46);
+      expect(c.queueCompletedCount, 4);
+      expect(b.calls, isEmpty);
+      expect(b.requested, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  for (final index in [0, 1, 3]) {
+    testWidgets('Recovered results withhold stale checks at display $index', (
+      t,
+    ) async {
+      final key = GlobalKey();
+      final (b, c) = await resume(t, key, index: index);
+      if (render) await frame(t, key, 'cold-$index', folder: 'scope');
+      final last = find.textContaining('IMG_1002.HEIC');
+      await Scrollable.ensureVisible(t.element(last), alignment: .55);
+      await t.pumpAndSettle();
+      if (render) await frame(t, key, 'cold-$index-row', folder: 'scope');
+      expect(find.textContaining('Verification passed'), findsNothing);
+      expect(find.textContaining('Verification limited'), findsNothing);
+      expect(find.textContaining('Check before saving'), findsNWidgets(2));
+      expect(find.byKey(const Key('acknowledgeBatchExport')), findsNothing);
+      expect(find.byKey(const Key('batchVerificationNotice')), findsNothing);
+      expect(
+        find.byKey(Key('batchIntegrityDetails-${lab.idFor(201)}')),
+        findsNothing,
+      );
+      expect(find.byKey(Key('compare-${lab.idFor(202)}')), findsNothing);
+      expect(b.checks, isEmpty);
+      expect(find.text('Check copies'), findsOneWidget);
+      await press(t, 'exportReadyBatchCopies');
+      expect(find.text('Check selected copies'), findsOneWidget);
+      b.limited = 2;
+      await press(t, 'deliverSelection');
+      expect(c.error, isNull);
+      expect(b.checks, [lab.idFor(1), lab.idFor(2)]);
+      expect(b.requested, isEmpty);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await Scrollable.ensureVisible(t.element(last), alignment: .5);
+      await t.pumpAndSettle();
+      if (render) await frame(t, key, 'checked-$index-row', folder: 'scope');
+      expect(find.textContaining('Verification passed'), findsOneWidget);
+      expect(find.textContaining('Verification limited'), findsOneWidget);
+      expect(
+        find.byKey(Key('batchIntegrityDetails-${lab.idFor(201)}')),
+        findsOneWidget,
+      );
+      expect(find.byKey(Key('compare-${lab.idFor(202)}')), findsOneWidget);
+      expect(
+        t
+            .widget<CheckboxListTile>(
+              find.byKey(const Key('acknowledgeBatchExport')),
+            )
+            .value,
+        isFalse,
+      );
+      expect(b.requested, isEmpty);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'A new warning on the same output clears earlier batch acceptance',
+    (t) async {
+      final key = GlobalKey();
+      final (b, c) = await resume(t, key, mixed: true);
+      final ack = find.byKey(const Key('acknowledgeBatchExport'));
+      final apply = t.widget<CheckboxListTile>(ack).onChanged!;
+      await press(t, 'acknowledgeBatchExport');
+      expect(t.widget<CheckboxListTile>(ack).value, isTrue);
+      await press(t, 'exportReadyBatchCopies');
+      b.limited = 2;
+      await press(t, 'deliverSelection');
+      expect(c.error, isNull);
+      expect(b.checks, [lab.idFor(1), lab.idFor(2)]);
+      expect(b.requested, isEmpty);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await Scrollable.ensureVisible(t.element(ack), alignment: .5);
+      await t.pumpAndSettle();
+      if (render) await frame(t, key, 'changed', folder: 'scope');
+      expect(t.widget<CheckboxListTile>(ack).value, isFalse);
+      apply(true);
+      await t.pumpAndSettle();
+      expect(t.widget<CheckboxListTile>(ack).value, isFalse);
+      expect(
+        t
+            .widget<FilledButton>(
+              find.byKey(const Key('exportReadyBatchCopies')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.textContaining('Limitations accepted.'), findsNothing);
+      await press(t, 'saveOptions');
+      expect(
+        t
+            .widget<MainAction>(find.byKey(const Key('deliverSelection')))
+            .onPressed,
+        isNull,
+      );
+      for (final i in [201, 202]) {
+        await press(t, 'acceptOutput_${lab.idFor(i)}');
+      }
+      await press(t, 'deliverSelection');
+      if (find.byKey(const Key('confirmDelivery')).evaluate().isNotEmpty) {
+        await press(t, 'confirmDelivery');
+      }
+      expect(b.requested, hasLength(1));
+      expect(b.sent.map((e) => e['processingId']), [
+        lab.idFor(201),
+        lab.idFor(202),
+      ]);
+      expect(b.sent.every((e) => e['acknowledgeIncomplete'] == true), isTrue);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   for (final pick in [1, 2]) {
     testWidgets('Reselected $pick copies never share older unselected files', (

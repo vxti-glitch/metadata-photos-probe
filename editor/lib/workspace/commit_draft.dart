@@ -269,7 +269,7 @@ extension _CommitDraft on _MetadataFormState {
       for (final s in widget.controller.sessions)
         if (ids.contains(s.id)) s.id: s.processing?.id,
     };
-    _acknowledgeBatchExport = false;
+    _acknowledgedBatchOutputs = null;
     if (!widget.batch) _expandedReviews.add(widget.session.id);
     _reviewUpdateFailed = false;
     _stage = _FormStage.review;
@@ -381,7 +381,7 @@ extension _CommitDraft on _MetadataFormState {
       return;
     }
     try {
-      _acknowledgeBatchExport = false;
+      _acknowledgedBatchOutputs = null;
       _reviewVersions = null;
       _requiresFreshReview = false;
       _viewingExistingCopy = false;

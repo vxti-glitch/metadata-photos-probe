@@ -175,8 +175,8 @@ class _MetadataFormState extends State<MetadataForm>
   Set<String> _attemptedBatchIds = {};
   final _checkAnchor = GlobalKey();
   final _batchResults = ScrollController();
-  bool _acknowledgeBatchExport = false;
-  String? _acknowledgedBatchOutputs;
+  Map<String, Processing>? _acknowledgedBatchOutputs;
+  bool get _acknowledgeBatchExport => _acknowledgedBatchOutputs != null;
   bool _quickDateSelected = false;
   // An offset from the calendar can change on another date. A typed one is intentional.
   final _calendarFields = <String>{};
@@ -347,20 +347,30 @@ class _MetadataFormState extends State<MetadataForm>
       }
       setState(() {
         if (_acknowledgeBatchExport &&
-            _acknowledgedBatchOutputs != _batchOutputSignature()) {
-          _acknowledgeBatchExport = false;
+            !mapEquals(_acknowledgedBatchOutputs, _batchReports())) {
           _acknowledgedBatchOutputs = null;
         }
       });
     }
   }
 
-  String _batchOutputSignature([List<MediaSession>? ready]) =>
-      ((ready ?? _newBatchOutputs())
-              .map((session) => '${session.id}:${session.processing!.id}')
-              .toList()
-            ..sort())
-          .join('|');
+  // Rechecking can replace a report without changing either file ID.
+  // Acceptance belongs to the displayed receipts, never to future checks.
+  Map<String, Processing> _batchReports([List<MediaSession>? ready]) => {
+    for (final session in ready ?? _newBatchOutputs())
+      session.id: session.processing!,
+  };
+
+  Set<String> _acceptedLimits(Iterable<MediaSession> sessions) => {
+    for (final session in sessions)
+      if (identical(
+            _acknowledgedBatchOutputs?[session.id],
+            session.processing,
+          ) &&
+          session.processing?.needsRecheck == false &&
+          session.processing!.integrity.needsAcknowledgment)
+        session.processing!.id,
+  };
 
   @override
   void dispose() {

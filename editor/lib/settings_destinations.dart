@@ -587,6 +587,24 @@ class LocalProjectsSettingsPage extends StatelessWidget {
         context,
         'Private working copies stay on this device. Deleting a project does not delete Photos originals, provider files or copies you already exported.',
       ),
+      // Keep recovery ahead of a potentially long list and the destructive action.
+      if (controller.hasWorkToResume)
+        SettingsGroup(
+          children: [
+            SettingsItem(
+              key: const Key('resumeStoredBatch'),
+              title: controller.queueTotal == 1
+                  ? 'Unfinished edit'
+                  : 'Unfinished batch',
+              subtitle: 'Review the saved results and retry unfinished files.',
+              icon: Icons.refresh_rounded,
+              onTap:
+                  controller.busy || !controller.ready || onOpenEditor == null
+                  ? null
+                  : () => _openProject(context),
+            ),
+          ],
+        ),
       if (controller.sessions.isEmpty)
         const SettingsGroup(
           children: [
@@ -619,23 +637,6 @@ class LocalProjectsSettingsPage extends StatelessWidget {
           ),
         ],
       ),
-      if (controller.hasWorkToResume)
-        SettingsGroup(
-          children: [
-            SettingsItem(
-              key: const Key('resumeStoredBatch'),
-              title: controller.queueTotal == 1
-                  ? 'Unfinished edit'
-                  : 'Unfinished batch',
-              subtitle: 'Review the saved results and retry unfinished files.',
-              icon: Icons.refresh_rounded,
-              onTap:
-                  controller.busy || !controller.ready || onOpenEditor == null
-                  ? null
-                  : () => _openProject(context),
-            ),
-          ],
-        ),
     ],
   );
 }

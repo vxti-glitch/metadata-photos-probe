@@ -16,6 +16,7 @@ MediaSession recovered(
   int i, {
   bool cold = false,
   bool incomplete = false,
+  String warning = 'Timing unavailable.',
   int? digest,
 }) {
   final s = source(i);
@@ -31,10 +32,10 @@ MediaSession recovered(
       planId: idFor(i + 500),
       outputDigest: hashFor(digest ?? i + 200),
       integrity: incomplete
-          ? const IntegrityReport(
+          ? IntegrityReport(
               IntegrityStatus.incomplete,
-              [IntegrityCheck('Timing', 'notChecked', 'No timing data.')],
-              ['Timing unavailable.'],
+              const [IntegrityCheck('Timing', 'notChecked', 'No timing data.')],
+              [warning],
             )
           : const IntegrityReport(IntegrityStatus.verified, [
               IntegrityCheck('Media', 'passed', 'Same bytes.'),
@@ -67,6 +68,7 @@ class RestoredDelivery extends DeliveryLab {
     editorState = {'schemaVersion': 1, 'queue': rows};
   }
   int? altered, limited, unreadable, stale, wrongId;
+  String warning = 'Timing unavailable.';
   Completer<void>? hold;
   @override
   Future<MediaSession> verifyReceipt(
@@ -82,6 +84,7 @@ class RestoredDelivery extends DeliveryLab {
       n == wrongId ? 99 : n,
       cold: n == stale,
       incomplete: n == limited,
+      warning: warning,
       digest: n == altered ? 44 : null,
     );
   }

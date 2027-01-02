@@ -152,14 +152,16 @@ extension _ResultStage on _MetadataFormState {
       if (attention > 0)
         attention == 1 ? '1 needs attention' : '$attention need attention',
     ].join(' · ');
+    final checked = withOutput.where((s) => !s.processing!.needsRecheck);
+    final limited = checked.any(
+      (s) => s.processing!.integrity.needsAcknowledgment,
+    );
     final header = <Widget>[
       Text('Batch results', style: Theme.of(context).textTheme.headlineSmall),
       SaveOptions(
         controller: controller,
         items: withOutput,
-        acknowledged: _acknowledgeBatchExport
-            ? withOutput.map((s) => s.processing!.id).toSet()
-            : {},
+        acknowledged: _acceptedLimits(withOutput),
       ),
       const SizedBox(height: 4),
       Semantics(
@@ -169,7 +171,7 @@ extension _ResultStage on _MetadataFormState {
           style: TextStyle(color: AppTheme.of(context).muted),
         ),
       ),
-      if (withOutput.any(
+      if (checked.any(
         (session) => session.processing!.integrity.hasAdditionalDetailsWarning,
       )) ...[
         const SizedBox(height: 8),
@@ -179,9 +181,7 @@ extension _ResultStage on _MetadataFormState {
           style: TextStyle(color: AppTheme.of(context).warning, fontSize: 13),
         ),
       ],
-      if (withOutput.any(
-        (session) => session.processing!.integrity.needsAcknowledgment,
-      )) ...[
+      if (limited) ...[
         const SizedBox(height: 8),
         Text(
           _acknowledgeBatchExport
@@ -208,7 +208,6 @@ extension _ResultStage on _MetadataFormState {
                 ? null
                 : () {
                     _updateDraft(() {
-                      _acknowledgeBatchExport = false;
                       _acknowledgedBatchOutputs = null;
                     });
                     if (waiting > 0) {
@@ -224,11 +223,9 @@ extension _ResultStage on _MetadataFormState {
           ),
       ],
     ];
-    final reviewedOutputs = _batchOutputSignature(withOutput);
+    final reviewedOutputs = limited ? _batchReports(withOutput) : null;
     final acknowledgments = <Widget>[
-      if (withOutput.any(
-        (session) => session.processing!.integrity.needsAcknowledgment,
-      ))
+      if (reviewedOutputs != null)
         KeyedSubtree(
           key: _checkAnchor,
           child: CheckboxListTile(
@@ -241,12 +238,11 @@ extension _ResultStage on _MetadataFormState {
                         controller.busy ||
                         !controller.ready ||
                         _stage != _FormStage.result ||
-                        reviewedOutputs != _batchOutputSignature()) {
+                        !mapEquals(reviewedOutputs, _batchReports())) {
                       return;
                     }
                     _updateDraft(() {
-                      _acknowledgeBatchExport = value ?? false;
-                      _acknowledgedBatchOutputs = _acknowledgeBatchExport
+                      _acknowledgedBatchOutputs = value == true
                           ? reviewedOutputs
                           : null;
                     });
@@ -317,6 +313,11 @@ extension _ResultStage on _MetadataFormState {
         theme.muted,
       ),
       WorkStage.running => ('Processing…', Icons.hourglass_empty, theme.accent),
+      WorkStage.completed when output?.needsRecheck == true => (
+        '${output!.outputDisplayName ?? 'Saved copy'}\nCheck before saving',
+        Icons.schedule,
+        theme.warning,
+      ),
       WorkStage.completed when output != null => (
         '${output.outputDisplayName ?? 'Processed copy'}\n${_viewingExistingCopy ? 'Saved copy' : 'Copy created'} · ${_integrityStatusLabel(output.integrity)}',
         output.integrity.hasAdditionalDetailsWarning ||
@@ -346,7 +347,7 @@ extension _ResultStage on _MetadataFormState {
               subtitle: Text(status),
               trailing: Icon(icon, color: tint),
             ),
-            if (output != null) ...[
+            if (output != null && !output.needsRecheck) ...[
               _integritySummary(output.integrity, output.id),
               _openComparison(session, output),
             ],
