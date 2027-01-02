@@ -8,7 +8,9 @@ run_instrument() {
   local tool="$1" path="$RUNNER_TEMP/instrument-$1" code=0
   phase "build-$tool" python3 scripts/qa/bounded.py 360 swift build --build-tests --scratch-path "$path" --disable-swift-testing --sanitize="$tool" || return 1
   phase "$tool" python3 scripts/qa/bounded.py 420 swift test --skip-build --scratch-path "$path" --disable-swift-testing --enable-xctest --sanitize="$tool" || code=1
-  python3 scripts/qa/require_tests.py "$QA_PRIVATE/$tool.log" 203 \
+  python3 scripts/qa/require_tests.py "$QA_PRIVATE/$tool.log" 205 \
+    testFullGPSReplacementCannotLeaveAnAlternateLocation \
+    testVerifyGPSChangesAcrossEverySupportedStore \
     testMovieSetRetiresCompetingValuesAcrossTrackAndMediaStores \
     testTrackSetRetiresCompetingMovieAndMediaAliases \
     testMovieSetsPreserveSiblingsNormalizeDuplicatesAndRefreshLegacyValues \

@@ -977,6 +977,54 @@ final class VideoMetadataWriterTests: XCTestCase {
         XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(output, patch: MetadataPatch(removals: ["make"])))
     }
 
+    func testFullGPSReplacementCannotLeaveAnAlternateLocation() async throws {
+        let other = "+11.123456-029.654321+41.5/"
+        let patch = MetadataPatch(values: ["latitude": .number(-12.5), "longitude": .number(44.25), "altitude": .number(2.5)])
+        let handler = box("hdlr", word(0) + word(0) + Data("mdir".utf8) + Data(repeating: 0, count: 13))
+        let data = box("data", word(1) + word(0) + Data(other.utf8))
+        let item = word(UInt32(data.count + 8)) + word(0xa978797a) + data
+        let store = box("meta", word(0) + handler + box("ilst", item))
+        let sources = [structuralMovie(userData: store), structuralMovie(trackUserData: store),
+                       structuralMovie(mediaUserData: store), structuralMovie(trackMeta: store),
+                       structuralMovie(userData: box("ID32", data)), structuralMovie(mediaUserData: box("ILST", data))]
+        for (index, bytes) in sources.enumerated() {
+            let source = directory.appendingPathComponent("supplemental-\(index).mov")
+            let allowed = directory.appendingPathComponent("retained-\(index).mov")
+            let blocked = directory.appendingPathComponent("conflict-\(index).mov")
+            try bytes.write(to: source)
+            _ = try await VideoMetadataWriter.write(source: source, output: allowed, patch: MetadataPatch(values: ["title": .string("Edited")]))
+            XCTAssertTrue(try Data(contentsOf: allowed).contains(data))
+            do {
+                _ = try await VideoMetadataWriter.write(source: source, output: blocked, patch: patch)
+                XCTFail("GPS change would preserve an unchecked location in store \(index)")
+            } catch ProbeError.unsupported { }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: blocked.path))
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+        }
+    }
+
+    func testVerifyGPSChangesAcrossEverySupportedStore() async throws {
+        let original = directory.appendingPathComponent("gps-aliases.mov")
+        let output = directory.appendingPathComponent("gps-complete.mov")
+        let wrong = "+11.123456-029.654321+41.5/"
+        let point = "-12.500000+044.250000+2.500000/"
+        let patch = MetadataPatch(values: ["latitude": .number(-12.5), "longitude": .number(44.25), "altitude": .number(2.5)])
+        try structuralMovie(userData: legacyPoint(wrong), trackMeta: indexedPoint(wrong)).write(to: original)
+        _ = try await VideoMetadataWriter.write(source: original, output: output, patch: patch)
+        XCTAssertNoThrow(try VideoMetadataWriter.verifyRemovals(output, patch: patch))
+        XCTAssertThrowsError(try VideoMetadataWriter.verifyRemovals(original, patch: patch))
+        let valid = indexedPoint(point)
+        let checker = RemovalEvidence(patch)
+        XCTAssertNoThrow(try checker.verify(valid + box("udta", legacyPoint(point))))
+        XCTAssertThrowsError(try checker.verify(box("free", Data(point.utf8))))
+        for stale in [wrong, "-12.500000+044.250000/", "-12.500000+044.250000+2.501000/"] {
+            let rival = box("udta", legacyPoint(stale))
+            let embedded = box("trak", box("mdia", indexedPoint(stale)))
+            XCTAssertThrowsError(try checker.verify(valid + rival))
+            XCTAssertThrowsError(try checker.verify(valid + embedded))
+        }
+    }
+
     func testAlternateItemListBlocksOnlyConflictingRemoval() async throws {
         let source = directory.appendingPathComponent("item-list.mov")
         let blocked = directory.appendingPathComponent("item-list-blocked.mov")
